@@ -272,19 +272,33 @@ actor BroWatchAPIClient {
         )
     }
 
-    func fetchMe(
+    func fetchMeSession(
         baseURL: String,
         token: String,
         serverID: UUID,
         notifySessionExpired: Bool = true
-    ) async throws -> AuthUser {
-        let response: AuthUserResponse = try await request(
+    ) async throws -> AuthUserResponse {
+        try await request(
             baseURL: baseURL,
             path: "/api/auth/me",
             method: "GET",
             token: token,
             serverID: serverID,
             requiresAuth: true,
+            notifySessionExpired: notifySessionExpired
+        )
+    }
+
+    func fetchMe(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        notifySessionExpired: Bool = true
+    ) async throws -> AuthUser {
+        let response = try await fetchMeSession(
+            baseURL: baseURL,
+            token: token,
+            serverID: serverID,
             notifySessionExpired: notifySessionExpired
         )
         return response.user
@@ -447,6 +461,40 @@ actor BroWatchAPIClient {
             baseURL: baseURL,
             path: "/api/me/notification-targets/\(id)",
             method: "DELETE",
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    // MARK: - Per-Admin Source Picker Preferences
+
+    func fetchSourcePickerPreferences(
+        baseURL: String,
+        token: String,
+        serverID: UUID
+    ) async throws -> SourcePickerPreferencesResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/me/source-picker-preferences",
+            method: "GET",
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func updateSourcePickerPreferences(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: UpdateSourcePickerPreferencesPayload
+    ) async throws -> SourcePickerPreferencesResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/me/source-picker-preferences",
+            method: "PUT",
+            body: payload,
             token: token,
             serverID: serverID,
             requiresAuth: true

@@ -320,6 +320,17 @@ struct RequestItemDTO: Codable, Equatable, Identifiable, Sendable {
     let downloadId: Int?
 }
 
+enum RequestVisibility: String, Codable, Equatable, Hashable, Sendable {
+    case active
+    case hidden
+}
+
+struct RequestVisibilityResponse: Codable, Equatable, Sendable {
+    let requestId: Int
+    let hidden: Bool
+    let hiddenCount: Int
+}
+
 struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
     let id: Int
     let userId: Int
@@ -343,6 +354,7 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
     let updatedAt: Int64
     let hasOverlap: Bool?
     let overlappingRequests: [RequestOverlapInfo]?
+    let hidden: Bool
 
     init(
         id: Int,
@@ -366,7 +378,8 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
         createdAt: Int64,
         updatedAt: Int64,
         hasOverlap: Bool?,
-        overlappingRequests: [RequestOverlapInfo]?
+        overlappingRequests: [RequestOverlapInfo]?,
+        hidden: Bool = false
     ) {
         self.id = id
         self.userId = userId
@@ -390,13 +403,14 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
         self.updatedAt = updatedAt
         self.hasOverlap = hasOverlap
         self.overlappingRequests = overlappingRequests
+        self.hidden = hidden
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, userId, username, mediaType, imdbId, title, year, posterUrl, note
         case status, fulfillmentMode, fulfillmentNote, declineReason, version
         case counts, progress, items, notifyTargets, createdAt, updatedAt
-        case hasOverlap, overlappingRequests
+        case hasOverlap, overlappingRequests, hidden
     }
 
     init(from decoder: Decoder) throws {
@@ -429,6 +443,36 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
         updatedAt = try container.decode(Int64.self, forKey: .updatedAt)
         hasOverlap = try container.decodeIfPresent(Bool.self, forKey: .hasOverlap)
         overlappingRequests = try container.decodeIfPresent([RequestOverlapInfo].self, forKey: .overlappingRequests)
+        hidden = try container.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+    }
+
+    func withHidden(_ hidden: Bool) -> RequestDTO {
+        guard self.hidden != hidden else { return self }
+        return RequestDTO(
+            id: id,
+            userId: userId,
+            username: username,
+            mediaType: mediaType,
+            imdbId: imdbId,
+            title: title,
+            year: year,
+            posterUrl: posterUrl,
+            note: note,
+            status: status,
+            fulfillmentMode: fulfillmentMode,
+            fulfillmentNote: fulfillmentNote,
+            declineReason: declineReason,
+            version: version,
+            counts: counts,
+            progress: progress,
+            items: items,
+            notifyTargets: notifyTargets,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            hasOverlap: hasOverlap,
+            overlappingRequests: overlappingRequests,
+            hidden: hidden
+        )
     }
 }
 
@@ -436,6 +480,31 @@ struct RequestsListResponse: Codable, Equatable, Sendable {
     let requests: [RequestDTO]
     let pagination: PaginationMeta?
     let statusCounts: RequestStatusCounts?
+    let hiddenCount: Int
+
+    init(
+        requests: [RequestDTO],
+        pagination: PaginationMeta?,
+        statusCounts: RequestStatusCounts?,
+        hiddenCount: Int = 0
+    ) {
+        self.requests = requests
+        self.pagination = pagination
+        self.statusCounts = statusCounts
+        self.hiddenCount = hiddenCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case requests, pagination, statusCounts, hiddenCount
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        requests = try container.decode([RequestDTO].self, forKey: .requests)
+        pagination = try container.decodeIfPresent(PaginationMeta.self, forKey: .pagination)
+        statusCounts = try container.decodeIfPresent(RequestStatusCounts.self, forKey: .statusCounts)
+        hiddenCount = max(0, try container.decodeIfPresent(Int.self, forKey: .hiddenCount) ?? 0)
+    }
 }
 
 struct RequestResponse: Codable, Equatable, Sendable {
@@ -706,6 +775,41 @@ enum RequestUtils: Sendable {
         return byID.values.sorted(by: sortNewestFirst)
     }
 
+    static func mergePaginatedPreservingOrder(
+        existing: [RequestDTO],
+        incoming: [RequestDTO]
+    ) -> [RequestDTO] {
+        var incomingByID: [Int: RequestDTO] = [:]
+        for item in incoming {
+            incomingByID[item.id] = item
+        }
+        var seen = Set<Int>()
+        var merged: [RequestDTO] = []
+        merged.reserveCapacity(existing.count + incoming.count)
+        for item in existing {
+            guard seen.insert(item.id).inserted else { continue }
+            merged.append(incomingByID[item.id] ?? item)
+        }
+        for item in incoming where seen.insert(item.id).inserted {
+            merged.append(item)
+        }
+        return merged
+    }
+
+    static func mergePageOneRefreshPreservingOrder(
+        existing: [RequestDTO],
+        pageOne: [RequestDTO],
+        currentPage: Int
+    ) -> [RequestDTO] {
+        let dedupedPageOne = mergePaginatedPreservingOrder(existing: [], incoming: pageOne)
+        if currentPage <= 1 || dedupedPageOne.isEmpty {
+            return dedupedPageOne
+        }
+        let pageOneIDs = Set(dedupedPageOne.map(\.id))
+        let retainedTail = existing.filter { !pageOneIDs.contains($0.id) }
+        return dedupedPageOne + retainedTail
+    }
+
     static func mergePageOneRefresh(
         existing: [RequestDTO],
         pageOne: [RequestDTO],
@@ -853,6 +957,10 @@ enum RequestUtils: Sendable {
 
     static func reopenEligibleItems(in request: RequestDTO) -> [RequestItemDTO] {
         request.items.filter { $0.status == .declined }
+    }
+
+    static func canHide(_ request: RequestDTO) -> Bool {
+        request.counts.pending == 0 && request.counts.downloading == 0
     }
 
     static func canUserCancel(_ request: RequestDTO, currentUser: AuthUser) -> Bool {

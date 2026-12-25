@@ -198,6 +198,24 @@ struct NotificationTargetDTO: Codable, Equatable, Identifiable, Sendable {
 struct NotificationTargetsListResponse: Codable, Equatable, Sendable {
     let targets: [NotificationTargetDTO]
     let maxPerChannel: Int
+    let emailEnabled: Bool
+
+    init(targets: [NotificationTargetDTO], maxPerChannel: Int, emailEnabled: Bool = true) {
+        self.targets = targets
+        self.maxPerChannel = maxPerChannel
+        self.emailEnabled = emailEnabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case targets, maxPerChannel, emailEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        targets = try container.decode([NotificationTargetDTO].self, forKey: .targets)
+        maxPerChannel = try container.decode(Int.self, forKey: .maxPerChannel)
+        emailEnabled = try container.decodeIfPresent(Bool.self, forKey: .emailEnabled) ?? true
+    }
 }
 
 struct NotificationTargetResponse: Codable, Equatable, Sendable {

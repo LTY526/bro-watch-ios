@@ -29,6 +29,7 @@ struct AccountView: View {
     @State private var deletingTarget: NotificationTargetDTO?
 
     private var isAdmin: Bool { user.role == .admin }
+    private var isEmailDisabled: Bool { !liveStore.emailEnabled }
     private var canAddMoreTargets: Bool { targets.count < maxPerChannel }
 
     var body: some View {
@@ -61,6 +62,12 @@ struct AccountView: View {
         .onAppear {
             if hasAttemptedTargetsLoad, (targets.isEmpty || targetError != nil), !isLoadingTargets {
                 Task { await loadTargets() }
+            }
+        }
+        .onChange(of: liveStore.emailEnabled) { _, enabled in
+            if !enabled {
+                showingAddTargetSheet = false
+                editingTarget = nil
             }
         }
         .sheet(isPresented: $showingAddTargetSheet) {
@@ -177,6 +184,15 @@ struct AccountView: View {
                     .accessibilityIdentifier("account.refreshTargetsButton")
                 }
 
+                if isEmailDisabled {
+                    InlineStatusBanner(
+                        title: "Email Notifications Disabled",
+                        message: "Outbound email notifications are disabled by your server administrator. Existing addresses are read-only and can still be deleted.",
+                        style: .warning
+                    )
+                    .accessibilityIdentifier("account.emailDisabledBanner")
+                }
+
                 if let targetError {
                     InlineStatusBanner(
                         message: targetError,
@@ -219,14 +235,16 @@ struct AccountView: View {
                     showingAddTargetSheet = true
                 } label: {
                     Label(
-                        canAddMoreTargets ? "Add Email Address" : "Maximum \(maxPerChannel) Saved",
-                        systemImage: "plus.circle.fill"
+                        isEmailDisabled
+                            ? "Email Notifications Disabled"
+                            : (canAddMoreTargets ? "Add Email Address" : "Maximum \(maxPerChannel) Saved"),
+                        systemImage: isEmailDisabled ? "envelope.badge.shield.half.filled" : "plus.circle.fill"
                     )
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registryOutline)
                 .controlSize(.large)
-                .disabled(!canAddMoreTargets)
+                .disabled(isEmailDisabled || !canAddMoreTargets)
                 .accessibilityIdentifier("account.addTargetButton")
             }
         }
@@ -261,11 +279,12 @@ struct AccountView: View {
                     Image(systemName: "pencil")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .opacity(isEmailDisabled ? 0.35 : 1.0)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(isBusy)
+                .disabled(isBusy || isEmailDisabled)
                 .accessibilityLabel("Edit label for \(target.target)")
                 .accessibilityIdentifier("account.target.edit.\(target.id)")
 
@@ -290,6 +309,7 @@ struct AccountView: View {
             Toggle(isOn: Binding(
                 get: { target.isDefault },
                 set: { newValue in
+                    guard !isEmailDisabled else { return }
                     Task {
                         try? await updateTarget(
                             id: target.id,
@@ -302,13 +322,14 @@ struct AccountView: View {
                     .font(.caption.weight(.medium))
             }
             .tint(Color.watchAccent)
-            .disabled(isBusy)
+            .disabled(isBusy || isEmailDisabled)
             .accessibilityIdentifier("account.target.default.\(target.id)")
 
             if isAdmin {
                 Toggle(isOn: Binding(
                     get: { target.receiveAdminAlerts },
                     set: { newValue in
+                        guard !isEmailDisabled else { return }
                         Task {
                             try? await updateTarget(
                                 id: target.id,
@@ -321,7 +342,7 @@ struct AccountView: View {
                         .font(.caption.weight(.medium))
                 }
                 .tint(Color.watchAccent)
-                .disabled(isBusy)
+                .disabled(isBusy || isEmailDisabled)
                 .accessibilityIdentifier("account.target.adminAlerts.\(target.id)")
             }
         }
@@ -416,6 +437,7 @@ struct AccountView: View {
                 channel: "email"
             )
             guard gen == targetsLoadGeneration else { return }
+            liveStore.applyEmailEnabled(response.emailEnabled)
             targets = response.targets
             maxPerChannel = max(1, response.maxPerChannel)
             targetError = nil

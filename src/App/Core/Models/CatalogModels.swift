@@ -1149,6 +1149,20 @@ enum RequestNotificationSelectionUtils: Sendable {
         return selectedEmails + [email]
     }
 
+    static func effectiveNotifyTargets(
+        emailEnabled: Bool,
+        notifyByEmail: Bool,
+        selectedEmails: [String],
+        savedTargets: [NotificationTargetDTO]
+    ) -> [CreateRequestNotifyTargetPayload]? {
+        guard emailEnabled else { return nil }
+        return buildNotifyTargets(
+            enabled: notifyByEmail,
+            selectedEmails: selectedEmails,
+            savedTargets: savedTargets
+        )
+    }
+
     static func buildNotifyTargets(
         enabled: Bool,
         selectedEmails: [String],

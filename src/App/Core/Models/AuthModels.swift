@@ -44,10 +44,46 @@ struct MobileAuthResponse: Codable, Equatable, Sendable {
     let user: AuthUser
     let token: String
     let expiresAt: Int64
+    let emailEnabled: Bool
+
+    init(user: AuthUser, token: String, expiresAt: Int64, emailEnabled: Bool = true) {
+        self.user = user
+        self.token = token
+        self.expiresAt = expiresAt
+        self.emailEnabled = emailEnabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case user, token, expiresAt, emailEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        user = try container.decode(AuthUser.self, forKey: .user)
+        token = try container.decode(String.self, forKey: .token)
+        expiresAt = try container.decode(Int64.self, forKey: .expiresAt)
+        emailEnabled = try container.decodeIfPresent(Bool.self, forKey: .emailEnabled) ?? true
+    }
 }
 
 struct AuthUserResponse: Codable, Equatable, Sendable {
     let user: AuthUser
+    let emailEnabled: Bool
+
+    init(user: AuthUser, emailEnabled: Bool = true) {
+        self.user = user
+        self.emailEnabled = emailEnabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case user, emailEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        user = try container.decode(AuthUser.self, forKey: .user)
+        emailEnabled = try container.decodeIfPresent(Bool.self, forKey: .emailEnabled) ?? true
+    }
 }
 
 struct OkResponse: Codable, Equatable, Sendable {

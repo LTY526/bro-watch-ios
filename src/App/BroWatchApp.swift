@@ -73,7 +73,12 @@ struct BroWatchApp: App {
     private func syncLiveStore(for route: AuthRoute) {
         if case .authenticated(let user, let server) = route,
            let token = session.activeToken {
-            liveStore.sync(user: user, server: server, token: token)
+            liveStore.sync(
+                user: user,
+                server: server,
+                token: token,
+                emailEnabled: session.emailEnabled
+            )
         } else {
             liveStore.disconnect(clearData: true)
         }

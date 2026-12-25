@@ -119,7 +119,36 @@ struct RequestsView: View {
             LazyVStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 headerStatusRow
 
-                filterChipsRow(store: store)
+                if store.visibility == .active {
+                    filterChipsRow(store: store)
+                } else {
+                    hiddenModeBanner(store: store)
+                }
+
+                if let feedback = store.feedbackBanner {
+                    InlineStatusBanner(
+                        message: feedback,
+                        style: .success,
+                        actionTitle: store.undoAction != nil ? "Undo" : nil,
+                        actionAccessibilityIdentifier: "requests.undoButton",
+                        actionDisabled: store.isMutating,
+                        onAction: store.undoAction != nil ? {
+                            AppHaptics.selection()
+                            Task {
+                                let ok = await store.performUndo()
+                                if ok {
+                                    AppHaptics.success()
+                                } else {
+                                    AppHaptics.error()
+                                }
+                            }
+                        } : nil,
+                        onDismiss: {
+                            store.clearBanners()
+                        }
+                    )
+                    .accessibilityIdentifier("requests.feedbackBanner")
+                }
 
                 if let missingID = store.missingDeepLinkRequestID {
                     missingRequestBanner(missingID: missingID, store: store)
@@ -148,6 +177,29 @@ struct RequestsView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("requests.card.\(req.id)")
+                        .contextMenu {
+                            if req.hidden {
+                                Button {
+                                    AppHaptics.selection()
+                                    Task {
+                                        let ok = await store.unhideRequest(req)
+                                        if ok { AppHaptics.success() } else { AppHaptics.error() }
+                                    }
+                                } label: {
+                                    Label("Restore Request", systemImage: "eye")
+                                }
+                            } else if RequestUtils.canHide(req) {
+                                Button {
+                                    AppHaptics.selection()
+                                    Task {
+                                        let ok = await store.hideRequest(req)
+                                        if ok { AppHaptics.success() } else { AppHaptics.error() }
+                                    }
+                                } label: {
+                                    Label("Hide Request", systemImage: "eye.slash")
+                                }
+                            }
+                        }
                         .onAppear {
                             if req.id == store.requests.last?.id, store.hasMorePages {
                                 Task { await store.loadNextPage() }
@@ -172,6 +224,10 @@ struct RequestsView: View {
                         .disabled(store.isLoadingMore)
                         .accessibilityIdentifier("requests.loadMoreButton")
                     }
+                }
+
+                if store.visibility == .hidden || store.hiddenCount > 0 {
+                    hiddenToggleButton(store: store)
                 }
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
@@ -257,8 +313,49 @@ struct RequestsView: View {
         .accessibilityIdentifier("requests.errorBanner")
     }
 
+    private func hiddenModeBanner(store: RequestsStore) -> some View {
+        InlineStatusBanner(
+            title: "Hidden Requests",
+            message: "Showing finished requests you hid from your active list.",
+            style: .info,
+            actionTitle: "Active",
+            actionAccessibilityIdentifier: "requests.hiddenBanner.backButton"
+        ) {
+            AppHaptics.selection()
+            Task { await store.setVisibility(.active) }
+        }
+        .accessibilityIdentifier("requests.hiddenModeBanner")
+    }
+
+    private func hiddenToggleButton(store: RequestsStore) -> some View {
+        Button {
+            AppHaptics.selection()
+            Task { await store.toggleVisibility() }
+        } label: {
+            if store.visibility == .hidden {
+                Label("Back to Active", systemImage: "arrow.uturn.backward")
+                    .frame(maxWidth: .infinity)
+            } else {
+                Label("Hidden (\(store.hiddenCount))", systemImage: "eye.slash")
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .buttonStyle(.registryOutline)
+        .controlSize(.large)
+        .disabled(store.isLoading)
+        .accessibilityIdentifier("requests.toggleHiddenButton")
+    }
+
     private func emptyStateCard(store: RequestsStore) -> some View {
-        EditorialEmptyStateCard(
+        if store.visibility == .hidden {
+            return EditorialEmptyStateCard(
+                systemImage: "eye.slash",
+                title: "No Hidden Requests",
+                subtitle: "Finished requests you hide will appear here and can be restored anytime."
+            )
+            .accessibilityIdentifier("requests.emptyState")
+        }
+        return EditorialEmptyStateCard(
             systemImage: "tray.fill",
             title: "No requests in \(store.activeFilter.title)",
             subtitle: user.role == .admin

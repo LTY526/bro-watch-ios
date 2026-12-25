@@ -164,6 +164,7 @@ struct TitleDetailView: View {
         .sheet(item: $sourcePickerContext) { pickerContext in
             SourcePickerSheet(
                 server: server,
+                userID: user.id,
                 context: pickerContext,
                 downloadsStore: downloadsStore,
                 onCompleted: { result in

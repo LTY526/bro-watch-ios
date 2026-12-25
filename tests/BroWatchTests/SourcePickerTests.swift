@@ -663,6 +663,97 @@ final class SourcePickerTests: XCTestCase {
         XCTAssertNil(obj["triggerJellyfinRefresh"])
     }
 
+    func testSourcePickerPreferencesCacheScopingReconciliationAndFallback() throws {
+        let suiteName = "bro-watch.test.source-picker-prefs.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let serverA = UUID()
+        let serverB = UUID()
+
+        // 1. UserDefaults cache isolates by (server.id, user.id)
+        SourcePickerPreferencesCache.save(
+            SourcePickerCachedPreferences(resolution: "1080p", sortOrder: .sizeDesc, cachedOnly: false),
+            serverID: serverA,
+            userID: 1,
+            defaults: defaults
+        )
+        SourcePickerPreferencesCache.save(
+            SourcePickerCachedPreferences(resolution: "2160p", sortOrder: .sizeAsc, cachedOnly: true),
+            serverID: serverA,
+            userID: 2,
+            defaults: defaults
+        )
+        SourcePickerPreferencesCache.save(
+            SourcePickerCachedPreferences(resolution: "720p", sortOrder: .addon, cachedOnly: false),
+            serverID: serverB,
+            userID: 1,
+            defaults: defaults
+        )
+
+        XCTAssertEqual(
+            SourcePickerPreferencesCache.load(serverID: serverA, userID: 1, defaults: defaults),
+            SourcePickerCachedPreferences(resolution: "1080p", sortOrder: .sizeDesc, cachedOnly: false)
+        )
+        XCTAssertEqual(
+            SourcePickerPreferencesCache.load(serverID: serverA, userID: 2, defaults: defaults),
+            SourcePickerCachedPreferences(resolution: "2160p", sortOrder: .sizeAsc, cachedOnly: true)
+        )
+        XCTAssertEqual(
+            SourcePickerPreferencesCache.load(serverID: serverB, userID: 1, defaults: defaults),
+            SourcePickerCachedPreferences(resolution: "720p", sortOrder: .addon, cachedOnly: false)
+        )
+
+        // 2. Coordinator seeds from scoped cache; in-flight GET does NOT clobber fresh user tap
+        var coordinator = SourcePickerPreferencesCoordinator(serverID: serverA, userID: 1, defaults: defaults)
+        XCTAssertTrue(coordinator.hasLocalCache)
+        XCTAssertEqual(coordinator.values.resolution, "1080p")
+        XCTAssertEqual(coordinator.values.sortOrder, .sizeDesc)
+        XCTAssertEqual(coordinator.values.cachedOnly, false)
+
+        // Admin taps 2160p while GET /api/me/source-picker-preferences is still in flight
+        let payload = coordinator.recordUserEdit(
+            resolution: "2160p",
+            serverID: serverA,
+            userID: 1,
+            defaults: defaults
+        )
+        XCTAssertEqual(payload, UpdateSourcePickerPreferencesPayload(resolution: "2160p", sortOrder: .sizeDesc, cachedOnly: false))
+
+        // In-flight GET returns stale server prefs -> unedited fields reconcile, edited resolution stays "2160p"
+        let serverDTO = SourcePickerPreferencesDTO(
+            resolution: "720p",
+            sortOrder: .sizeAsc,
+            cachedOnly: true,
+            isDefault: false,
+            updatedAt: 1_700_000_000_000
+        )
+        coordinator.reconcileServerPreferences(serverDTO, serverID: serverA, userID: 1, defaults: defaults)
+        XCTAssertEqual(coordinator.values.resolution, "2160p", "In-flight GET must not clobber fresh user edit")
+        XCTAssertEqual(coordinator.values.sortOrder, .sizeAsc, "Unedited field should reconcile from server")
+        XCTAssertEqual(coordinator.values.cachedOnly, true, "Unedited field should reconcile from server")
+
+        // settings.cachedOnlyDefault must NEVER clobber reconciled or cached cachedOnly
+        coordinator.applySettingsFallback(cachedOnlyDefault: false)
+        XCTAssertEqual(coordinator.values.cachedOnly, true)
+
+        // 3. Brand-new admin with no local cache and failed server GET falls back cleanly to settings.cachedOnlyDefault
+        var fresh = SourcePickerPreferencesCoordinator(serverID: serverA, userID: 99, defaults: defaults)
+        XCTAssertFalse(fresh.hasLocalCache)
+        fresh.applySettingsFallback(cachedOnlyDefault: false)
+        XCTAssertEqual(fresh.values.cachedOnly, false)
+
+        // 4. Unknown resolution/sortOrder sanitize safely on decode
+        let decoded = try JSONDecoder().decode(
+            SourcePickerPreferencesResponse.self,
+            from: Data(#"{"preferences":{"resolution":"8k","sortOrder":"future_sort","cachedOnly":false,"isDefault":true,"updatedAt":null}}"#.utf8)
+        )
+        XCTAssertEqual(decoded.preferences.resolution, "all")
+        XCTAssertEqual(decoded.preferences.sortOrder, .addon)
+        XCTAssertFalse(decoded.preferences.cachedOnly)
+        XCTAssertTrue(decoded.preferences.isDefault)
+    }
+
     // MARK: - Helpers
 
     private func makeStream(

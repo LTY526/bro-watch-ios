@@ -168,6 +168,15 @@ struct RequestCardView: View {
                             )
                             .accessibilityIdentifier("requests.card.overlap.\(request.id)")
                         }
+
+                        if request.hidden {
+                            StatusPillBadge(
+                                "HIDDEN",
+                                systemImage: "eye.slash.fill",
+                                tint: .secondary
+                            )
+                            .accessibilityIdentifier("requests.card.hidden.\(request.id)")
+                        }
                     }
 
                     // Metadata row (requester + counts)

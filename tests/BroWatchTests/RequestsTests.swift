@@ -1110,6 +1110,187 @@ final class RequestsTests: XCTestCase {
         store.detach(from: liveStore)
     }
 
+    func testCanHideEligibilityFollowsD01CountsRule() {
+        let finishedMovie = Self.makeRequest(id: 1, title: "Done", status: .available, createdAt: 100)
+        XCTAssertTrue(RequestUtils.canHide(finishedMovie))
+
+        let declinedMovie = Self.makeRequest(id: 2, title: "Declined", status: .declined, createdAt: 100)
+        XCTAssertTrue(RequestUtils.canHide(declinedMovie))
+
+        let pendingMovie = Self.makeRequest(id: 3, title: "Pending", status: .pending, createdAt: 100)
+        XCTAssertFalse(RequestUtils.canHide(pendingMovie))
+
+        let downloadingMovie = Self.makeRequest(id: 4, title: "Downloading", status: .downloading, createdAt: 100)
+        XCTAssertFalse(RequestUtils.canHide(downloadingMovie))
+
+        let partialWithPending = RequestDTO(
+            id: 5, userId: 2, username: "alex", mediaType: .series, imdbId: "tt1",
+            title: "Partial Pending", year: "2024", posterUrl: nil, note: nil, status: .partial,
+            fulfillmentMode: nil, fulfillmentNote: nil, declineReason: nil, version: 1,
+            counts: RequestCounts(total: 2, available: 1, downloading: 0, pending: 1, failed: 0, declined: 0, cancelled: 0),
+            progress: 50, items: [], notifyTargets: nil, createdAt: 100, updatedAt: 100,
+            hasOverlap: false, overlappingRequests: nil
+        )
+        XCTAssertFalse(RequestUtils.canHide(partialWithPending), "Partial requests with pending items must not be hideable (D01)")
+
+        let partialFinished = RequestDTO(
+            id: 6, userId: 2, username: "alex", mediaType: .series, imdbId: "tt2",
+            title: "Partial Finished", year: "2024", posterUrl: nil, note: nil, status: .partial,
+            fulfillmentMode: .external, fulfillmentNote: nil, declineReason: nil, version: 1,
+            counts: RequestCounts(total: 2, available: 1, downloading: 0, pending: 0, failed: 0, declined: 1, cancelled: 0),
+            progress: 50, items: [], notifyTargets: nil, createdAt: 100, updatedAt: 100,
+            hasOverlap: false, overlappingRequests: nil
+        )
+        XCTAssertTrue(RequestUtils.canHide(partialFinished))
+    }
+
+    func testHideRestoreUndoHiddenModeBypassingStatusFiltersDeepLinkGuardAndSSE() async {
+        let hiddenIDs = LockedBox<[Int]>([])
+        let recordedQueries = LockedBox<[String]>([])
+        let req1 = Self.makeRequest(id: 101, title: "Arrival", status: .available, createdAt: 100)
+        let req2 = Self.makeRequest(id: 102, title: "Dune", status: .available, createdAt: 500)
+        let req3 = Self.makeRequest(id: 103, title: "Pending Film", status: .pending, createdAt: 900)
+        let all = [req3, req2, req1]
+
+        RequestsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let method = request.httpMethod ?? "GET"
+            if method == "GET" && url.path == "/api/requests" {
+                recordedQueries.mutate { $0.append(url.query ?? "") }
+                let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                let visibility = queryItems?.first(where: { $0.name == "visibility" })?.value ?? "active"
+                let status = queryItems?.first(where: { $0.name == "status" })?.value
+                let hiddenOrder = hiddenIDs.value
+                let hiddenSet = Set(hiddenOrder)
+                let visible = all.filter { !hiddenSet.contains($0.id) }.map { $0.withHidden(false) }
+
+                let list: [RequestDTO]
+                if visibility == "hidden" {
+                    // Server orders hidden list by hidden_at DESC (req1 hidden after req2 -> [req1, req2], even though req2 has newer createdAt!)
+                    let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.withHidden(true)) })
+                    list = hiddenOrder.compactMap { byID[$0] }
+                } else if let status {
+                    let allowed = Set(status.split(separator: ",").map(String.init))
+                    list = visible.filter { allowed.contains($0.status.rawValue) }
+                } else {
+                    list = visible
+                }
+
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: list,
+                        pagination: PaginationMeta(page: 1, pageSize: 20, total: list.count, totalPages: 1),
+                        statusCounts: RequestStatusCounts(
+                            all: visible.count,
+                            pending: visible.filter { $0.status == .pending }.count,
+                            active: 0,
+                            partialFailed: 0,
+                            completed: visible.filter { $0.status == .available }.count,
+                            declined: 0
+                        ),
+                        hiddenCount: hiddenOrder.count
+                    )
+                )
+            }
+            if method == "GET" && url.path.hasPrefix("/api/requests/") {
+                let id = Int(url.path.replacingOccurrences(of: "/api/requests/", with: "")) ?? -1
+                if let match = all.first(where: { $0.id == id }) {
+                    let isHidden = hiddenIDs.value.contains(id)
+                    return Self.encodeResponse(url: url, status: 200, value: RequestResponse(request: match.withHidden(isHidden)))
+                }
+            }
+            if method == "POST" && url.path.hasSuffix("/hide") {
+                let id = Int(url.path.replacingOccurrences(of: "/api/requests/", with: "").replacingOccurrences(of: "/hide", with: "")) ?? -1
+                hiddenIDs.mutate { arr in
+                    arr.removeAll { $0 == id }
+                    arr.insert(id, at: 0)
+                }
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestVisibilityResponse(requestId: id, hidden: true, hiddenCount: hiddenIDs.value.count)
+                )
+            }
+            if method == "DELETE" && url.path.hasSuffix("/hide") {
+                let id = Int(url.path.replacingOccurrences(of: "/api/requests/", with: "").replacingOccurrences(of: "/hide", with: "")) ?? -1
+                hiddenIDs.mutate { $0.removeAll { $0 == id } }
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestVisibilityResponse(requestId: id, hidden: false, hiddenCount: hiddenIDs.value.count)
+                )
+            }
+            return Self.json(url: url, status: 404, body: #"{"error":"Not found"}"#)
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let mockSSE = RequestsMockSSE()
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: mockSSE, sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient, lifecycleDebounceSeconds: 0.01)
+        store.attach(user: standardUser, server: server, token: "tok", liveStore: liveStore)
+
+        // Start in Completed filter
+        await store.selectFilter(.completed)
+        XCTAssertEqual(store.requests.map(\.id), [102, 101])
+        XCTAssertEqual(store.hiddenCount, 0)
+
+        // Hide req2 (newer createdAt), then hide req1 (older createdAt)
+        let hid2 = await store.hideRequest(req2)
+        XCTAssertTrue(hid2)
+        XCTAssertEqual(store.hiddenCount, 1)
+        XCTAssertEqual(store.undoAction?.requestId, 102)
+        XCTAssertEqual(store.requests.map(\.id), [101])
+
+        // Deep-linking a hidden request opens detail without leaking it back into active list
+        let deepLinked = await store.resolveDeepLink(requestID: 102)
+        XCTAssertEqual(deepLinked?.id, 102)
+        XCTAssertEqual(deepLinked?.hidden, true)
+        XCTAssertEqual(store.requests.map(\.id), [101], "Hidden deep-linked item must NEVER inject into active list")
+        store.closeDetail()
+
+        let hid1 = await store.hideRequest(req1)
+        XCTAssertTrue(hid1)
+        XCTAssertEqual(store.hiddenCount, 2)
+        XCTAssertTrue(store.requests.isEmpty)
+
+        // Switch to Hidden mode -> bypasses top status filter (no status= query) and preserves server hidden_at DESC order ([101, 102])
+        recordedQueries.mutate { $0.removeAll() }
+        await store.setVisibility(.hidden)
+        XCTAssertEqual(store.visibility, .hidden)
+        XCTAssertEqual(store.requests.map(\.id), [101, 102], "Hidden list must preserve server hidden_at DESC order")
+        XCTAssertTrue(recordedQueries.value.last?.contains("visibility=hidden") == true)
+        XCTAssertFalse(recordedQueries.value.last?.contains("status=") == true, "Hidden mode must omit status query parameter")
+
+        // Restore req1, then restore req2 -> empty hidden list auto-returns to .active
+        let restored1 = await store.unhideRequest(req1)
+        XCTAssertTrue(restored1)
+        XCTAssertEqual(store.visibility, .hidden)
+        XCTAssertEqual(store.hiddenCount, 1)
+
+        let restored2 = await store.unhideRequest(req2)
+        XCTAssertTrue(restored2)
+        XCTAssertEqual(store.hiddenCount, 0)
+        XCTAssertEqual(store.visibility, .active, "Restoring the last hidden request must auto-return to active view")
+        XCTAssertEqual(store.requests.map(\.id), [102, 101])
+
+        // Hide req1 again and undo it
+        _ = await store.hideRequest(req1)
+        XCTAssertEqual(store.hiddenCount, 1)
+        let undone = await store.performUndo()
+        XCTAssertTrue(undone)
+        XCTAssertEqual(store.hiddenCount, 0)
+        XCTAssertNil(store.undoAction)
+        XCTAssertEqual(store.requests.map(\.id), [102, 101])
+
+        // Hide eligibility guard blocks pending requests client-side
+        let blockedPending = await store.hideRequest(req3)
+        XCTAssertFalse(blockedPending)
+
+        store.detach(from: liveStore)
+    }
+
     // MARK: - Helpers
 
     nonisolated private static func makeRequest(
