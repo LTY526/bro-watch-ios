@@ -270,6 +270,28 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(reopenButton.waitForExistence(timeout: 5))
         reopenButton.tap()
         XCTAssertTrue(app.descendants(matching: .any)["requests.detail.feedbackBanner"].waitForExistence(timeout: 5))
+
+        // Decline the newly reopened pending episode via DeclineRequestSheet
+        let declineButton = app.buttons["requests.detail.declineButton"]
+        if !declineButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(declineButton.waitForExistence(timeout: 5))
+        declineButton.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["requests.declineSheet"].waitForExistence(timeout: 5))
+        let reasonField = app.textFields["requests.declineSheet.reasonField"]
+        if reasonField.waitForExistence(timeout: 3) {
+            reasonField.tap()
+            reasonField.typeText("Duplicate release")
+        } else {
+            let reasonTextView = app.textViews["requests.declineSheet.reasonField"]
+            XCTAssertTrue(reasonTextView.waitForExistence(timeout: 3))
+            reasonTextView.tap()
+            reasonTextView.typeText("Duplicate release")
+        }
+        app.buttons["requests.declineSheet.submitButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["requests.detail.feedbackBanner"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -349,6 +371,29 @@ final class BroWatchUITests: XCTestCase {
         // Navigate back to Discover and verify persisted search results remain visible
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["discover.searchResult.tt15239678"].waitForExistence(timeout: 5))
+
+        // Switch to Requests tab, open pending request #42, and cancel it as standard user
+        app.tabBars.buttons["Requests"].tap()
+        let pendingCard = app.buttons["requests.card.42"]
+        XCTAssertTrue(pendingCard.waitForExistence(timeout: 5))
+        pendingCard.tap()
+
+        let cancelButton = app.buttons["requests.detail.cancelButton"]
+        if !cancelButton.waitForExistence(timeout: 3) || !cancelButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(cancelButton.waitForExistence(timeout: 5))
+        cancelButton.tap()
+
+        let confirmCancelButton = app.sheets.buttons["Cancel Request"]
+        if confirmCancelButton.waitForExistence(timeout: 3) {
+            confirmCancelButton.tap()
+        } else {
+            let alertCancelButton = app.alerts.buttons["Cancel Request"]
+            XCTAssertTrue(alertCancelButton.waitForExistence(timeout: 3))
+            alertCancelButton.tap()
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["requests.detail.feedbackBanner"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -392,13 +437,34 @@ final class BroWatchUITests: XCTestCase {
         app.buttons["admin.users.create.submitButton"].tap()
         XCTAssertTrue(app.staticTexts["maya"].waitForExistence(timeout: 5))
 
-        // Open Credits sheet for alex (#2)
+        // Open Credits sheet for alex (#2), adjust credits, and set daily allowance override
         app.buttons["admin.users.credits.2"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["admin.userCredits.summaryCard"].waitForExistence(timeout: 5))
+
+        let presetPlusOne = app.buttons["admin.userCredits.preset.1"]
+        XCTAssertTrue(presetPlusOne.waitForExistence(timeout: 5))
+        presetPlusOne.tap()
+        app.buttons["admin.userCredits.applyAdjustButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.userCredits.feedbackBanner"].waitForExistence(timeout: 5))
+
+        let overrideField = app.textFields["admin.userCredits.overrideField"]
+        if !overrideField.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(overrideField.waitForExistence(timeout: 5))
+        overrideField.tap()
+        overrideField.typeText("8")
+        let saveOverrideButton = app.buttons["admin.userCredits.saveOverrideButton"]
+        if !saveOverrideButton.isHittable {
+            app.swipeUp()
+        }
+        saveOverrideButton.tap()
+        XCTAssertTrue(app.staticTexts["Daily allowance override set to 8."].waitForExistence(timeout: 5))
+
         app.buttons["admin.userCredits.doneButton"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // 2. Server Settings: open Stream Addon & run Test Manifest, open Notifications & Email
+        // 2. Server Settings: verify all 5 settings sub-pages
         let settingsLink = app.buttons["admin.hub.settingsLink"]
         XCTAssertTrue(settingsLink.waitForExistence(timeout: 5))
         settingsLink.tap()
@@ -406,10 +472,33 @@ final class BroWatchUITests: XCTestCase {
         let addonLink = app.buttons["admin.settings.streamAddonLink"]
         XCTAssertTrue(addonLink.waitForExistence(timeout: 5))
         addonLink.tap()
-
         XCTAssertTrue(app.descendants(matching: .any)["admin.settings.addon.hostHintBadge"].waitForExistence(timeout: 5))
         app.buttons["admin.settings.addon.testButton"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["admin.settings.addon.testResult"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        let jellyfinLink = app.buttons["admin.settings.jellyfinLink"]
+        XCTAssertTrue(jellyfinLink.waitForExistence(timeout: 5))
+        jellyfinLink.tap()
+        let jellyfinTestButton = app.buttons["admin.settings.jellyfin.testButton"]
+        if !jellyfinTestButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(jellyfinTestButton.waitForExistence(timeout: 5))
+        jellyfinTestButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.jellyfin.testResult"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        let downloaderLink = app.buttons["admin.settings.downloaderLink"]
+        XCTAssertTrue(downloaderLink.waitForExistence(timeout: 5))
+        downloaderLink.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.downloader.concurrentStepper"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        let creditsSettingsLink = app.buttons["admin.settings.creditsLink"]
+        XCTAssertTrue(creditsSettingsLink.waitForExistence(timeout: 5))
+        creditsSettingsLink.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.credits.timezoneField"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let notificationsLink = app.buttons["admin.settings.notificationsLink"]
@@ -484,6 +573,19 @@ final class BroWatchUITests: XCTestCase {
         deleteCompleted.tap()
         XCTAssertFalse(app.descendants(matching: .any)["downloads.card.603"].waitForExistence(timeout: 2))
 
+        let retryFailed = app.buttons["downloads.retry.602"]
+        if !retryFailed.isHittable {
+            app.swipeDown()
+        }
+        XCTAssertTrue(retryFailed.waitForExistence(timeout: 5))
+        retryFailed.tap()
+
+        // Retry auto-switches to Active segment where #602 is now queued with a Cancel action
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: retryFailed)
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.card.602"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["downloads.cancel.602"].waitForExistence(timeout: 5))
+
         // Direct Download from Discover -> Title Detail -> SourcePickerSheet -> FolderBrowserSheet
         app.tabBars.buttons["Discover"].tap()
         let duneCard = app.buttons["discover.card.tt15239678"]
@@ -540,5 +642,118 @@ final class BroWatchUITests: XCTestCase {
         fulfillSubmitBtn.tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["requests.detail.feedbackBanner"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testFirstRunSetupValidationAndCompletion() {
+        let app = launchApp(appearance: "dark", scenario: "setup")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["setup.hero"].waitForExistence(timeout: 5))
+
+        let usernameField = app.textFields["setup.usernameField"]
+        let passwordField = app.secureTextFields["setup.passwordField"]
+        let confirmField = app.secureTextFields["setup.confirmPasswordField"]
+
+        usernameField.tap()
+        usernameField.typeText("admin")
+        passwordField.tap()
+        passwordField.typeText("password123")
+        confirmField.tap()
+        confirmField.typeText("mismatch123")
+        app.buttons["setup.submitButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["setup.errorBanner"].waitForExistence(timeout: 3))
+
+        confirmField.tap()
+        let clearConfirm = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 16)
+        confirmField.typeText(clearConfirm)
+        confirmField.typeText("password123")
+        app.buttons["setup.submitButton"].tap()
+
+        XCTAssertTrue(app.tabBars.buttons["Discover"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Requests"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Downloads"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Admin"].exists)
+    }
+
+    /// Opt-in documentation screenshot generator.
+    /// Run with:
+    /// `TEST_RUNNER_BRO_WATCH_SCREENSHOT_DIR="$PWD/docs/screenshots" ./scripts/check.sh -only-testing:BroWatchUITests/BroWatchUITests/testCaptureDocumentationScreenshots`
+    @MainActor
+    func testCaptureDocumentationScreenshots() throws {
+        guard let outputDirPath = ProcessInfo.processInfo.environment["BRO_WATCH_SCREENSHOT_DIR"],
+              !outputDirPath.isEmpty else {
+            throw XCTSkip("Set TEST_RUNNER_BRO_WATCH_SCREENSHOT_DIR to capture documentation screenshots.")
+        }
+
+        let outputDir = URL(fileURLWithPath: outputDirPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        func saveScreenshot(_ filename: String) throws {
+            // Brief settle for artwork/layout transitions
+            RunLoop.current.run(until: Date().addingTimeInterval(0.75))
+            let data = XCUIScreen.main.screenshot().pngRepresentation
+            try data.write(to: outputDir.appendingPathComponent(filename), options: .atomic)
+        }
+
+        for mode in ["dark", "light"] {
+            let app = launchApp(appearance: mode, scenario: "admin")
+
+            // 1. Server Connect
+            XCTAssertTrue(app.descendants(matching: .any)["connect.hero"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-connect.png")
+
+            // Connect & Sign In as Admin
+            let urlField = app.textFields["connect.urlField"]
+            urlField.tap()
+            urlField.typeText("https://watch.example.com")
+            app.buttons["connect.submitButton"].tap()
+
+            let usernameField = app.textFields["login.usernameField"]
+            XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+            usernameField.tap()
+            usernameField.typeText("admin")
+            let passwordField = app.secureTextFields["login.passwordField"]
+            passwordField.tap()
+            passwordField.typeText("password123")
+            app.buttons["login.submitButton"].tap()
+
+            // 2. Discover
+            XCTAssertTrue(app.descendants(matching: .any)["discover.shelvesList"].waitForExistence(timeout: 5))
+            let duneCard = app.buttons["discover.card.tt15239678"]
+            XCTAssertTrue(duneCard.waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-discover.png")
+
+            // 3. Title Detail
+            duneCard.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["title.heroCard"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.descendants(matching: .any)["title.creditsCard"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-title.png")
+
+            // 4. Requests
+            app.tabBars.buttons["Requests"].tap()
+            XCTAssertTrue(app.buttons["requests.card.42"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-requests.png")
+
+            // 5. Downloads
+            app.tabBars.buttons["Downloads"].tap()
+            XCTAssertTrue(app.descendants(matching: .any)["downloads.card.601"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-downloads.png")
+
+            // 6. Server Settings (via Admin Hub)
+            app.tabBars.buttons["Admin"].tap()
+            let settingsLink = app.buttons["admin.hub.settingsLink"]
+            XCTAssertTrue(settingsLink.waitForExistence(timeout: 5))
+            settingsLink.tap()
+            XCTAssertTrue(app.buttons["admin.settings.streamAddonLink"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-settings.png")
+
+            app.terminate()
+        }
     }
 }

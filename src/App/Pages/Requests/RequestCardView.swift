@@ -6,40 +6,13 @@ struct RequestPosterThumbnail: View {
     let width: CGFloat
     let height: CGFloat
 
-    private var url: URL? {
-        guard let raw = posterURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty,
-              let parsed = URL(string: raw),
-              parsed.scheme == "http" || parsed.scheme == "https" else {
-            return nil
-        }
-        return parsed
-    }
-
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color.watchHeroSurface, Color.watchPaper],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            Image(systemName: mediaType == .series ? "tv.fill" : "film.fill")
-                .font(.headline)
-                .foregroundStyle(Color.watchHeroHighlight.opacity(0.85))
-
-            if let url {
-                AsyncImage(url: url) { phase in
-                    if case .success(let image) = phase {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    }
-                }
-            }
-        }
+        ArtworkImageView(
+            urlString: posterURL,
+            mediaType: mediaType == .series ? .series : .movie,
+            cornerRadius: 10
+        )
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)

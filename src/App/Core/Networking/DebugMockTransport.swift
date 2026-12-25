@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import UIKit
 
 final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
     private struct MockState {
@@ -63,6 +64,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
 
     private static let lock = NSLock()
     private nonisolated(unsafe) static var state = MockState()
+    private nonisolated(unsafe) static var artworkCache: [String: Data] = [:]
 
     static func configure(scenario: String) {
         lock.lock()
@@ -116,6 +118,21 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(": connected\n\n".utf8))
             // Keep SSE stream open until stopLoading() so UI tests stay cleanly connected.
+            return
+        }
+
+        if url.path.hasPrefix("/mock-artwork/") {
+            let slug = url.lastPathComponent.replacingOccurrences(of: ".png", with: "")
+            let data = Self.mockArtworkPNG(for: slug)
+            let response = HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "image/png"]
+            )!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
             return
         }
 
@@ -179,6 +196,20 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
 
         case ("POST", "/api/auth/logout"):
             return json(url: url, status: 200, body: #"{"ok":true}"#)
+
+        case ("GET", "/api/auth/me"):
+            if scenario == "admin" || scenario == "setup" {
+                return json(
+                    url: url,
+                    status: 200,
+                    body: #"{"user":{"id":1,"username":"admin","role":"admin"}}"#
+                )
+            }
+            return json(
+                url: url,
+                status: 200,
+                body: #"{"user":{"id":2,"username":"alex","role":"user"}}"#
+            )
 
         case ("GET", "/api/credits/me"):
             let isAdmin = scenario == "admin"
@@ -493,11 +524,15 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let catalogId = DiscoverCatalogId(rawValue: catalogIdRaw) ?? .top
             let items: [CatalogSearchCard] = mediaType == .movie
                 ? [
-                    CatalogSearchCard(imdbId: "tt15239678", mediaType: .movie, title: "Dune: Part Two", year: "2024", posterUrl: nil, overview: "Paul Atreides unites with the Fremen."),
-                    CatalogSearchCard(imdbId: "tt0133093", mediaType: .movie, title: "The Matrix", year: "1999", posterUrl: nil, overview: "A hacker discovers reality."),
+                    CatalogSearchCard(imdbId: "tt15239678", mediaType: .movie, title: "Dune: Part Two", year: "2024", posterUrl: "https://watch.example.com/mock-artwork/dune-poster.png", overview: "Paul Atreides unites with the Fremen."),
+                    CatalogSearchCard(imdbId: "tt0133093", mediaType: .movie, title: "The Matrix", year: "1999", posterUrl: "https://watch.example.com/mock-artwork/matrix-poster.png", overview: "A hacker discovers reality."),
+                    CatalogSearchCard(imdbId: "tt2543164", mediaType: .movie, title: "Arrival", year: "2016", posterUrl: "https://watch.example.com/mock-artwork/arrival-poster.png", overview: "A linguist decodes an alien language."),
+                    CatalogSearchCard(imdbId: "tt1856101", mediaType: .movie, title: "Blade Runner 2049", year: "2017", posterUrl: "https://watch.example.com/mock-artwork/bladerunner-poster.png", overview: "A young blade runner uncovers a buried secret."),
                 ]
                 : [
-                    CatalogSearchCard(imdbId: "tt11280740", mediaType: .series, title: "Severance", year: "2022", posterUrl: nil, overview: "Work-life balance taken literally."),
+                    CatalogSearchCard(imdbId: "tt11280740", mediaType: .series, title: "Severance", year: "2022", posterUrl: "https://watch.example.com/mock-artwork/severance-poster.png", overview: "Work-life balance taken literally."),
+                    CatalogSearchCard(imdbId: "tt9253284", mediaType: .series, title: "Andor", year: "2022", posterUrl: "https://watch.example.com/mock-artwork/andor-poster.png", overview: "In an era filled with danger, Cassian Andor embarks on a path to rebellion."),
+                    CatalogSearchCard(imdbId: "tt14688458", mediaType: .series, title: "Silo", year: "2023", posterUrl: "https://watch.example.com/mock-artwork/silo-poster.png", overview: "Survivors live in a giant underground silo bound by strict regulations."),
                 ]
             return encodeJSON(
                 url: url,
@@ -518,8 +553,8 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let typeRaw = components?.queryItems?.first(where: { $0.name == "type" })?.value ?? "all"
             let searchType = CatalogSearchType(rawValue: typeRaw) ?? .all
             let allResults: [CatalogSearchCard] = [
-                CatalogSearchCard(imdbId: "tt15239678", mediaType: .movie, title: "Dune: Part Two", year: "2024", posterUrl: nil, overview: "Paul Atreides unites with the Fremen."),
-                CatalogSearchCard(imdbId: "tt11280740", mediaType: .series, title: "Severance", year: "2022", posterUrl: nil, overview: "Work-life balance taken literally."),
+                CatalogSearchCard(imdbId: "tt15239678", mediaType: .movie, title: "Dune: Part Two", year: "2024", posterUrl: "https://watch.example.com/mock-artwork/dune-poster.png", overview: "Paul Atreides unites with the Fremen."),
+                CatalogSearchCard(imdbId: "tt11280740", mediaType: .series, title: "Severance", year: "2022", posterUrl: "https://watch.example.com/mock-artwork/severance-poster.png", overview: "Work-life balance taken literally."),
             ]
             let filtered = allResults.filter { card in
                 let matchesType = searchType == .all || card.mediaType.rawValue == searchType.rawValue
@@ -544,8 +579,8 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                     mediaType: .series,
                     title: "Severance",
                     year: "2022",
-                    posterUrl: nil,
-                    backgroundUrl: nil,
+                    posterUrl: "https://watch.example.com/mock-artwork/severance-poster.png",
+                    backgroundUrl: "https://watch.example.com/mock-artwork/severance-backdrop.png",
                     overview: "Mark leads a team of office workers whose memories have been surgically divided.",
                     genres: ["Drama", "Sci-Fi", "Thriller"],
                     imdbRating: "8.7",
@@ -585,8 +620,12 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                 mediaType: .movie,
                 title: imdbId == "tt0133093" ? "The Matrix" : "Dune: Part Two",
                 year: imdbId == "tt0133093" ? "1999" : "2024",
-                posterUrl: nil,
-                backgroundUrl: nil,
+                posterUrl: imdbId == "tt0133093"
+                    ? "https://watch.example.com/mock-artwork/matrix-poster.png"
+                    : "https://watch.example.com/mock-artwork/dune-poster.png",
+                backgroundUrl: imdbId == "tt0133093"
+                    ? "https://watch.example.com/mock-artwork/matrix-backdrop.png"
+                    : "https://watch.example.com/mock-artwork/dune-backdrop.png",
                 overview: "Paul Atreides unites with Chani and the Fremen while seeking revenge.",
                 genres: ["Sci-Fi", "Adventure"],
                 imdbRating: "8.5",
@@ -1250,7 +1289,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             imdbId: "tt15239678",
             title: "Dune: Part Two",
             year: "2024",
-            posterUrl: nil,
+            posterUrl: "https://watch.example.com/mock-artwork/dune-poster.png",
             note: "4K HDR please",
             status: .pending,
             fulfillmentMode: nil,
@@ -1301,7 +1340,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             imdbId: "tt11280740",
             title: "Severance",
             year: "2022",
-            posterUrl: nil,
+            posterUrl: "https://watch.example.com/mock-artwork/severance-poster.png",
             note: nil,
             status: .partial,
             fulfillmentMode: .external,
@@ -1704,6 +1743,197 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             headerFields: ["Content-Type": "application/json"]
         )!
         return (response, Data(body.utf8))
+    }
+
+    private static func mockArtworkPNG(for slug: String) -> Data {
+        lock.lock()
+        if let cached = artworkCache[slug] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let isBackdrop = slug.contains("backdrop")
+        let size = isBackdrop ? CGSize(width: 960, height: 540) : CGSize(width: 400, height: 600)
+        let style = artworkStyle(for: slug)
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let data = renderer.pngData { ctx in
+            let cg = ctx.cgContext
+            let rect = CGRect(origin: .zero, size: size)
+            let colors = [style.top.cgColor, style.mid.cgColor, style.bottom.cgColor] as CFArray
+            if let gradient = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: colors,
+                locations: [0.0, 0.55, 1.0]
+            ) {
+                cg.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: 0, y: 0),
+                    end: CGPoint(x: size.width, y: size.height),
+                    options: []
+                )
+            }
+
+            // Subtle luminous cinema orb
+            let orbCenter = CGPoint(
+                x: isBackdrop ? size.width * 0.78 : size.width * 0.5,
+                y: isBackdrop ? size.height * 0.36 : size.height * 0.36
+            )
+            let orbRadius = min(size.width, size.height) * (isBackdrop ? 0.36 : 0.30)
+            if let glow = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: [style.accent.withAlphaComponent(0.55).cgColor, style.accent.withAlphaComponent(0.0).cgColor] as CFArray,
+                locations: [0.0, 1.0]
+            ) {
+                cg.drawRadialGradient(
+                    glow,
+                    startCenter: orbCenter,
+                    startRadius: 6,
+                    endCenter: orbCenter,
+                    endRadius: orbRadius,
+                    options: []
+                )
+            }
+
+            // Minimal geometric ring motif
+            cg.setStrokeColor(style.accent.withAlphaComponent(0.38).cgColor)
+            cg.setLineWidth(isBackdrop ? 4 : 3)
+            let ringRect = CGRect(
+                x: orbCenter.x - orbRadius * 0.56,
+                y: orbCenter.y - orbRadius * 0.56,
+                width: orbRadius * 1.12,
+                height: orbRadius * 1.12
+            )
+            cg.strokeEllipse(in: ringRect)
+
+            // Bottom subtle vignette for editorial typography legibility
+            let vignetteColors = [
+                UIColor.black.withAlphaComponent(0.0).cgColor,
+                UIColor.black.withAlphaComponent(0.62).cgColor,
+            ] as CFArray
+            if let vignette = CGGradient(
+                colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                colors: vignetteColors,
+                locations: [0.0, 1.0]
+            ) {
+                cg.drawLinearGradient(
+                    vignette,
+                    start: CGPoint(x: 0, y: size.height * 0.48),
+                    end: CGPoint(x: 0, y: size.height),
+                    options: []
+                )
+            }
+
+            if !isBackdrop {
+                let badgeAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 20, weight: .bold),
+                    .foregroundColor: style.accent,
+                ]
+                (style.eyebrow as NSString).draw(
+                    in: CGRect(x: 28, y: size.height - 148, width: size.width - 56, height: 28),
+                    withAttributes: badgeAttrs
+                )
+
+                let titleAttrs: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: 38, weight: .heavy),
+                    .foregroundColor: UIColor.white,
+                ]
+                (style.title as NSString).draw(
+                    in: CGRect(x: 28, y: size.height - 116, width: size.width - 56, height: 92),
+                    withAttributes: titleAttrs
+                )
+            }
+            _ = rect
+        }
+
+        lock.lock()
+        artworkCache[slug] = data
+        lock.unlock()
+        return data
+    }
+
+    private struct ArtworkStyle {
+        let title: String
+        let eyebrow: String
+        let top: UIColor
+        let mid: UIColor
+        let bottom: UIColor
+        let accent: UIColor
+    }
+
+    private static func artworkStyle(for slug: String) -> ArtworkStyle {
+        if slug.contains("dune") {
+            return ArtworkStyle(
+                title: "DUNE\nPART TWO",
+                eyebrow: "2024 · SCI-FI",
+                top: UIColor(red: 0.56, green: 0.30, blue: 0.13, alpha: 1),
+                mid: UIColor(red: 0.25, green: 0.16, blue: 0.12, alpha: 1),
+                bottom: UIColor(red: 0.06, green: 0.08, blue: 0.13, alpha: 1),
+                accent: UIColor(red: 0.98, green: 0.75, blue: 0.36, alpha: 1)
+            )
+        }
+        if slug.contains("matrix") {
+            return ArtworkStyle(
+                title: "THE\nMATRIX",
+                eyebrow: "1999 · SCI-FI",
+                top: UIColor(red: 0.05, green: 0.27, blue: 0.22, alpha: 1),
+                mid: UIColor(red: 0.04, green: 0.15, blue: 0.16, alpha: 1),
+                bottom: UIColor(red: 0.04, green: 0.07, blue: 0.11, alpha: 1),
+                accent: UIColor(red: 0.29, green: 0.87, blue: 0.50, alpha: 1)
+            )
+        }
+        if slug.contains("arrival") {
+            return ArtworkStyle(
+                title: "ARRIVAL",
+                eyebrow: "2016 · MYSTERY",
+                top: UIColor(red: 0.14, green: 0.27, blue: 0.35, alpha: 1),
+                mid: UIColor(red: 0.10, green: 0.17, blue: 0.24, alpha: 1),
+                bottom: UIColor(red: 0.05, green: 0.07, blue: 0.12, alpha: 1),
+                accent: UIColor(red: 0.40, green: 0.91, blue: 0.98, alpha: 1)
+            )
+        }
+        if slug.contains("bladerunner") {
+            return ArtworkStyle(
+                title: "BLADE\nRUNNER 2049",
+                eyebrow: "2017 · NEO-NOIR",
+                top: UIColor(red: 0.58, green: 0.22, blue: 0.18, alpha: 1),
+                mid: UIColor(red: 0.18, green: 0.14, blue: 0.24, alpha: 1),
+                bottom: UIColor(red: 0.05, green: 0.08, blue: 0.14, alpha: 1),
+                accent: UIColor(red: 0.13, green: 0.83, blue: 0.93, alpha: 1)
+            )
+        }
+        if slug.contains("severance") {
+            return ArtworkStyle(
+                title: "SEVERANCE",
+                eyebrow: "2022 · SERIES",
+                top: UIColor(red: 0.06, green: 0.34, blue: 0.44, alpha: 1),
+                mid: UIColor(red: 0.05, green: 0.19, blue: 0.29, alpha: 1),
+                bottom: UIColor(red: 0.04, green: 0.07, blue: 0.13, alpha: 1),
+                accent: UIColor(red: 0.40, green: 0.91, blue: 0.98, alpha: 1)
+            )
+        }
+        if slug.contains("andor") {
+            return ArtworkStyle(
+                title: "ANDOR",
+                eyebrow: "2022 · SERIES",
+                top: UIColor(red: 0.31, green: 0.18, blue: 0.20, alpha: 1),
+                mid: UIColor(red: 0.13, green: 0.14, blue: 0.22, alpha: 1),
+                bottom: UIColor(red: 0.05, green: 0.07, blue: 0.12, alpha: 1),
+                accent: UIColor(red: 0.96, green: 0.62, blue: 0.28, alpha: 1)
+            )
+        }
+        return ArtworkStyle(
+            title: "SILO",
+            eyebrow: "2023 · SERIES",
+            top: UIColor(red: 0.12, green: 0.26, blue: 0.33, alpha: 1),
+            mid: UIColor(red: 0.09, green: 0.16, blue: 0.22, alpha: 1),
+            bottom: UIColor(red: 0.04, green: 0.07, blue: 0.12, alpha: 1),
+            accent: UIColor(red: 0.56, green: 0.86, blue: 0.94, alpha: 1)
+        )
     }
 }
 #endif

@@ -51,6 +51,7 @@ struct UserCreditsSheet: View {
                         }
                         .padding(12)
                         .editorialInsetSubCard(highlighted: true)
+                        .accessibilityIdentifier("admin.userCredits.feedbackBanner")
                     }
 
                     if let loadError {
@@ -412,9 +413,11 @@ struct UserCreditsSheet: View {
                 summary = response.creditSummary
                 overrideInput = response.creditSummary.dailyAllowanceOverride.map(String.init) ?? ""
                 onSummaryUpdated(response.creditSummary)
-                feedbackMessage = overrideValue == nil
-                    ? "Reset to global daily allowance."
-                    : "Daily allowance override set to \(overrideValue)."
+                if let overrideValue {
+                    feedbackMessage = "Daily allowance override set to \(overrideValue)."
+                } else {
+                    feedbackMessage = "Reset to global daily allowance."
+                }
                 AppHaptics.success()
             } catch {
                 overrideError = error.localizedDescription
