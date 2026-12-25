@@ -1,0 +1,1665 @@
+import SwiftUI
+
+struct SourcePickerContext: Identifiable, Equatable, Sendable {
+    let mediaType: CatalogMediaType
+    let imdbId: String
+    let title: String
+    let year: String?
+    let posterUrl: String?
+    let episodes: [BatchEpisodeSelection]
+    let requestId: Int?
+    let expectedVersion: Int?
+
+    var id: String {
+        let epKey = episodes.map { "\($0.season):\($0.episode):\($0.requestItemId ?? -1)" }.joined(separator: ",")
+        return "\(mediaType.rawValue):\(imdbId):\(requestId ?? 0):\(epKey)"
+    }
+}
+
+enum SourcePickerCompletionResult: Sendable {
+    case directSingle(DownloadDTO)
+    case directBatch([DownloadDTO])
+    case fulfilledRequest(FulfillRequestResponse)
+}
+
+struct SourcePickerSheet: View {
+    private enum Step {
+        case anchor
+        case review
+    }
+
+    @Environment(AuthSessionStore.self) private var session
+    @Environment(LiveSessionStore.self) private var liveStore
+    @Environment(\.dismiss) private var dismiss
+
+    let server: ServerProfile
+    let context: SourcePickerContext
+    let downloadsStore: DownloadsStore?
+    let onCompleted: (SourcePickerCompletionResult) -> Void
+    let onVersionConflict: ((String) -> Void)?
+
+    @State private var step: Step = .anchor
+    @State private var settings: DownloadDefaultsSettings?
+    @State private var detectedRoots: [MediaRootInfo] = []
+
+    @State private var activeSeason: Int = 1
+    @State private var anchorEpisodeBySeason: [Int: Int] = [:]
+    @State private var batchRowsBySeason: [Int: [BatchReviewRow]] = [:]
+
+    @State private var allStreams: [ParsedStreamDTO] = []
+    @State private var isLoadingStreams: Bool = false
+    @State private var streamsError: String?
+    @State private var streamsReqSeq: Int = 0
+
+    @State private var cachedOnly: Bool = true
+    @State private var playableOnly: Bool = false
+    @State private var resFilter: String = "all"
+    @State private var searchQuery: String = ""
+    @State private var sortOrder: StreamSortOrder = .addon
+    @State private var selectedStreamID: String?
+    @State private var expandedRawStreamID: String?
+    @State private var allowUncached: Bool = false
+
+    @State private var destinationDir: String = ""
+    @State private var rememberedDestinationDir: String?
+    @State private var useJellyfinNaming: Bool = true
+    @State private var smartNaming: Bool = true
+    @State private var collisionPolicy: CollisionPolicy = .error
+    @State private var pathPreview: PreviewPathResponse?
+    @State private var isLoadingPreview: Bool = false
+    @State private var previewSeq: Int = 0
+    @State private var showingFolderBrowser: Bool = false
+
+    @State private var isMatchingBatch: Bool = false
+    @State private var isSubmitting: Bool = false
+    @State private var submitError: String?
+    @State private var collisionAlertMessage: String?
+    @State private var lastSubmitWasBatch: Bool = false
+    @State private var triggerJellyfinRefresh: Bool = false
+    @State private var fulfillIdempotencyTracker = FulfillDownloadIdempotencyTracker()
+
+    init(
+        server: ServerProfile,
+        context: SourcePickerContext,
+        downloadsStore: DownloadsStore? = nil,
+        onCompleted: @escaping (SourcePickerCompletionResult) -> Void,
+        onVersionConflict: ((String) -> Void)? = nil
+    ) {
+        self.server = server
+        self.context = context
+        self.downloadsStore = downloadsStore
+        self.onCompleted = onCompleted
+        self.onVersionConflict = onVersionConflict
+    }
+
+    // MARK: - Derived State
+
+    private var seasonGroups: [(season: Int, episodes: [BatchEpisodeSelection])] {
+        guard context.mediaType == .series, !context.episodes.isEmpty else { return [] }
+        return SourcePickerUtils.groupSelectionsBySeason(context.episodes)
+    }
+
+    private var isMultiEpisode: Bool {
+        context.mediaType == .series && context.episodes.count > 1
+    }
+
+    private var currentSeasonEpisodes: [BatchEpisodeSelection] {
+        seasonGroups.first(where: { $0.season == activeSeason })?.episodes ?? []
+    }
+
+    private var currentAnchorEpisode: Int? {
+        guard context.mediaType == .series else { return nil }
+        if context.episodes.count == 1 {
+            return context.episodes[0].episode
+        }
+        return anchorEpisodeBySeason[activeSeason] ?? currentSeasonEpisodes.first?.episode
+    }
+
+    private var filteredStreams: [ParsedStreamDTO] {
+        SourcePickerUtils.filterAndSortStreams(
+            allStreams,
+            criteria: StreamFilterCriteria(
+                resolution: resFilter,
+                cachedOnly: cachedOnly,
+                playableOnly: playableOnly,
+                query: searchQuery,
+                sort: sortOrder
+            )
+        )
+    }
+
+    private var selectedStream: ParsedStreamDTO? {
+        guard let selectedStreamID else { return nil }
+        return allStreams.first(where: { $0.id == selectedStreamID })
+    }
+
+    private var anchorRequiresUncachedGate: Bool {
+        SourcePickerUtils.requiresUncachedConfirmation(selectedStream)
+    }
+
+    private var rootPresets: [DownloadLibraryRootPreset] {
+        let configured = settings?.libraryRoots ?? []
+        if !configured.isEmpty { return configured }
+        return detectedRoots.enumerated().map { idx, root in
+            let label = root.path.split(separator: "/").last.map(String.init) ?? root.path
+            return DownloadLibraryRootPreset(
+                id: "root-\(idx)",
+                label: label,
+                containerPath: root.path,
+                jellyfinPath: nil
+            )
+        }
+    }
+
+    private var allBatchRows: [BatchReviewRow] {
+        var rows: [BatchReviewRow] = []
+        for group in seasonGroups {
+            if let existing = batchRowsBySeason[group.season], !existing.isEmpty {
+                rows.append(contentsOf: existing)
+            } else {
+                for ep in group.episodes {
+                    let trimmedTitle = ep.episodeTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    rows.append(
+                        BatchReviewRow(
+                            season: ep.season,
+                            episode: ep.episode,
+                            episodeTitle: trimmedTitle.isEmpty ? "Episode \(ep.episode)" : trimmedTitle,
+                            requestItemId: ep.requestItemId,
+                            confidence: .none,
+                            selectedStream: nil,
+                            alternatives: [],
+                            action: .pending,
+                            note: "",
+                            reason: "",
+                            loadingStreams: false,
+                            error: nil
+                        )
+                    )
+                }
+            }
+        }
+        return rows
+    }
+
+    private var batchDownloadCount: Int {
+        allBatchRows.filter { $0.action == .download && $0.selectedStream?.url != nil }.count
+    }
+
+    private var batchExternalCount: Int {
+        allBatchRows.filter { $0.action == .external }.count
+    }
+
+    private var batchDeclineCount: Int {
+        allBatchRows.filter { $0.action == .decline }.count
+    }
+
+    private var batchHasUncachedDownload: Bool {
+        allBatchRows.contains { $0.action == .download && SourcePickerUtils.requiresUncachedConfirmation($0.selectedStream) }
+    }
+
+    private var canProceedAnchor: Bool {
+        guard let stream = selectedStream, stream.playable, stream.url != nil else { return false }
+        if anchorRequiresUncachedGate && !allowUncached { return false }
+        return true
+    }
+
+    private var canSubmitSingle: Bool {
+        guard canProceedAnchor else { return false }
+        guard !destinationDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if pathPreview?.collision == true && collisionPolicy == .error { return false }
+        return true
+    }
+
+    private var canSubmitBatch: Bool {
+        let rows = allBatchRows
+        guard !rows.isEmpty else { return false }
+        if batchHasUncachedDownload && !allowUncached { return false }
+        if batchDownloadCount > 0 && destinationDir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        if context.requestId == nil && batchDownloadCount == 0 { return false }
+        for row in rows {
+            if row.action == .download && row.selectedStream?.url == nil { return false }
+            if row.action == .decline && row.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return false
+            }
+        }
+        return true
+    }
+
+    // MARK: - Body
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                    headerBanner
+
+                    if isMultiEpisode && seasonGroups.count > 1 {
+                        seasonSwitcherBar
+                    }
+
+                    if step == .anchor {
+                        anchorStepContent
+                    } else {
+                        batchReviewStepContent
+                    }
+
+                    destinationSummaryCard
+
+                    if let submitError {
+                        errorBanner(submitError)
+                    }
+                }
+                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            }
+            .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle(step == .review ? "Batch Season Review" : "Source Picker")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .disabled(isSubmitting)
+                }
+
+                ToolbarItem(placement: .confirmationAction) {
+                    if step == .anchor {
+                        if isMultiEpisode {
+                            Button(isMatchingBatch ? "Matching…" : "Match (\(currentSeasonEpisodes.count))") {
+                                Task { await matchCurrentSeason() }
+                            }
+                            .fontWeight(.semibold)
+                            .disabled(!canProceedAnchor || isMatchingBatch || isSubmitting)
+                            .accessibilityIdentifier("sourcePicker.matchBatchButton")
+                        } else {
+                            Button(isSubmitting ? "Queueing…" : (context.requestId != nil ? "Fulfill" : "Download")) {
+                                Task { await submitSingle() }
+                            }
+                            .fontWeight(.semibold)
+                            .disabled(!canSubmitSingle || isSubmitting)
+                            .accessibilityIdentifier("sourcePicker.submitButton")
+                        }
+                    } else {
+                        Button(isSubmitting ? "Applying…" : (context.requestId != nil ? "Apply" : "Queue (\(batchDownloadCount))")) {
+                            Task { await submitBatch() }
+                        }
+                        .fontWeight(.semibold)
+                        .disabled(!canSubmitBatch || isSubmitting)
+                        .accessibilityIdentifier("sourcePicker.submitButton")
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                bottomActionBar
+            }
+            .sheet(isPresented: $showingFolderBrowser) {
+                FolderBrowserSheet(
+                    server: server,
+                    mediaType: context.mediaType,
+                    imdbId: context.imdbId,
+                    title: context.title,
+                    year: context.year,
+                    season: context.mediaType == .series ? activeSeason : nil,
+                    episode: context.mediaType == .series ? currentAnchorEpisode : nil,
+                    episodeTitle: currentAnchorSelection?.episodeTitle,
+                    originalFilename: selectedStream?.filename,
+                    presetRoots: rootPresets,
+                    initialConfig: FolderDestinationConfig(
+                        destinationDir: destinationDir,
+                        useJellyfinNaming: useJellyfinNaming,
+                        smartNaming: smartNaming,
+                        collisionPolicy: collisionPolicy
+                    )
+                ) { updatedConfig, updatedPreview in
+                    destinationDir = updatedConfig.destinationDir
+                    useJellyfinNaming = updatedConfig.useJellyfinNaming
+                    smartNaming = updatedConfig.smartNaming
+                    collisionPolicy = updatedConfig.collisionPolicy
+                    if let updatedPreview {
+                        pathPreview = updatedPreview
+                    } else {
+                        Task { await refreshPathPreview() }
+                    }
+                }
+            }
+            .confirmationDialog(
+                "Destination File Already Exists",
+                isPresented: Binding(
+                    get: { collisionAlertMessage != nil },
+                    set: { if !$0 { collisionAlertMessage = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Keep Both (Suffix)") {
+                    resolveCollision(policy: .suffix)
+                }
+                Button("Overwrite Existing", role: .destructive) {
+                    resolveCollision(policy: .overwrite)
+                }
+                Button("Pick Another Folder") {
+                    collisionAlertMessage = nil
+                    showingFolderBrowser = true
+                }
+                Button("Cancel", role: .cancel) {
+                    collisionAlertMessage = nil
+                }
+            } message: {
+                Text(collisionAlertMessage ?? "Choose how to resolve the destination file collision.")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("sourcePicker.root")
+            .task(id: context.id) {
+                await initializeForContext()
+            }
+        }
+    }
+
+    private var currentAnchorSelection: BatchEpisodeSelection? {
+        guard context.mediaType == .series else { return nil }
+        if let anchorEp = currentAnchorEpisode {
+            return currentSeasonEpisodes.first(where: { $0.episode == anchorEp }) ?? context.episodes.first
+        }
+        return context.episodes.first
+    }
+
+    // MARK: - Header & Season Switcher
+
+    private var headerBanner: some View {
+        EditorialCardContainer(
+            title: context.requestId != nil ? "Request Fulfillment" : "Direct Download",
+            trailing: context.mediaType.displayName
+        ) {
+            HStack(spacing: 12) {
+                ArtworkImageView(
+                    urlString: context.posterUrl,
+                    mediaType: context.mediaType,
+                    cornerRadius: 10
+                )
+                .frame(width: 44, height: 66)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(context.title)
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+
+                    HStack(spacing: 6) {
+                        if let year = context.year, !year.isEmpty {
+                            Text(year)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let requestId = context.requestId {
+                            Text("Fulfilling Request #\(requestId)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.watchAccent)
+                        } else if isMultiEpisode {
+                            Text("Batch · \(context.episodes.count) episodes")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.watchAccent)
+                        } else if context.mediaType == .series, let ep = currentAnchorEpisode {
+                            Text(WatchFormatting.episodeCode(season: activeSeason, episode: ep))
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(Color.watchAccent)
+                        }
+                    }
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var seasonSwitcherBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(seasonGroups, id: \.season) { group in
+                    let isSelected = activeSeason == group.season
+                    let matchedCount = (batchRowsBySeason[group.season] ?? [])
+                        .filter { $0.action == .download && $0.selectedStream != nil }
+                        .count
+                    Button {
+                        AppHaptics.selection()
+                        switchSeason(to: group.season)
+                    } label: {
+                        Text("\(group.season == 0 ? "Season 00" : "Season \(group.season)") (\(matchedCount)/\(group.episodes.count))")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isSelected ? Color.watchOnAccent : .primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(isSelected ? Color.watchAccent : Color.watchCard, in: Capsule())
+                            .overlay {
+                                Capsule().strokeBorder(
+                                    isSelected ? Color.watchAccent : Color.primary.opacity(0.08),
+                                    lineWidth: 1
+                                )
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - Anchor Step
+
+    @ViewBuilder
+    private var anchorStepContent: some View {
+        if isMultiEpisode && currentSeasonEpisodes.count > 1 {
+            EditorialCardContainer(title: "Anchor Episode") {
+                HStack {
+                    Text("Pick stream for anchor:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Picker(
+                        "Anchor Episode",
+                        selection: Binding(
+                            get: { currentAnchorEpisode ?? currentSeasonEpisodes.first?.episode ?? 1 },
+                            set: { newEp in
+                                anchorEpisodeBySeason[activeSeason] = newEp
+                                selectedStreamID = nil
+                                allowUncached = false
+                                Task {
+                                    await loadAnchorStreams()
+                                    await refreshPathPreview()
+                                }
+                            }
+                        )
+                    ) {
+                        ForEach(currentSeasonEpisodes) { ep in
+                            Text("\(WatchFormatting.episodeCode(season: ep.season, episode: ep.episode))\(ep.episodeTitle.map { " — \($0)" } ?? "")")
+                                .tag(ep.episode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(Color.watchAccent)
+                }
+            }
+        }
+
+        filterControlsCard
+
+        if let streamsError {
+            errorBanner(streamsError)
+        }
+
+        if isLoadingStreams {
+            EditorialCardContainer(title: "Loading Streams") {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .tint(Color.watchAccent)
+                    Text("Querying AIOStreams for available HTTP streams…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
+            }
+        } else if filteredStreams.isEmpty {
+            EditorialCardContainer(title: "No Matching Streams") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(
+                        allStreams.isEmpty
+                            ? "No streams were returned by the Stream Addon."
+                            : "No streams match your active filters. Try disabling Cached only or clearing the search query."
+                    )
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                    if !allStreams.isEmpty {
+                        Button("Reset Filters") {
+                            cachedOnly = false
+                            playableOnly = false
+                            resFilter = "all"
+                            searchQuery = ""
+                        }
+                        .buttonStyle(.registryOutline)
+                        .controlSize(.small)
+                    }
+                }
+            }
+        } else {
+            EditorialCardContainer(
+                title: "Available Streams",
+                trailing: "\(filteredStreams.count) of \(allStreams.count)"
+            ) {
+                VStack(spacing: 8) {
+                    ForEach(filteredStreams) { stream in
+                        streamRow(stream)
+                    }
+                }
+            }
+        }
+
+        if anchorRequiresUncachedGate {
+            uncachedConfirmationCard
+        }
+    }
+
+    private var filterControlsCard: some View {
+        EditorialCardContainer(title: "Filter & Sort") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Search release, group, codec, language…", text: $searchQuery)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.subheadline)
+                        .accessibilityIdentifier("sourcePicker.searchField")
+                    if !searchQuery.isEmpty {
+                        Button {
+                            searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                HStack(spacing: 12) {
+                    Toggle("Cached only", isOn: $cachedOnly)
+                        .font(.caption.weight(.semibold))
+                        .tint(Color.watchAccent)
+                        .accessibilityIdentifier("sourcePicker.cachedOnlyToggle")
+
+                    Toggle("Playable only", isOn: $playableOnly)
+                        .font(.caption.weight(.semibold))
+                        .tint(Color.watchAccent)
+                        .accessibilityIdentifier("sourcePicker.playableOnlyToggle")
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(SourcePickerUtils.resolutionChoices, id: \.self) { res in
+                            let isSelected = resFilter == res
+                            Button {
+                                AppHaptics.selection()
+                                resFilter = res
+                            } label: {
+                                Text(res == "all" ? "All Res" : res)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(isSelected ? Color.watchOnAccent : .primary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(isSelected ? Color.watchAccent : Color.watchPaper, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("sourcePicker.res.\(res)")
+                        }
+                    }
+                }
+
+                HStack {
+                    Picker("Sort", selection: $sortOrder) {
+                        ForEach(StreamSortOrder.allCases) { order in
+                            Text(order.displayLabel).tag(order)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(Color.watchAccent)
+
+                    Spacer()
+
+                    Button {
+                        AppHaptics.selection()
+                        Task { await loadAnchorStreams() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.watchAccent)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoadingStreams)
+                }
+            }
+        }
+    }
+
+    private func streamRow(_ stream: ParsedStreamDTO) -> some View {
+        let isSelected = selectedStreamID == stream.id
+        let isRawExpanded = expandedRawStreamID == stream.id
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
+                FlowChipsLayout(spacing: 5) {
+                    if let res = stream.resolution {
+                        streamBadge(res, tint: Color.watchAccent)
+                    }
+                    if let codec = stream.codec {
+                        streamBadge(codec, tint: .indigo)
+                    }
+                    ForEach(stream.hdr, id: \.self) { tag in
+                        streamBadge(tag, tint: .purple)
+                    }
+                    if let size = stream.sizeBytes {
+                        streamBadge(WatchFormatting.byteSize(size), tint: .secondary)
+                    }
+                    if !stream.playable {
+                        streamBadge(
+                            stream.unsupportedReason == .errorRow ? "ERROR" : "UNSUPPORTED",
+                            tint: .red
+                        )
+                    } else {
+                        streamBadge(stream.cacheStatus.displayBadge, tint: cacheStatusTint(stream.cacheStatus))
+                    }
+                    if let group = stream.releaseGroup {
+                        streamBadge(group, tint: .secondary)
+                    }
+                    if let addon = stream.addonName {
+                        streamBadge(addon, tint: .teal)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(Color.watchAccent)
+                }
+            }
+
+            Text(stream.filename ?? (stream.rawName.isEmpty ? "Unnamed stream" : stream.rawName))
+                .font(.caption.weight(.semibold).monospaced())
+                .foregroundStyle(.primary)
+                .lineLimit(3)
+
+            if let metadata = SourcePickerUtils.formatMetadataSummary(stream) {
+                Text(metadata)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            if !stream.playable {
+                Text(SourcePickerUtils.formatUnsupportedReason(stream.unsupportedReason))
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button(isRawExpanded ? "Hide Raw" : "Raw Info") {
+                    expandedRawStreamID = isRawExpanded ? nil : stream.id
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Color.watchAccent)
+                .buttonStyle(.plain)
+            }
+
+            if isRawExpanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !stream.rawName.isEmpty {
+                        Text(stream.rawName)
+                            .font(.caption2.weight(.semibold).monospaced())
+                    }
+                    if !stream.rawDescription.isEmpty {
+                        Text(stream.rawDescription)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+        .padding(11)
+        .editorialInsetSubCard(highlighted: isSelected)
+        .opacity(stream.playable ? 1.0 : 0.65)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard stream.playable, stream.url != nil else { return }
+            AppHaptics.selection()
+            selectedStreamID = stream.id
+            if !SourcePickerUtils.requiresUncachedConfirmation(stream) {
+                allowUncached = false
+            }
+            submitError = nil
+            Task { await refreshPathPreview() }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(stream.playable ? .isButton : [])
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("sourcePicker.stream.\(stream.id)")
+    }
+
+    // MARK: - Batch Review Step
+
+    @ViewBuilder
+    private var batchReviewStepContent: some View {
+        EditorialCardContainer(
+            title: "Matched Episodes",
+            trailing: "\(batchDownloadCount) download"
+        ) {
+            VStack(spacing: 10) {
+                ForEach(allBatchRows) { row in
+                    batchReviewRowCard(row)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sourcePicker.batchReviewList")
+
+        if batchHasUncachedDownload {
+            uncachedConfirmationCard
+        }
+
+        if context.requestId != nil && batchExternalCount > 0 {
+            EditorialCardContainer(title: "Jellyfin Library Refresh") {
+                Toggle("Trigger Jellyfin refresh for external items", isOn: $triggerJellyfinRefresh)
+                    .tint(Color.watchAccent)
+            }
+        }
+    }
+
+    private func batchReviewRowCard(_ row: BatchReviewRow) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(WatchFormatting.episodeCode(season: row.season, episode: row.episode))
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(Color.watchAccent)
+
+                Text(row.episodeTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                streamBadge(row.confidence.displayBadge, tint: confidenceTint(row.confidence))
+            }
+
+            if let selected = row.selectedStream {
+                Text(selected.filename ?? selected.rawName)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            } else {
+                Text(row.error ?? "No automatic stream match found.")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+
+            HStack(spacing: 8) {
+                if SourcePickerUtils.shouldShowAlternativeSelector(row) {
+                    Menu {
+                        ForEach(row.alternatives) { alt in
+                            Button {
+                                mutateRow(season: row.season, episode: row.episode) { current in
+                                    SourcePickerUtils.applyAlternativeSelection(row: current, streamID: alt.id)
+                                }
+                            } label: {
+                                let sizeStr = alt.sizeBytes.map { " · \(WatchFormatting.byteSize($0))" } ?? ""
+                                Text("\(alt.resolution ?? "HTTP")\(sizeStr) · \(alt.releaseGroup ?? alt.filename ?? alt.id)")
+                            }
+                        }
+                    } label: {
+                        Label("Swap Stream (\(row.alternatives.count))", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.registryOutline)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("sourcePicker.swapStream.\(row.season).\(row.episode)")
+                }
+
+                Button {
+                    Task { await fetchStreamsForRow(season: row.season, episode: row.episode) }
+                } label: {
+                    if row.loadingStreams {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("Fetch", systemImage: "magnifyingglass")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+                .buttonStyle(.registryOutline)
+                .controlSize(.small)
+                .disabled(row.loadingStreams)
+
+                Spacer()
+
+                if context.requestId != nil {
+                    Picker(
+                        "Disposition",
+                        selection: Binding(
+                            get: { row.action },
+                            set: { nextAction in
+                                mutateRow(season: row.season, episode: row.episode) { current in
+                                    var copy = current
+                                    copy.action = nextAction
+                                    return copy
+                                }
+                            }
+                        )
+                    ) {
+                        ForEach(FulfillAction.allCases, id: \.self) { action in
+                            Text(action.displayLabel).tag(action)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(Color.watchAccent)
+                }
+            }
+
+            if context.requestId != nil && row.action == .external {
+                TextField(
+                    "Optional fulfillment note…",
+                    text: Binding(
+                        get: { row.note },
+                        set: { value in
+                            mutateRow(season: row.season, episode: row.episode) { current in
+                                var copy = current
+                                copy.note = value
+                                return copy
+                            }
+                        }
+                    )
+                )
+                .font(.caption)
+                .padding(8)
+                .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if context.requestId != nil && row.action == .decline {
+                TextField(
+                    "Required rejection reason…",
+                    text: Binding(
+                        get: { row.reason },
+                        set: { value in
+                            mutateRow(season: row.season, episode: row.episode) { current in
+                                var copy = current
+                                copy.reason = value
+                                return copy
+                            }
+                        }
+                    )
+                )
+                .font(.caption)
+                .padding(8)
+                .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+        .padding(11)
+        .editorialInsetSubCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sourcePicker.batchRow.\(row.season).\(row.episode)")
+    }
+
+    // MARK: - Destination & Uncached Cards
+
+    private var uncachedConfirmationCard: some View {
+        EditorialCardContainer(title: "Uncached Stream Warning") {
+            Toggle(
+                "I understand this stream is uncached and may fail or stall in aria2",
+                isOn: $allowUncached
+            )
+            .font(.caption.weight(.medium))
+            .tint(.orange)
+            .accessibilityIdentifier("sourcePicker.allowUncachedToggle")
+        }
+    }
+
+    private var destinationSummaryCard: some View {
+        EditorialCardContainer(
+            title: "Destination & Naming",
+            trailing: collisionPolicy.shortLabel
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                if !rootPresets.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(rootPresets) { preset in
+                                let isSelected = destinationDir == preset.containerPath
+                                Button {
+                                    AppHaptics.selection()
+                                    destinationDir = preset.containerPath
+                                    collisionPolicy = .error
+                                    submitError = nil
+                                    Task { await refreshPathPreview() }
+                                } label: {
+                                    Text(preset.label)
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(isSelected ? Color.watchOnAccent : .primary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(isSelected ? Color.watchAccent : Color.watchPaper, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(destinationDir.isEmpty ? "No folder selected" : destinationDir)
+                            .font(.caption.weight(.semibold).monospaced())
+                            .foregroundStyle(destinationDir.isEmpty ? .orange : .primary)
+                            .lineLimit(2)
+
+                        if let remembered = rememberedDestinationDir, remembered == destinationDir {
+                            Text("Restored from last download")
+                                .font(.caption2)
+                                .foregroundStyle(.green)
+                        }
+                    }
+
+                    Spacer()
+
+                    Button {
+                        AppHaptics.selection()
+                        showingFolderBrowser = true
+                    } label: {
+                        Label("Browse", systemImage: "folder.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.registryOutline)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("sourcePicker.browseFolderButton")
+                }
+                .padding(10)
+                .editorialInsetSubCard()
+
+                if isLoadingPreview {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Resolving destination path…")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let preview = pathPreview {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(preview.resolvedPath)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("sourcePicker.previewPath")
+
+                        if let detected = preview.detectedNaming {
+                            Text("Smart Naming: matched \(detected.sampleCount) file\(detected.sampleCount == 1 ? "" : "s") (\(detected.sampleFilename))")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.green)
+                        }
+
+                        if preview.collision && collisionPolicy == .error {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Destination already exists under No-Clobber policy.")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.red)
+                                HStack(spacing: 8) {
+                                    Button("Keep Both") {
+                                        collisionPolicy = .suffix
+                                        Task { await refreshPathPreview() }
+                                    }
+                                    .buttonStyle(.registryOutline)
+                                    .controlSize(.mini)
+
+                                    Button("Overwrite", role: .destructive) {
+                                        collisionPolicy = .overwrite
+                                        Task { await refreshPathPreview() }
+                                    }
+                                    .buttonStyle(.registryDestructive)
+                                    .controlSize(.mini)
+                                }
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var bottomActionBar: some View {
+        HStack(spacing: 10) {
+            if step == .review {
+                Button {
+                    step = .anchor
+                } label: {
+                    Label("Anchor", systemImage: "chevron.left")
+                }
+                .buttonStyle(.registryOutline)
+                .disabled(isSubmitting)
+            } else if isMultiEpisode && !batchRowsBySeason.isEmpty {
+                Button("Review Table") {
+                    step = .review
+                }
+                .buttonStyle(.registryOutline)
+                .disabled(isSubmitting)
+            }
+
+            Spacer()
+
+            if step == .anchor {
+                if isMultiEpisode {
+                    Button {
+                        Task { await matchCurrentSeason() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isMatchingBatch {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(isMatchingBatch ? "Matching…" : "Match \(currentSeasonEpisodes.count) Episodes")
+                        }
+                    }
+                    .buttonStyle(.registry)
+                    .disabled(!canProceedAnchor || isMatchingBatch || isSubmitting)
+                } else {
+                    Button {
+                        Task { await submitSingle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isSubmitting {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(isSubmitting ? "Queueing…" : (context.requestId != nil ? "Fulfill & Queue" : "Queue Download"))
+                        }
+                    }
+                    .buttonStyle(.registry)
+                    .disabled(!canSubmitSingle || isSubmitting)
+                }
+            } else {
+                Button {
+                    Task { await submitBatch() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isSubmitting {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(isSubmitting ? "Applying…" : batchApplyLabel)
+                    }
+                }
+                .buttonStyle(.registry)
+                .disabled(!canSubmitBatch || isSubmitting)
+            }
+        }
+        .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+    }
+
+    private var batchApplyLabel: String {
+        var parts = ["\(batchDownloadCount) Download"]
+        if batchExternalCount > 0 { parts.append("\(batchExternalCount) Ext") }
+        if batchDeclineCount > 0 { parts.append("\(batchDeclineCount) Decline") }
+        return "Apply (\(parts.joined(separator: " · ")))"
+    }
+
+    // MARK: - Helpers & Badges
+
+    private func streamBadge(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2.5)
+            .background(tint.opacity(0.14), in: Capsule())
+    }
+
+    private func cacheStatusTint(_ status: CacheStatus) -> Color {
+        switch status {
+        case .cached: .green
+        case .uncached: .orange
+        case .unknown, .other: .secondary
+        }
+    }
+
+    private func confidenceTint(_ confidence: BatchConfidence) -> Color {
+        switch confidence {
+        case .high: .green
+        case .medium: .orange
+        case .none: .red
+        case .unknown: .secondary
+        }
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityIdentifier("sourcePicker.errorBanner")
+    }
+
+    // MARK: - Async Operations
+
+    private func initializeForContext() async {
+        step = .anchor
+        allStreams = []
+        selectedStreamID = nil
+        expandedRawStreamID = nil
+        resFilter = "all"
+        searchQuery = ""
+        sortOrder = .addon
+        allowUncached = false
+        collisionPolicy = .error
+        submitError = nil
+        collisionAlertMessage = nil
+        batchRowsBySeason = [:]
+        pathPreview = nil
+        rememberedDestinationDir = nil
+        smartNaming = context.mediaType == .series
+        fulfillIdempotencyTracker.reset()
+
+        let groups = seasonGroups
+        if let first = groups.first {
+            activeSeason = first.season
+            var anchors: [Int: Int] = [:]
+            for group in groups {
+                if let firstEp = group.episodes.first {
+                    anchors[group.season] = firstEp.episode
+                }
+            }
+            anchorEpisodeBySeason = anchors
+        }
+
+        await loadDefaultsAndRoots()
+        await loadAnchorStreams()
+    }
+
+    private func loadDefaultsAndRoots() async {
+        guard let token = session.activeToken else { return }
+        let apiClient = session.apiClient
+
+        async let settingsFetch = try? apiClient.fetchDownloadDefaultsSettings(
+            baseURL: server.baseURL,
+            token: token,
+            serverID: server.id
+        )
+        async let rootsFetch = try? apiClient.fetchMediaRoots(
+            baseURL: server.baseURL,
+            token: token,
+            serverID: server.id
+        )
+        async let lastDestFetch = try? apiClient.fetchLastDestination(
+            baseURL: server.baseURL,
+            token: token,
+            serverID: server.id,
+            mediaType: context.mediaType,
+            imdbId: context.imdbId
+        )
+
+        let (settingsRes, rootsRes, lastDestRes) = await (settingsFetch, rootsFetch, lastDestFetch)
+
+        if let s = settingsRes?.settings {
+            settings = s
+            cachedOnly = s.cachedOnlyDefault
+            useJellyfinNaming = s.jellyfinNamingEnabled
+            triggerJellyfinRefresh = s.jellyfinEnabled
+        } else {
+            cachedOnly = true
+            useJellyfinNaming = true
+        }
+
+        detectedRoots = rootsRes?.roots ?? []
+
+        if let remembered = lastDestRes?.lastDestination, !remembered.destinationBaseDir.isEmpty {
+            destinationDir = remembered.destinationBaseDir
+            rememberedDestinationDir = remembered.destinationBaseDir
+            useJellyfinNaming = remembered.useJellyfinNaming
+            if context.mediaType == .series, let smart = remembered.smartNaming {
+                smartNaming = smart
+            }
+            await refreshPathPreview()
+            return
+        }
+
+        let presets = settingsRes?.settings.libraryRoots ?? []
+        if !presets.isEmpty {
+            let preferred = presets.first { preset in
+                let hay = "\(preset.label) \(preset.containerPath)".lowercased()
+                if context.mediaType == .movie {
+                    return hay.contains("movie") || hay.contains("film")
+                }
+                return hay.contains("tv") || hay.contains("show") || hay.contains("series") || hay.contains("anime")
+            } ?? presets[0]
+            destinationDir = preferred.containerPath
+        } else if let root = detectedRoots.first(where: { $0.writable }) ?? detectedRoots.first {
+            destinationDir = root.path
+        }
+
+        await refreshPathPreview()
+    }
+
+    private func loadAnchorStreams() async {
+        guard let token = session.activeToken else { return }
+        streamsReqSeq += 1
+        let seq = streamsReqSeq
+        let stremioId = context.mediaType == .series
+            ? "\(context.imdbId):\(activeSeason):\(currentAnchorEpisode ?? 1)"
+            : context.imdbId
+
+        isLoadingStreams = true
+        streamsError = nil
+        defer {
+            if seq == streamsReqSeq {
+                isLoadingStreams = false
+            }
+        }
+
+        do {
+            let response = try await session.apiClient.fetchStreams(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id,
+                mediaType: context.mediaType,
+                stremioId: stremioId
+            )
+            guard seq == streamsReqSeq else { return }
+            allStreams = response.streams
+
+            if let currentID = selectedStreamID,
+               response.streams.contains(where: { $0.id == currentID && $0.playable && $0.url != nil }) {
+                // Keep existing selection
+            } else {
+                let firstPlayable = SourcePickerUtils.filterAndSortStreams(
+                    response.streams,
+                    criteria: StreamFilterCriteria(
+                        resolution: resFilter,
+                        cachedOnly: cachedOnly,
+                        playableOnly: playableOnly,
+                        query: searchQuery,
+                        sort: sortOrder
+                    )
+                ).first(where: { $0.playable && $0.url != nil })
+                selectedStreamID = firstPlayable?.id
+            }
+            await refreshPathPreview()
+        } catch {
+            guard seq == streamsReqSeq else { return }
+            allStreams = []
+            selectedStreamID = nil
+            streamsError = error.localizedDescription
+        }
+    }
+
+    private func switchSeason(to season: Int) {
+        guard activeSeason != season else { return }
+        activeSeason = season
+        step = .anchor
+        selectedStreamID = nil
+        expandedRawStreamID = nil
+        allowUncached = false
+        Task {
+            await loadAnchorStreams()
+            await refreshPathPreview()
+        }
+    }
+
+    private func matchCurrentSeason() async {
+        guard let token = session.activeToken,
+              let anchorStream = selectedStream,
+              let anchorEp = currentAnchorEpisode,
+              !isMatchingBatch else { return }
+
+        let season = activeSeason
+        let seasonEps = currentSeasonEpisodes
+        let targetEpisodes = seasonEps.map(\.episode).filter { $0 != anchorEp }
+
+        isMatchingBatch = true
+        submitError = nil
+        defer { isMatchingBatch = false }
+
+        do {
+            var matchResults: [BatchMatchEpisodeResult] = []
+            if !targetEpisodes.isEmpty {
+                let payload = BatchMatchRequestPayload(
+                    imdbId: context.imdbId,
+                    season: season,
+                    anchorEpisode: anchorEp,
+                    anchorFingerprint: anchorStream.sourceFingerprint,
+                    anchorBingeGroup: anchorStream.bingeGroup,
+                    targetEpisodes: targetEpisodes,
+                    preferCached: cachedOnly
+                )
+                let response = try await session.apiClient.batchMatchStreams(
+                    baseURL: server.baseURL,
+                    token: token,
+                    serverID: server.id,
+                    payload: payload
+                )
+                matchResults = response.results
+            }
+
+            let rows = SourcePickerUtils.createBatchReviewRows(
+                season: season,
+                episodes: seasonEps,
+                anchorEpisode: anchorEp,
+                anchorStream: anchorStream,
+                anchorAlternatives: allStreams,
+                matchResults: matchResults,
+                isRequestFulfillment: context.requestId != nil
+            )
+            batchRowsBySeason[season] = rows
+            step = .review
+            AppHaptics.success()
+        } catch {
+            AppHaptics.error()
+            submitError = error.localizedDescription
+        }
+    }
+
+    private func fetchStreamsForRow(season: Int, episode: Int) async {
+        guard let token = session.activeToken else { return }
+        mutateRow(season: season, episode: episode) { current in
+            var copy = current
+            copy.loadingStreams = true
+            copy.error = nil
+            return copy
+        }
+
+        do {
+            let stremioId = "\(context.imdbId):\(season):\(episode)"
+            let response = try await session.apiClient.fetchStreams(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id,
+                mediaType: .series,
+                stremioId: stremioId
+            )
+            let playable = response.streams.filter { $0.playable && $0.url != nil }
+            let best = playable.first(where: { $0.cacheStatus == .cached }) ?? playable.first
+
+            mutateRow(season: season, episode: episode) { current in
+                var copy = current
+                copy.loadingStreams = false
+                copy.alternatives = playable
+                copy.selectedStream = best
+                copy.confidence = best != nil ? .medium : .none
+                if best != nil { copy.action = .download }
+                copy.error = playable.isEmpty ? "No playable HTTP streams returned for this episode." : nil
+                return copy
+            }
+        } catch {
+            mutateRow(season: season, episode: episode) { current in
+                var copy = current
+                copy.loadingStreams = false
+                copy.error = error.localizedDescription
+                return copy
+            }
+        }
+    }
+
+    private func refreshPathPreview() async {
+        guard let token = session.activeToken else { return }
+        let baseDir = destinationDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseDir.isEmpty else {
+            pathPreview = nil
+            return
+        }
+
+        previewSeq += 1
+        let seq = previewSeq
+        isLoadingPreview = true
+        defer {
+            if seq == previewSeq {
+                isLoadingPreview = false
+            }
+        }
+
+        let stream = selectedStream
+        let payload = PreviewPathPayload(
+            baseDir: baseDir,
+            mediaType: context.mediaType,
+            title: context.title,
+            year: context.year,
+            season: context.mediaType == .series ? activeSeason : nil,
+            episode: context.mediaType == .series ? (currentAnchorEpisode ?? 1) : nil,
+            episodeTitle: currentAnchorSelection?.episodeTitle,
+            originalFilename: stream?.filename,
+            extension: SourcePickerUtils.extractFileExtension(stream?.filename),
+            useJellyfinNaming: useJellyfinNaming,
+            smartNaming: context.mediaType == .series ? smartNaming : false,
+            collisionPolicy: collisionPolicy
+        )
+
+        do {
+            let preview = try await session.apiClient.previewDestinationPath(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id,
+                payload: payload
+            )
+            guard seq == previewSeq else { return }
+            pathPreview = preview
+        } catch {
+            guard seq == previewSeq else { return }
+            pathPreview = nil
+        }
+    }
+
+    private func submitSingle() async {
+        guard let token = session.activeToken,
+              let stream = selectedStream,
+              let streamURL = stream.url,
+              canSubmitSingle,
+              !isSubmitting else { return }
+
+        lastSubmitWasBatch = false
+        isSubmitting = true
+        submitError = nil
+        defer { isSubmitting = false }
+
+        do {
+            if let requestId = context.requestId {
+                guard let targetItemId = context.episodes.first?.requestItemId else {
+                    submitError = "Request item ID is missing for fulfillment."
+                    return
+                }
+
+                let row = BatchReviewRow(
+                    season: context.mediaType == .series ? (context.episodes.first?.season ?? activeSeason) : -1,
+                    episode: context.mediaType == .series ? (context.episodes.first?.episode ?? 1) : -1,
+                    episodeTitle: context.episodes.first?.episodeTitle ?? context.title,
+                    requestItemId: targetItemId,
+                    confidence: .high,
+                    selectedStream: stream,
+                    alternatives: [stream],
+                    action: .download,
+                    note: "",
+                    reason: "",
+                    loadingStreams: false,
+                    error: nil
+                )
+
+                let payload = try SourcePickerUtils.buildFulfillRequestPayload(
+                    rows: [row],
+                    expectedVersion: context.expectedVersion,
+                    destinationDir: destinationDir,
+                    useJellyfinNaming: useJellyfinNaming,
+                    smartNaming: context.mediaType == .series ? smartNaming : nil,
+                    collisionPolicy: collisionPolicy,
+                    triggerJellyfinRefresh: triggerJellyfinRefresh
+                )
+                let idempotencyKey = fulfillIdempotencyTracker.key(for: requestId, payload: payload)
+                let response = try await session.apiClient.fulfillRequestWithDownload(
+                    baseURL: server.baseURL,
+                    token: token,
+                    serverID: server.id,
+                    id: requestId,
+                    payload: payload,
+                    idempotencyKey: idempotencyKey
+                )
+                fulfillIdempotencyTracker.finish(with: nil)
+                downloadsStore?.recordQueuedDownloads(response.queuedDownloads)
+                liveStore.bumpRequestsRevision()
+                AppHaptics.success()
+                onCompleted(.fulfilledRequest(response))
+                dismiss()
+            } else {
+                let payload = EnqueueDownloadPayload(
+                    requestId: nil,
+                    requestItemId: nil,
+                    mediaType: context.mediaType,
+                    imdbId: context.imdbId,
+                    title: context.title,
+                    year: context.year,
+                    season: context.mediaType == .series ? (context.episodes.first?.season ?? activeSeason) : nil,
+                    episode: context.mediaType == .series ? (context.episodes.first?.episode ?? 1) : nil,
+                    episodeTitle: context.mediaType == .series ? context.episodes.first?.episodeTitle : nil,
+                    sourceUrl: streamURL,
+                    sourceHeaders: stream.proxyHeaders,
+                    sourceFingerprint: stream.sourceFingerprint.asJSONObject,
+                    destinationBaseDir: destinationDir,
+                    originalFilename: stream.filename,
+                    extension: SourcePickerUtils.extractFileExtension(stream.filename),
+                    useJellyfinNaming: useJellyfinNaming,
+                    smartNaming: context.mediaType == .series ? smartNaming : nil,
+                    collisionPolicy: collisionPolicy,
+                    expectedBytes: stream.sizeBytes
+                )
+
+                let download: DownloadDTO
+                if let downloadsStore {
+                    download = try await downloadsStore.enqueueDirectSingle(payload)
+                } else {
+                    let response = try await session.apiClient.enqueueDownload(
+                        baseURL: server.baseURL,
+                        token: token,
+                        serverID: server.id,
+                        payload: payload
+                    )
+                    download = response.download
+                }
+                AppHaptics.success()
+                onCompleted(.directSingle(download))
+                dismiss()
+            }
+        } catch {
+            handleSubmitError(error)
+        }
+    }
+
+    private func submitBatch() async {
+        guard let token = session.activeToken, canSubmitBatch, !isSubmitting else { return }
+
+        lastSubmitWasBatch = true
+        isSubmitting = true
+        submitError = nil
+        defer { isSubmitting = false }
+
+        do {
+            let rows = allBatchRows
+            if let requestId = context.requestId {
+                let payload = try SourcePickerUtils.buildFulfillRequestPayload(
+                    rows: rows,
+                    expectedVersion: context.expectedVersion,
+                    destinationDir: destinationDir,
+                    useJellyfinNaming: useJellyfinNaming,
+                    smartNaming: context.mediaType == .series ? smartNaming : nil,
+                    collisionPolicy: collisionPolicy,
+                    triggerJellyfinRefresh: triggerJellyfinRefresh
+                )
+                let idempotencyKey = fulfillIdempotencyTracker.key(for: requestId, payload: payload)
+                let response = try await session.apiClient.fulfillRequestWithDownload(
+                    baseURL: server.baseURL,
+                    token: token,
+                    serverID: server.id,
+                    id: requestId,
+                    payload: payload,
+                    idempotencyKey: idempotencyKey
+                )
+                fulfillIdempotencyTracker.finish(with: nil)
+                downloadsStore?.recordQueuedDownloads(response.queuedDownloads)
+                liveStore.bumpRequestsRevision()
+                AppHaptics.success()
+                onCompleted(.fulfilledRequest(response))
+                dismiss()
+            } else {
+                let items = SourcePickerUtils.buildDirectDownloadPayloads(
+                    rows: rows,
+                    mediaType: context.mediaType,
+                    imdbId: context.imdbId,
+                    title: context.title,
+                    year: context.year,
+                    destinationDir: destinationDir,
+                    useJellyfinNaming: useJellyfinNaming,
+                    smartNaming: context.mediaType == .series ? smartNaming : nil,
+                    collisionPolicy: collisionPolicy
+                )
+                guard !items.isEmpty else {
+                    submitError = "Select at least one episode with a playable stream."
+                    return
+                }
+
+                let downloads: [DownloadDTO]
+                if let downloadsStore {
+                    downloads = try await downloadsStore.enqueueDirectBatch(items)
+                } else {
+                    let response = try await session.apiClient.enqueueDownloadsBatch(
+                        baseURL: server.baseURL,
+                        token: token,
+                        serverID: server.id,
+                        items: items
+                    )
+                    downloads = response.downloads
+                }
+                AppHaptics.success()
+                onCompleted(.directBatch(downloads))
+                dismiss()
+            }
+        } catch {
+            handleSubmitError(error)
+        }
+    }
+
+    private func resolveCollision(policy: CollisionPolicy) {
+        collisionAlertMessage = nil
+        collisionPolicy = policy
+        if lastSubmitWasBatch {
+            Task { await submitBatch() }
+        } else {
+            Task { await submitSingle() }
+        }
+    }
+
+    private func handleSubmitError(_ error: Error) {
+        AppHaptics.error()
+        if context.requestId != nil {
+            fulfillIdempotencyTracker.finish(with: error)
+        }
+
+        if let conflict = FulfillConflictKind.classify(error) {
+            switch conflict {
+            case .destinationExists(let message):
+                collisionAlertMessage = message
+                return
+            case .idempotencyConflict(let message):
+                submitError = "Duplicate submission conflict: \(message). Please try submitting again."
+                return
+            case .versionConflict(let message), .transitionConflict(let message):
+                onVersionConflict?(message)
+                submitError = "\(message) Close and reopen the picker to apply against the latest request state."
+                return
+            }
+        }
+
+        submitError = error.localizedDescription
+    }
+
+    private func mutateRow(season: Int, episode: Int, updater: (BatchReviewRow) -> BatchReviewRow) {
+        let existing = batchRowsBySeason[season] ?? allBatchRows.filter { $0.season == season }
+        batchRowsBySeason[season] = existing.map { row in
+            row.season == season && row.episode == episode ? updater(row) : row
+        }
+    }
+}

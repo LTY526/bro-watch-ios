@@ -8,6 +8,9 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         var targets: [NotificationTargetDTO] = []
         var nextTargetID: Int = 500
         var requests: [RequestDTO] = []
+        var downloads: [DownloadDTO] = []
+        var nextDownloadID: Int = 700
+        var customSubdirs: [String: [MediaDirEntry]] = [:]
         var shelves: [UserCatalogShelf] = MockState.defaultShelves
         var creditBalance: Int = 4
         var users: [UserDTO] = []
@@ -81,6 +84,9 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             ],
             nextTargetID: 500,
             requests: Self.initialRequests(isAdmin: scenario == "admin"),
+            downloads: Self.initialDownloads(),
+            nextDownloadID: 700,
+            customSubdirs: [:],
             shelves: MockState.defaultShelves,
             creditBalance: 4,
             users: Self.initialUsers(),
@@ -848,6 +854,357 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             }
             return json(url: url, status: 404, body: #"{"error":"Outbox job not found"}"#)
 
+        case ("GET", let path) where path.hasPrefix("/api/streams/"):
+            let parts = path.replacingOccurrences(of: "/api/streams/", with: "").split(separator: "/", maxSplits: 1)
+            let mediaType: CatalogMediaType = (parts.first == "series") ? .series : .movie
+            let stremioId = parts.count > 1 ? String(parts[1]) : "tt15239678"
+            let s1 = ParsedStreamDTO(
+                id: "stream-4k-cached",
+                playable: true,
+                unsupportedReason: nil,
+                url: "https://cdn.example.com/dune-4k.mkv",
+                proxyHeaders: nil,
+                rejectedHeaders: [],
+                filename: "Dune.Part.Two.2024.2160p.DV.HEVC-FLUX.mkv",
+                sizeBytes: 18_500_000_000,
+                resolution: "2160p",
+                codec: "HEVC",
+                hdr: ["DV", "HDR10"],
+                audio: ["TrueHD", "Atmos"],
+                audioChannels: ["7.1"],
+                languages: ["English"],
+                subtitles: ["English"],
+                releaseGroup: "FLUX",
+                bingeGroup: "flux-4k",
+                cacheStatus: .cached,
+                addonName: "Torrentio",
+                rawName: "4K DV FLUX",
+                rawDescription: "Cached direct HTTP stream",
+                sourceFingerprint: SourceFingerprint(
+                    releaseGroup: "FLUX",
+                    resolution: "2160p",
+                    codec: "HEVC",
+                    hdr: ["DV", "HDR10"],
+                    audio: ["TrueHD", "Atmos"],
+                    sizeBytes: 18_500_000_000,
+                    bingeGroup: "flux-4k",
+                    filename: "Dune.Part.Two.2024.2160p.DV.HEVC-FLUX.mkv",
+                    cacheStatus: .cached
+                )
+            )
+            let s2 = ParsedStreamDTO(
+                id: "stream-1080p-uncached",
+                playable: true,
+                unsupportedReason: nil,
+                url: "https://cdn.example.com/dune-1080p.mkv",
+                proxyHeaders: nil,
+                rejectedHeaders: [],
+                filename: "Dune.Part.Two.2024.1080p.HEVC-NTb.mkv",
+                sizeBytes: 4_200_000_000,
+                resolution: "1080p",
+                codec: "HEVC",
+                hdr: [],
+                audio: ["DDP"],
+                audioChannels: ["5.1"],
+                languages: ["English"],
+                subtitles: [],
+                releaseGroup: "NTb",
+                bingeGroup: "ntb-1080p",
+                cacheStatus: .uncached,
+                addonName: "Torrentio",
+                rawName: "1080p NTb",
+                rawDescription: "Uncached stream",
+                sourceFingerprint: SourceFingerprint(
+                    releaseGroup: "NTb",
+                    resolution: "1080p",
+                    codec: "HEVC",
+                    hdr: [],
+                    audio: ["DDP"],
+                    sizeBytes: 4_200_000_000,
+                    bingeGroup: "ntb-1080p",
+                    filename: "Dune.Part.Two.2024.1080p.HEVC-NTb.mkv",
+                    cacheStatus: .uncached
+                )
+            )
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: StreamsResponse(type: mediaType, id: stremioId, streams: [s1, s2])
+            )
+
+        case ("POST", "/api/streams/batch-match"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let targetEpisodes = (obj["targetEpisodes"] as? [Int]) ?? []
+            let results = targetEpisodes.map { ep in
+                let matched = ParsedStreamDTO(
+                    id: "batch-ep-\(ep)",
+                    playable: true,
+                    url: "https://cdn.example.com/ep-\(ep).mkv",
+                    filename: "Series.S01E0\(ep).2160p-FLUX.mkv",
+                    sizeBytes: 3_500_000_000,
+                    resolution: "2160p",
+                    codec: "HEVC",
+                    releaseGroup: "FLUX",
+                    cacheStatus: .cached
+                )
+                return BatchMatchEpisodeResult(
+                    episode: ep,
+                    confidence: .high,
+                    matchedStream: matched,
+                    alternatives: [matched],
+                    error: nil
+                )
+            }
+            return encodeJSON(url: url, status: 200, value: BatchMatchResponse(results: results))
+
+        case ("GET", "/api/files/roots"):
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: MediaRootsResponse(roots: [
+                    MediaRootInfo(path: "/media/movies", exists: true, writable: true),
+                    MediaRootInfo(path: "/media/tv", exists: true, writable: true),
+                ])
+            )
+
+        case ("GET", "/api/files/browse"):
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let requested = components?.queryItems?.first(where: { $0.name == "path" })?.value ?? "/media/movies"
+            let mountRoot = requested.hasPrefix("/media/tv") ? "/media/tv" : "/media/movies"
+            let parentPath: String? = (requested == mountRoot) ? nil : mountRoot
+            var dirs: [MediaDirEntry] = []
+            if requested == "/media/movies" {
+                dirs = [
+                    MediaDirEntry(name: ".incomplete", path: "/media/movies/.incomplete", type: "directory", sizeBytes: nil),
+                    MediaDirEntry(name: "4K", path: "/media/movies/4K", type: "directory", sizeBytes: nil),
+                ]
+            } else if requested == "/media/tv" {
+                dirs = [
+                    MediaDirEntry(name: "Severance (2022)", path: "/media/tv/Severance (2022)", type: "directory", sizeBytes: nil),
+                ]
+            }
+            if let extra = state.customSubdirs[requested] {
+                dirs.append(contentsOf: extra)
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: BrowseMediaResult(
+                    path: requested,
+                    mountRoot: mountRoot,
+                    parentPath: parentPath,
+                    directories: dirs,
+                    files: []
+                )
+            )
+
+        case ("POST", "/api/files/mkdir"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let parentPath = (obj["parentPath"] as? String) ?? "/media/movies"
+            let name = (obj["name"] as? String) ?? "NewFolder"
+            let fullPath = "\(parentPath)/\(name)"
+            let mountRoot = parentPath.hasPrefix("/media/tv") ? "/media/tv" : "/media/movies"
+            var existing = state.customSubdirs[parentPath] ?? []
+            existing.append(MediaDirEntry(name: name, path: fullPath, type: "directory", sizeBytes: nil))
+            state.customSubdirs[parentPath] = existing
+            return encodeJSON(
+                url: url,
+                status: 201,
+                value: CreatedMediaDirResult(path: fullPath, mountRoot: mountRoot, name: name)
+            )
+
+        case ("POST", "/api/files/preview-path"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let baseDir = (obj["baseDir"] as? String) ?? "/media/movies"
+            let title = (obj["title"] as? String) ?? "Title"
+            let mountRoot = baseDir.hasPrefix("/media/tv") ? "/media/tv" : "/media/movies"
+            let fullPath = "\(baseDir)/\(title)/\(title).mkv"
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: PreviewPathResponse(
+                    mountRoot: mountRoot,
+                    baseDir: baseDir,
+                    directoryPath: "\(baseDir)/\(title)",
+                    filename: "\(title).mkv",
+                    fullPath: fullPath,
+                    relativePath: "\(title)/\(title).mkv",
+                    exists: false,
+                    collision: false,
+                    resolvedPath: fullPath,
+                    detectedNaming: nil
+                )
+            )
+
+        case ("GET", "/api/downloads/last-destination"):
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: LastDestinationResponse(
+                    lastDestination: LastDestinationInfo(
+                        destinationBaseDir: "/media/movies",
+                        useJellyfinNaming: true,
+                        smartNaming: true,
+                        updatedAt: nowMs
+                    )
+                )
+            )
+
+        case ("GET", "/api/downloads"):
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let statusParam = components?.queryItems?.first(where: { $0.name == "status" })?.value ?? ""
+            let filtered: [DownloadDTO]
+            if statusParam.isEmpty {
+                filtered = state.downloads
+            } else {
+                let allowed = Set(statusParam.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+                filtered = state.downloads.filter { allowed.contains($0.status.rawValue.lowercased()) }
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: DownloadsListResponse(
+                    downloads: filtered,
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: filtered.count, totalPages: 1)
+                )
+            )
+
+        case ("POST", "/api/downloads"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            if let items = obj["items"] as? [[String: Any]] {
+                var created: [DownloadDTO] = []
+                for item in items {
+                    let dl = Self.makeMockQueuedDownload(id: state.nextDownloadID, dict: item, nowMs: nowMs)
+                    state.nextDownloadID += 1
+                    state.downloads.insert(dl, at: 0)
+                    created.append(dl)
+                }
+                return encodeJSON(url: url, status: 201, value: BatchDownloadResponse(downloads: created))
+            } else {
+                let dl = Self.makeMockQueuedDownload(id: state.nextDownloadID, dict: obj, nowMs: nowMs)
+                state.nextDownloadID += 1
+                state.downloads.insert(dl, at: 0)
+                return encodeJSON(url: url, status: 201, value: DownloadResponse(download: dl))
+            }
+
+        case ("POST", let path) where path.hasPrefix("/api/downloads/") && path.hasSuffix("/pause"):
+            let id = Self.extractDownloadID(from: path, suffix: "/pause")
+            guard let updated = Self.mutateMockDownload(id: id, nextStatus: .paused) else {
+                return json(url: url, status: 404, body: #"{"error":"Download not found"}"#)
+            }
+            return encodeJSON(url: url, status: 200, value: DownloadResponse(download: updated))
+
+        case ("POST", let path) where path.hasPrefix("/api/downloads/") && path.hasSuffix("/resume"):
+            let id = Self.extractDownloadID(from: path, suffix: "/resume")
+            guard let updated = Self.mutateMockDownload(id: id, nextStatus: .downloading) else {
+                return json(url: url, status: 404, body: #"{"error":"Download not found"}"#)
+            }
+            return encodeJSON(url: url, status: 200, value: DownloadResponse(download: updated))
+
+        case ("POST", let path) where path.hasPrefix("/api/downloads/") && path.hasSuffix("/cancel"):
+            let id = Self.extractDownloadID(from: path, suffix: "/cancel")
+            guard let updated = Self.mutateMockDownload(id: id, nextStatus: .cancelled) else {
+                return json(url: url, status: 404, body: #"{"error":"Download not found"}"#)
+            }
+            return encodeJSON(url: url, status: 200, value: DownloadResponse(download: updated))
+
+        case ("POST", let path) where path.hasPrefix("/api/downloads/") && path.hasSuffix("/retry"):
+            let id = Self.extractDownloadID(from: path, suffix: "/retry")
+            guard let updated = Self.mutateMockDownload(id: id, nextStatus: .queued) else {
+                return json(url: url, status: 404, body: #"{"error":"Download not found"}"#)
+            }
+            return encodeJSON(url: url, status: 200, value: DownloadResponse(download: updated))
+
+        case ("DELETE", let path) where path.hasPrefix("/api/downloads/"):
+            let idStr = path.replacingOccurrences(of: "/api/downloads/", with: "")
+            guard let id = Int(idStr) else {
+                return json(url: url, status: 400, body: #"{"error":"Invalid download ID"}"#)
+            }
+            state.downloads.removeAll { $0.id == id }
+            return json(url: url, status: 200, body: #"{"ok":true}"#)
+
+        case ("POST", let path) where path.hasPrefix("/api/requests/") && path.hasSuffix("/fulfill"):
+            let idStr = path
+                .replacingOccurrences(of: "/api/requests/", with: "")
+                .replacingOccurrences(of: "/fulfill", with: "")
+            guard let reqID = Int(idStr),
+                  let idx = state.requests.firstIndex(where: { $0.id == reqID }) else {
+                return json(url: url, status: 404, body: #"{"error":"Request not found"}"#)
+            }
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let req = state.requests[idx]
+            let updatedItems = req.items.map { item -> RequestItemDTO in
+                guard item.status == .pending || item.status == .failed else { return item }
+                return RequestItemDTO(
+                    id: item.id, requestId: item.requestId, season: item.season, episode: item.episode,
+                    episodeTitle: item.episodeTitle, status: .downloading, fulfillmentMethod: .download,
+                    fulfillmentNote: nil, declineReason: nil, resolvedBy: 1, resolvedAt: nil,
+                    progress: 10, createdAt: item.createdAt, updatedAt: nowMs, downloadId: state.nextDownloadID
+                )
+            }
+            let counts = RequestCounts(
+                total: updatedItems.count,
+                available: updatedItems.filter { $0.status == .available }.count,
+                downloading: updatedItems.filter { $0.status == .downloading || $0.status == .queued }.count,
+                pending: updatedItems.filter { $0.status == .pending }.count,
+                failed: updatedItems.filter { $0.status == .failed }.count,
+                declined: updatedItems.filter { $0.status == .declined }.count,
+                cancelled: updatedItems.filter { $0.status == .cancelled }.count
+            )
+            let updatedReq = RequestDTO(
+                id: req.id, userId: req.userId, username: req.username, mediaType: req.mediaType,
+                imdbId: req.imdbId, title: req.title, year: req.year, posterUrl: req.posterUrl,
+                note: req.note, status: .downloading, fulfillmentMode: .download,
+                fulfillmentNote: req.fulfillmentNote, declineReason: req.declineReason,
+                version: req.version + 1, counts: counts, progress: 10, items: updatedItems,
+                notifyTargets: req.notifyTargets, createdAt: req.createdAt, updatedAt: nowMs,
+                hasOverlap: req.hasOverlap, overlappingRequests: req.overlappingRequests
+            )
+            state.requests[idx] = updatedReq
+            let queued = DownloadDTO(
+                id: state.nextDownloadID,
+                requestId: req.id,
+                requestItemId: updatedItems.first?.id,
+                mediaType: req.mediaType == .series ? .series : .movie,
+                imdbId: req.imdbId,
+                title: req.title,
+                seasonKey: -1,
+                episodeKey: -1,
+                status: .queued,
+                aria2Gid: "gid-\(state.nextDownloadID)",
+                sourceUrlRedacted: "https://cdn.example.com/***",
+                sourceFingerprint: nil,
+                destinationRoot: "/media/movies",
+                destinationBaseDir: "/media/movies",
+                destinationPath: "/media/movies/\(req.title).mkv",
+                stagingDir: "/media/movies/.incomplete",
+                collisionPolicy: .error,
+                jellyfinNaming: true,
+                expectedBytes: 18_500_000_000,
+                downloadedBytes: 0,
+                totalBytes: 18_500_000_000,
+                speedBytes: 0,
+                etaSeconds: nil,
+                errorMessage: nil,
+                createdBy: 1,
+                createdAt: nowMs,
+                updatedAt: nowMs,
+                completedAt: nil
+            )
+            state.nextDownloadID += 1
+            state.downloads.insert(queued, at: 0)
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: FulfillRequestResponse(request: updatedReq, queuedDownloads: [queued])
+            )
+
         default:
             return json(url: url, status: 404, body: #"{"error":"Not found"}"#)
         }
@@ -1186,6 +1543,157 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                 updatedAt: 1_700_000_300_000
             ),
         ]
+    }
+
+    private static func initialDownloads() -> [DownloadDTO] {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let active = DownloadDTO(
+            id: 601,
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .series,
+            imdbId: "tt11280740",
+            title: "Severance",
+            seasonKey: 2,
+            episodeKey: 1,
+            status: .downloading,
+            aria2Gid: "gid-601",
+            sourceUrlRedacted: "https://cdn.example.com/***",
+            sourceFingerprint: nil,
+            destinationRoot: "/media/tv",
+            destinationBaseDir: "/media/tv",
+            destinationPath: "/media/tv/Severance (2022)/Season 02/Severance S02E01.mkv",
+            stagingDir: "/media/tv/.incomplete",
+            collisionPolicy: .error,
+            jellyfinNaming: true,
+            expectedBytes: 4_000_000_000,
+            downloadedBytes: 2_000_000_000,
+            totalBytes: 4_000_000_000,
+            speedBytes: 15_728_640,
+            etaSeconds: 127,
+            errorMessage: nil,
+            createdBy: 1,
+            createdAt: nowMs - 20_000,
+            updatedAt: nowMs,
+            completedAt: nil
+        )
+        let failed = DownloadDTO(
+            id: 602,
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .movie,
+            imdbId: "tt0133093",
+            title: "The Matrix",
+            seasonKey: -1,
+            episodeKey: -1,
+            status: .failed,
+            aria2Gid: "gid-602",
+            sourceUrlRedacted: "https://cdn.example.com/***",
+            sourceFingerprint: nil,
+            destinationRoot: "/media/movies",
+            destinationBaseDir: "/media/movies",
+            destinationPath: "/media/movies/The Matrix (1999)/The Matrix (1999).mkv",
+            stagingDir: "/media/movies/.incomplete",
+            collisionPolicy: .error,
+            jellyfinNaming: true,
+            expectedBytes: 8_000_000_000,
+            downloadedBytes: 500_000_000,
+            totalBytes: 8_000_000_000,
+            speedBytes: 0,
+            etaSeconds: nil,
+            errorMessage: "Upstream stream URL expired (HTTP 403).",
+            createdBy: 1,
+            createdAt: nowMs - 100_000,
+            updatedAt: nowMs - 80_000,
+            completedAt: nil
+        )
+        let completed = DownloadDTO(
+            id: 603,
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .movie,
+            imdbId: "tt15239678",
+            title: "Dune",
+            seasonKey: -1,
+            episodeKey: -1,
+            status: .completed,
+            aria2Gid: "gid-603",
+            sourceUrlRedacted: "https://cdn.example.com/***",
+            sourceFingerprint: nil,
+            destinationRoot: "/media/movies",
+            destinationBaseDir: "/media/movies",
+            destinationPath: "/media/movies/Dune (2021)/Dune (2021).mkv",
+            stagingDir: "/media/movies/.incomplete",
+            collisionPolicy: .error,
+            jellyfinNaming: true,
+            expectedBytes: 10_000_000_000,
+            downloadedBytes: 10_000_000_000,
+            totalBytes: 10_000_000_000,
+            speedBytes: 0,
+            etaSeconds: nil,
+            errorMessage: nil,
+            createdBy: 1,
+            createdAt: nowMs - 200_000,
+            updatedAt: nowMs - 180_000,
+            completedAt: nowMs - 180_000
+        )
+        return [active, failed, completed]
+    }
+
+    private static func extractDownloadID(from path: String, suffix: String) -> Int {
+        let raw = path
+            .replacingOccurrences(of: "/api/downloads/", with: "")
+            .replacingOccurrences(of: suffix, with: "")
+        return Int(raw) ?? -1
+    }
+
+    private static func mutateMockDownload(id: Int, nextStatus: DownloadStatus) -> DownloadDTO? {
+        guard let idx = state.downloads.firstIndex(where: { $0.id == id }) else {
+            return nil
+        }
+        var copy = state.downloads[idx]
+        copy.status = nextStatus
+        copy.speedBytes = nextStatus == .downloading ? 12_582_912 : 0
+        copy.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+        state.downloads[idx] = copy
+        return copy
+    }
+
+    private static func makeMockQueuedDownload(id: Int, dict: [String: Any], nowMs: Int64) -> DownloadDTO {
+        let title = (dict["title"] as? String) ?? "Queued Title"
+        let imdbId = (dict["imdbId"] as? String) ?? "tt15239678"
+        let mediaTypeRaw = (dict["mediaType"] as? String) ?? "movie"
+        let baseDir = (dict["destinationBaseDir"] as? String) ?? "/media/movies"
+        return DownloadDTO(
+            id: id,
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: mediaTypeRaw == "series" ? .series : .movie,
+            imdbId: imdbId,
+            title: title,
+            seasonKey: (dict["season"] as? Int) ?? -1,
+            episodeKey: (dict["episode"] as? Int) ?? -1,
+            status: .queued,
+            aria2Gid: "gid-\(id)",
+            sourceUrlRedacted: "https://cdn.example.com/***",
+            sourceFingerprint: nil,
+            destinationRoot: baseDir,
+            destinationBaseDir: baseDir,
+            destinationPath: "\(baseDir)/\(title).mkv",
+            stagingDir: "\(baseDir)/.incomplete",
+            collisionPolicy: .error,
+            jellyfinNaming: true,
+            expectedBytes: (dict["expectedBytes"] as? Int64) ?? 4_000_000_000,
+            downloadedBytes: 0,
+            totalBytes: 4_000_000_000,
+            speedBytes: 0,
+            etaSeconds: nil,
+            errorMessage: nil,
+            createdBy: 1,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+            completedAt: nil
+        )
     }
 
     private static func json(url: URL, status: Int, body: String) -> (HTTPURLResponse, Data) {

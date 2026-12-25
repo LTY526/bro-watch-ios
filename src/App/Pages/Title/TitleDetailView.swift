@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TitleDetailView: View {
     @Environment(AuthSessionStore.self) private var session
+    @Environment(DownloadsStore.self) private var downloadsStore: DownloadsStore?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.registryTheme) private var theme
 
@@ -12,7 +13,7 @@ struct TitleDetailView: View {
     let previewTitle: String?
     let previewPosterUrl: String?
     let onSearchPerson: (String) -> Void
-    /// Placeholder hook wired in T07 for Admin Source Picker & Direct Download.
+    /// Optional override hook for Admin Source Picker & Direct Download.
     let onAdminDownload: ((CatalogMetaDTO, [CreateRequestEpisodePayload]) -> Void)?
 
     @State private var meta: CatalogMetaDTO?
@@ -23,7 +24,9 @@ struct TitleDetailView: View {
     @State private var expandedSeasons: Set<Int> = []
     @State private var showAllCast: Bool = false
     @State private var showingRequestSheet: Bool = false
-    @State private var showingDownloadPlaceholderAlert: Bool = false
+    @State private var showingEpisodePickerForDownload: Bool = false
+    @State private var sourcePickerContext: SourcePickerContext?
+    @State private var downloadFeedbackBanner: String?
 
     private let defaultCastLimit = 12
 
@@ -84,6 +87,28 @@ struct TitleDetailView: View {
                         availabilityBanner(banner)
                     }
 
+                    if let feedback = downloadFeedbackBanner {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Text(feedback)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Button {
+                                downloadFeedbackBanner = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(12)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("title.downloadFeedbackBanner")
+                    }
+
                     actionButtons(for: title)
 
                     if let overview = title.overview, !overview.isEmpty {
@@ -120,10 +145,41 @@ struct TitleDetailView: View {
                 )
             }
         }
-        .alert("Direct Download", isPresented: $showingDownloadPlaceholderAlert) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Admin Source Picker and Direct Download will be wired here in T07.")
+        .sheet(isPresented: $showingEpisodePickerForDownload) {
+            if let title = meta {
+                AdminSeriesDownloadEpisodeSheet(
+                    title: title,
+                    availableKeys: availableEpisodeKeys
+                ) { selectedEpisodes in
+                    sourcePickerContext = SourcePickerContext(
+                        mediaType: .series,
+                        imdbId: title.imdbId,
+                        title: title.title,
+                        year: title.year,
+                        posterUrl: title.posterUrl,
+                        episodes: selectedEpisodes,
+                        requestId: nil,
+                        expectedVersion: nil
+                    )
+                }
+            }
+        }
+        .sheet(item: $sourcePickerContext) { pickerContext in
+            SourcePickerSheet(
+                server: server,
+                context: pickerContext,
+                downloadsStore: downloadsStore,
+                onCompleted: { result in
+                    switch result {
+                    case .directSingle(let dl):
+                        downloadFeedbackBanner = "Queued \"\(dl.title)\" for download."
+                    case .directBatch(let downloads):
+                        downloadFeedbackBanner = "Queued \(downloads.count) episode download\(downloads.count == 1 ? "" : "s")."
+                    case .fulfilledRequest:
+                        downloadFeedbackBanner = "Download queued."
+                    }
+                }
+            )
         }
         .task(id: "\(mediaType.rawValue):\(imdbId)") {
             await loadTitle()
@@ -314,8 +370,19 @@ struct TitleDetailView: View {
                     AppHaptics.selection()
                     if let onAdminDownload {
                         onAdminDownload(title, [])
+                    } else if title.mediaType == .movie {
+                        sourcePickerContext = SourcePickerContext(
+                            mediaType: .movie,
+                            imdbId: title.imdbId,
+                            title: title.title,
+                            year: title.year,
+                            posterUrl: title.posterUrl,
+                            episodes: [],
+                            requestId: nil,
+                            expectedVersion: nil
+                        )
                     } else {
-                        showingDownloadPlaceholderAlert = true
+                        showingEpisodePickerForDownload = true
                     }
                 } label: {
                     Label("Find Sources & Download", systemImage: "arrow.down.circle")
@@ -501,6 +568,36 @@ struct TitleDetailView: View {
                     .foregroundStyle(.green)
                     .accessibilityLabel("In Library")
             }
+
+            if user.role == .admin, let title = meta {
+                Button {
+                    AppHaptics.selection()
+                    sourcePickerContext = SourcePickerContext(
+                        mediaType: .series,
+                        imdbId: title.imdbId,
+                        title: title.title,
+                        year: title.year,
+                        posterUrl: title.posterUrl,
+                        episodes: [
+                            BatchEpisodeSelection(
+                                season: episode.season,
+                                episode: episode.episode,
+                                episodeTitle: episode.title,
+                                requestItemId: nil
+                            )
+                        ],
+                        requestId: nil,
+                        expectedVersion: nil
+                    )
+                } label: {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.watchAccent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Download \(WatchFormatting.episodeCode(season: episode.season, episode: episode.episode))")
+                .accessibilityIdentifier("title.episodeDownload.\(episode.season).\(episode.episode)")
+            }
         }
         .padding(.vertical, 4)
         .accessibilityIdentifier("title.episode.\(episode.season).\(episode.episode)")
@@ -599,6 +696,125 @@ struct FlowChipsLayout: Layout {
             subview.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
             currentX += size.width + spacing
             lineHeight = max(lineHeight, size.height)
+        }
+    }
+}
+
+// MARK: - Admin Series Episode Selector for Direct Download
+
+private struct AdminSeriesDownloadEpisodeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let title: CatalogMetaDTO
+    let availableKeys: Set<EpisodeKey>
+    let onSelect: ([BatchEpisodeSelection]) -> Void
+
+    @State private var selectedKeys: Set<EpisodeKey> = []
+
+    private var seasons: [CatalogSeasonDTO] {
+        TitleCatalogUtils.sortedSeasons(title.seasons ?? [])
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                    ForEach(seasons) { season in
+                        EditorialCardContainer(
+                            title: season.isSpecials ? "Season 00 · Specials" : season.label,
+                            trailing: "\(season.episodes.count) eps"
+                        ) {
+                            VStack(spacing: 8) {
+                                let seasonKeys = Set(season.episodes.map(\.key))
+                                let allSelected = !seasonKeys.isEmpty && seasonKeys.isSubset(of: selectedKeys)
+                                Button {
+                                    AppHaptics.selection()
+                                    if allSelected {
+                                        selectedKeys.subtract(seasonKeys)
+                                    } else {
+                                        selectedKeys.formUnion(seasonKeys)
+                                    }
+                                } label: {
+                                    HStack {
+                                        Image(systemName: allSelected ? "checkmark.square.fill" : "square")
+                                            .foregroundStyle(Color.watchAccent)
+                                        Text(allSelected ? "Deselect Entire Season" : "Select Entire Season")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                        Spacer()
+                                    }
+                                    .padding(8)
+                                    .editorialInsetSubCard()
+                                }
+                                .buttonStyle(.plain)
+
+                                ForEach(season.episodes) { episode in
+                                    let isSelected = selectedKeys.contains(episode.key)
+                                    Button {
+                                        AppHaptics.selection()
+                                        if isSelected {
+                                            selectedKeys.remove(episode.key)
+                                        } else {
+                                            selectedKeys.insert(episode.key)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                                            Text(WatchFormatting.episodeCode(season: episode.season, episode: episode.episode))
+                                                .font(.caption.weight(.bold).monospacedDigit())
+                                                .foregroundStyle(Color.watchAccent)
+                                            Text(episode.title)
+                                                .font(.caption)
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            if availableKeys.contains(episode.key) {
+                                                Text("In Library")
+                                                    .font(.caption2.weight(.semibold))
+                                                    .foregroundStyle(.green)
+                                            }
+                                        }
+                                        .padding(8)
+                                        .editorialInsetSubCard(highlighted: isSelected)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            }
+            .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle("Select Episodes")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Find Sources (\(selectedKeys.count))") {
+                        let selections: [BatchEpisodeSelection] = seasons
+                            .flatMap(\.episodes)
+                            .filter { selectedKeys.contains($0.key) }
+                            .map { ep in
+                                BatchEpisodeSelection(
+                                    season: ep.season,
+                                    episode: ep.episode,
+                                    episodeTitle: ep.title,
+                                    requestItemId: nil
+                                )
+                            }
+                        dismiss()
+                        onSelect(selections)
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(selectedKeys.isEmpty)
+                    .accessibilityIdentifier("title.episodePicker.confirmButton")
+                }
+            }
         }
     }
 }

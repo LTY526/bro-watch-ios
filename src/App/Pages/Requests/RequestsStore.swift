@@ -447,6 +447,22 @@ final class RequestsStore {
         }
     }
 
+    func applyFulfillResponse(_ response: FulfillRequestResponse) {
+        clearBanners()
+        applyUpdatedRequest(response.request)
+        let queuedCount = response.queuedDownloads.count
+        feedbackBanner = queuedCount > 0
+            ? "Fulfilled request and queued \(queuedCount) download\(queuedCount == 1 ? "" : "s")."
+            : "Applied request fulfillment."
+        Task { [weak self] in
+            await self?.refreshPageOne(silent: true)
+        }
+    }
+
+    func handleExternalVersionConflict(requestID: Int, message: String) async {
+        await handleConflict(.versionConflict(message: message), requestID: requestID)
+    }
+
     // MARK: - Private Helpers
 
     private func fetchPage(
