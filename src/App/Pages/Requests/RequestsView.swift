@@ -58,10 +58,22 @@ struct RequestsView: View {
                     requestID: route.requestID,
                     initialRequest: store.requests.first(where: { $0.id == route.requestID }) ?? store.activeDetail,
                     user: user,
+                    server: server,
                     store: store,
                     onFulfillWithDownload: onFulfillWithDownload
                 )
             }
+        }
+        .navigationDestination(for: TitleRouteTarget.self) { target in
+            TitleDetailView(
+                user: user,
+                server: server,
+                mediaType: target.mediaType,
+                imdbId: target.imdbId,
+                previewTitle: target.title,
+                previewPosterUrl: target.posterUrl,
+                onSearchPerson: { _ in }
+            )
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("requests.root")

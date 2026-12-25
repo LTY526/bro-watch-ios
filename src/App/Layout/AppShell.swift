@@ -20,6 +20,11 @@ struct AppShell: View {
     @State private var showingCredits: Bool = false
     @State private var pendingDeepLinkRequestID: Int?
     @State private var requestsNavigationPath = NavigationPath()
+    @State private var downloadsStore: DownloadsStore?
+
+    private var adminDownloadsSessionKey: String {
+        "\(server.id.uuidString)-\(user.id)-\(user.role.rawValue)-\(session.activeToken ?? "")"
+    }
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -59,17 +64,22 @@ struct AppShell: View {
 
             if user.role == .admin {
                 NavigationStack {
-                    ShellStubTabView(
-                        title: "Downloads",
-                        subtitle: "Monitor active aria2 transfers, speed, ETA, and download history.",
-                        milestone: "Arriving in T07",
-                        systemImage: "arrow.down.circle.fill",
-                        identifier: "shell.stub.downloads"
-                    )
-                    .globalShellToolbar(
-                        onOpenNotifications: { showingNotifications = true },
-                        onOpenCredits: { showingCredits = true }
-                    )
+                    if let downloadsStore {
+                        DownloadsView(
+                            user: user,
+                            server: server,
+                            store: downloadsStore
+                        )
+                        .globalShellToolbar(
+                            onOpenNotifications: { showingNotifications = true },
+                            onOpenCredits: { showingCredits = true }
+                        )
+                    } else {
+                        ProgressView()
+                            .tint(Color.watchAccent)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color.watchPaper.ignoresSafeArea())
+                    }
                 }
                 .tag(AppShellTab.downloads)
                 .badge(liveStore.activeDownloadCount)
@@ -103,7 +113,32 @@ struct AppShell: View {
             }
         }
         .tint(Color.watchAccent)
+        .environment(downloadsStore)
         .accessibilityIdentifier("shell.tabView")
+        .task(id: adminDownloadsSessionKey) {
+            guard user.role == .admin, let token = session.activeToken else {
+                if let existing = downloadsStore {
+                    existing.detach(from: liveStore)
+                }
+                liveStore.setActiveDownloadCount(0)
+                return
+            }
+            let activeStore: DownloadsStore
+            if let existing = downloadsStore {
+                activeStore = existing
+            } else {
+                let created = DownloadsStore(apiClient: session.apiClient)
+                downloadsStore = created
+                activeStore = created
+            }
+            activeStore.attach(user: user, server: server, token: token, liveStore: liveStore)
+            await activeStore.loadInitialActiveIfNeeded()
+        }
+        .onDisappear {
+            if let existing = downloadsStore {
+                existing.detach(from: liveStore)
+            }
+        }
         .sheet(isPresented: $showingNotifications) {
             NotificationInboxSheet(
                 user: user,

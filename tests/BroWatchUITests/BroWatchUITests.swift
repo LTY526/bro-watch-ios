@@ -433,4 +433,112 @@ final class BroWatchUITests: XCTestCase {
         retryButton.tap()
         XCTAssertTrue(app.descendants(matching: .any)["admin.outbox.feedbackBanner"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testAdminDownloadsTabSourcePickerFolderBrowserAndFulfillWithDownload() {
+        let app = launchApp(appearance: "dark", scenario: "admin")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("admin")
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        // Open Downloads tab -> verify Active card, Pause, Resume, and History Retry/Delete
+        let downloadsTab = app.tabBars.buttons["Downloads"]
+        XCTAssertTrue(downloadsTab.waitForExistence(timeout: 5))
+        downloadsTab.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.card.601"].waitForExistence(timeout: 5))
+        let pauseButton = app.buttons["downloads.pause.601"]
+        XCTAssertTrue(pauseButton.waitForExistence(timeout: 5))
+        pauseButton.tap()
+
+        let resumeButton = app.buttons["downloads.resume.601"]
+        XCTAssertTrue(resumeButton.waitForExistence(timeout: 5))
+        resumeButton.tap()
+        XCTAssertTrue(app.buttons["downloads.pause.601"].waitForExistence(timeout: 5))
+
+        // Switch to History segment, delete completed record #603, retry failed record #602
+        let historySegment = app.segmentedControls["downloads.segmentPicker"].buttons.element(boundBy: 1)
+        XCTAssertTrue(historySegment.waitForExistence(timeout: 5))
+        historySegment.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.card.602"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.error.602"].waitForExistence(timeout: 5))
+
+        let deleteCompleted = app.buttons["downloads.delete.603"]
+        if !deleteCompleted.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(deleteCompleted.waitForExistence(timeout: 5))
+        deleteCompleted.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["downloads.card.603"].waitForExistence(timeout: 2))
+
+        // Direct Download from Discover -> Title Detail -> SourcePickerSheet -> FolderBrowserSheet
+        app.tabBars.buttons["Discover"].tap()
+        let duneCard = app.buttons["discover.card.tt15239678"]
+        XCTAssertTrue(duneCard.waitForExistence(timeout: 5))
+        duneCard.tap()
+
+        let adminDownloadBtn = app.buttons["title.adminDownloadButton"]
+        XCTAssertTrue(adminDownloadBtn.waitForExistence(timeout: 5))
+        adminDownloadBtn.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.root"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.stream.stream-4k-cached"].waitForExistence(timeout: 5))
+
+        // Open FolderBrowserSheet, create subfolder, confirm
+        let browseBtn = app.buttons["sourcePicker.browseFolderButton"]
+        if !browseBtn.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(browseBtn.waitForExistence(timeout: 5))
+        browseBtn.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["folderBrowser.root"].waitForExistence(timeout: 5))
+        let newFolderField = app.textFields["folderBrowser.newFolderField"]
+        if !newFolderField.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(newFolderField.waitForExistence(timeout: 5))
+        newFolderField.tap()
+        newFolderField.typeText("SciFi")
+        app.buttons["folderBrowser.createFolderButton"].tap()
+        app.buttons["folderBrowser.confirmButton"].tap()
+
+        // Queue direct download from SourcePickerSheet
+        let submitBtn = app.buttons["sourcePicker.submitButton"]
+        XCTAssertTrue(submitBtn.waitForExistence(timeout: 5))
+        submitBtn.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["title.downloadFeedbackBanner"].waitForExistence(timeout: 5))
+
+        // Fulfill with Download from Requests tab -> Request #42 -> SourcePickerSheet
+        app.tabBars.buttons["Requests"].tap()
+        let reqCard = app.buttons["requests.card.42"]
+        XCTAssertTrue(reqCard.waitForExistence(timeout: 5))
+        reqCard.tap()
+
+        let fulfillDownloadBtn = app.buttons["requests.detail.fulfillDownloadButton"]
+        XCTAssertTrue(fulfillDownloadBtn.waitForExistence(timeout: 5))
+        fulfillDownloadBtn.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.root"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.stream.stream-4k-cached"].waitForExistence(timeout: 5))
+        let fulfillSubmitBtn = app.buttons["sourcePicker.submitButton"]
+        XCTAssertTrue(fulfillSubmitBtn.waitForExistence(timeout: 5))
+        fulfillSubmitBtn.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["requests.detail.feedbackBanner"].waitForExistence(timeout: 5))
+    }
 }

@@ -1,16 +1,19 @@
 import SwiftUI
 
 struct RequestDetailView: View {
+    @Environment(DownloadsStore.self) private var downloadsStore: DownloadsStore?
+
     let requestID: Int
     let initialRequest: RequestDTO?
     let user: AuthUser
+    let server: ServerProfile?
     let store: RequestsStore
     let onFulfillWithDownload: ((RequestDTO) -> Void)?
 
     @State private var showingCancelConfirmation: Bool = false
     @State private var showingExternalSheet: Bool = false
     @State private var showingDeclineSheet: Bool = false
-    @State private var showingDownloadPlaceholderAlert: Bool = false
+    @State private var fulfillSourcePickerContext: SourcePickerContext?
 
     private var request: RequestDTO? {
         if let active = store.activeDetail, active.id == requestID {
@@ -27,12 +30,14 @@ struct RequestDetailView: View {
         requestID: Int,
         initialRequest: RequestDTO? = nil,
         user: AuthUser,
+        server: ServerProfile? = nil,
         store: RequestsStore,
         onFulfillWithDownload: ((RequestDTO) -> Void)? = nil
     ) {
         self.requestID = requestID
         self.initialRequest = initialRequest
         self.user = user
+        self.server = server
         self.store = store
         self.onFulfillWithDownload = onFulfillWithDownload
     }
@@ -140,10 +145,24 @@ struct RequestDetailView: View {
                     : "Your pending request will be cancelled and spent credits refunded."
             )
         }
-        .alert("Fulfill with Download", isPresented: $showingDownloadPlaceholderAlert) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("The interactive Source Picker & Download fulfillment flow arrives in T07.")
+        .sheet(item: $fulfillSourcePickerContext) { pickerContext in
+            if let server {
+                SourcePickerSheet(
+                    server: server,
+                    context: pickerContext,
+                    downloadsStore: downloadsStore,
+                    onCompleted: { result in
+                        if case .fulfilledRequest(let response) = result {
+                            store.applyFulfillResponse(response)
+                        }
+                    },
+                    onVersionConflict: { message in
+                        Task {
+                            await store.handleExternalVersionConflict(requestID: requestID, message: message)
+                        }
+                    }
+                )
+            }
         }
         .sheet(isPresented: $showingExternalSheet) {
             if let request {
@@ -180,6 +199,23 @@ struct RequestDetailView: View {
                         Text(req.title)
                             .font(.headline.weight(.bold))
                             .foregroundStyle(.primary)
+
+                        if let catalogType = catalogMediaType(for: req.mediaType) {
+                            NavigationLink(
+                                value: TitleRouteTarget(
+                                    mediaType: catalogType,
+                                    imdbId: req.imdbId,
+                                    title: req.title,
+                                    posterUrl: req.posterUrl
+                                )
+                            ) {
+                                Label("View Title Details", systemImage: "film")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color.watchAccent)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("requests.detail.viewTitleLink")
+                        }
 
                         HStack(spacing: 6) {
                             if let year = req.year, !year.isEmpty {
@@ -340,8 +376,8 @@ struct RequestDetailView: View {
                             AppHaptics.selection()
                             if let onFulfillWithDownload {
                                 onFulfillWithDownload(req)
-                            } else {
-                                showingDownloadPlaceholderAlert = true
+                            } else if let context = makeFulfillSourcePickerContext(for: req) {
+                                fulfillSourcePickerContext = context
                             }
                         } label: {
                             Label("Fulfill with Download", systemImage: "arrow.down.circle.fill")
@@ -549,5 +585,37 @@ struct RequestDetailView: View {
         case .destructive: .red
         case .muted: .secondary
         }
+    }
+
+    private func catalogMediaType(for mediaType: RequestMediaType) -> CatalogMediaType? {
+        switch mediaType {
+        case .movie: .movie
+        case .series: .series
+        case .unknown: nil
+        }
+    }
+
+    private func makeFulfillSourcePickerContext(for req: RequestDTO) -> SourcePickerContext? {
+        guard let mediaType = catalogMediaType(for: req.mediaType) else { return nil }
+        let eligible = RequestUtils.downloadEligibleItems(in: req)
+        guard !eligible.isEmpty else { return nil }
+        let episodes = eligible.map { item in
+            BatchEpisodeSelection(
+                season: item.season,
+                episode: item.episode,
+                episodeTitle: item.episodeTitle,
+                requestItemId: item.id
+            )
+        }
+        return SourcePickerContext(
+            mediaType: mediaType,
+            imdbId: req.imdbId,
+            title: req.title,
+            year: req.year,
+            posterUrl: req.posterUrl,
+            episodes: episodes,
+            requestId: req.id,
+            expectedVersion: req.version
+        )
     }
 }
