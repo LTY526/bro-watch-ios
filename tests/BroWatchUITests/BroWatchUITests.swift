@@ -271,4 +271,83 @@ final class BroWatchUITests: XCTestCase {
         reopenButton.tap()
         XCTAssertTrue(app.descendants(matching: .any)["requests.detail.feedbackBanner"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testDiscoverCustomizeSearchPersistenceTitleDetailAndRequestCreation() {
+        let app = launchApp(appearance: "dark", scenario: "user")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("alex")
+
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        // Discover shelves render with cards
+        XCTAssertTrue(app.descendants(matching: .any)["discover.shelvesList"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["discover.card.tt15239678"].waitForExistence(timeout: 5))
+
+        // Open Series Title Detail from Discover shelf to verify availability banner & Season 00 Specials
+        let severanceCard = app.buttons["discover.card.tt11280740"]
+        if !severanceCard.waitForExistence(timeout: 3) || !severanceCard.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(severanceCard.waitForExistence(timeout: 5))
+        severanceCard.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["title.availabilityBanner"].waitForExistence(timeout: 5))
+        let seasonsCard = app.descendants(matching: .any)["title.seasonsCard"]
+        if !seasonsCard.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(seasonsCard.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // Open Catalog Customize Sheet, save and return
+        let customizeButton = app.buttons["discover.customizeButton"]
+        XCTAssertTrue(customizeButton.waitForExistence(timeout: 5))
+        customizeButton.tap()
+        XCTAssertTrue(app.buttons["customize.saveButton"].waitForExistence(timeout: 5))
+        app.buttons["customize.saveButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["discover.shelvesList"].waitForExistence(timeout: 5))
+
+        // Search via .searchable, open Title Detail, return and confirm search state persists
+        let searchField = app.searchFields.firstMatch
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+        searchField.tap()
+        searchField.typeText("Dune\n")
+
+        let duneResult = app.buttons["discover.searchResult.tt15239678"]
+        XCTAssertTrue(duneResult.waitForExistence(timeout: 5))
+        duneResult.tap()
+
+        // Title Detail hero, credits, and Request CTA
+        XCTAssertTrue(app.descendants(matching: .any)["title.heroCard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["title.creditsCard"].waitForExistence(timeout: 5))
+
+        // Open Create Request Sheet, submit, and verify post-submit summary
+        let requestButton = app.buttons["title.requestButton"]
+        XCTAssertTrue(requestButton.waitForExistence(timeout: 5))
+        requestButton.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["requestSheet.creditsCard"].waitForExistence(timeout: 5))
+        let submitButton = app.buttons["requestSheet.submitButton"]
+        XCTAssertTrue(submitButton.waitForExistence(timeout: 5))
+        submitButton.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["requestSheet.summaryCard"].waitForExistence(timeout: 5))
+        app.buttons["requestSheet.doneButton"].tap()
+
+        // Navigate back to Discover and verify persisted search results remain visible
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["discover.searchResult.tt15239678"].waitForExistence(timeout: 5))
+    }
 }

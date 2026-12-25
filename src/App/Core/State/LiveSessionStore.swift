@@ -232,6 +232,10 @@ final class LiveSessionStore {
         }
     }
 
+    func bumpRequestsRevision() {
+        requestsRevision += 1
+    }
+
     // MARK: - Snapshot & Mutations
 
     func refreshAll(triggerRevisions: Bool = false) async {

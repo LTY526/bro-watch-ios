@@ -8,6 +8,13 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         var targets: [NotificationTargetDTO] = []
         var nextTargetID: Int = 500
         var requests: [RequestDTO] = []
+        var shelves: [UserCatalogShelf] = MockState.defaultShelves
+        var creditBalance: Int = 4
+
+        static let defaultShelves: [UserCatalogShelf] = [
+            UserCatalogShelf(id: "default-movie-top", mediaType: .movie, catalogId: .top, genre: nil, label: nil, enabled: true),
+            UserCatalogShelf(id: "default-series-top", mediaType: .series, catalogId: .top, genre: nil, label: nil, enabled: true),
+        ]
     }
 
     private static let lock = NSLock()
@@ -32,7 +39,9 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                 )
             ],
             nextTargetID: 500,
-            requests: Self.initialRequests(isAdmin: scenario == "admin")
+            requests: Self.initialRequests(isAdmin: scenario == "admin"),
+            shelves: MockState.defaultShelves,
+            creditBalance: 4
         )
         lock.unlock()
     }
@@ -354,6 +363,269 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let updated = Self.mutateMockRequest(state.requests[idx], action: "reopen", itemIds: itemIds, text: nil)
             state.requests[idx] = updated
             return encodeJSON(url: url, status: 200, value: RequestResponse(request: updated))
+
+        // MARK: - Catalog, Discover, Title Meta, Availability & Request Create (T05)
+
+        case ("GET", "/api/catalog/preferences"):
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: CatalogPreferencesResponse(
+                    preferences: UserCatalogPreferences(shelves: state.shelves, isDefault: true, updatedAt: nil)
+                )
+            )
+
+        case ("PUT", "/api/catalog/preferences"):
+            let bodyData = Data(readBody(from: request).utf8)
+            if let decoded = try? JSONDecoder().decode(UpdateCatalogPreferencesPayload.self, from: bodyData) {
+                state.shelves = decoded.shelves
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: CatalogPreferencesResponse(
+                    preferences: UserCatalogPreferences(
+                        shelves: state.shelves,
+                        isDefault: false,
+                        updatedAt: Int64(Date().timeIntervalSince1970 * 1000)
+                    )
+                )
+            )
+
+        case ("DELETE", "/api/catalog/preferences"):
+            state.shelves = MockState.defaultShelves
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: CatalogPreferencesResponse(
+                    preferences: UserCatalogPreferences(shelves: state.shelves, isDefault: true, updatedAt: nil)
+                )
+            )
+
+        case ("GET", "/api/catalog/discover/manifest"):
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: DiscoverManifestResponse(catalogs: [
+                    DiscoverCatalogDefinition(
+                        mediaType: .movie,
+                        catalogId: .top,
+                        name: "Popular",
+                        requiresGenre: false,
+                        genres: ["Action", "Drama", "Sci-Fi"],
+                        supportsSkip: true
+                    ),
+                    DiscoverCatalogDefinition(
+                        mediaType: .series,
+                        catalogId: .top,
+                        name: "Popular",
+                        requiresGenre: false,
+                        genres: ["Drama", "Sci-Fi", "Thriller"],
+                        supportsSkip: true
+                    ),
+                    DiscoverCatalogDefinition(
+                        mediaType: .movie,
+                        catalogId: .year,
+                        name: "New",
+                        requiresGenre: true,
+                        genres: ["2026", "2025", "2024"],
+                        supportsSkip: true
+                    ),
+                ])
+            )
+
+        case ("GET", "/api/catalog/discover/browse"):
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let mediaTypeRaw = components?.queryItems?.first(where: { $0.name == "type" })?.value ?? "movie"
+            let catalogIdRaw = components?.queryItems?.first(where: { $0.name == "catalogId" })?.value ?? "top"
+            let mediaType = CatalogMediaType(rawValue: mediaTypeRaw) ?? .movie
+            let catalogId = DiscoverCatalogId(rawValue: catalogIdRaw) ?? .top
+            let items: [CatalogSearchCard] = mediaType == .movie
+                ? [
+                    CatalogSearchCard(imdbId: "tt15239678", mediaType: .movie, title: "Dune: Part Two", year: "2024", posterUrl: nil, overview: "Paul Atreides unites with the Fremen."),
+                    CatalogSearchCard(imdbId: "tt0133093", mediaType: .movie, title: "The Matrix", year: "1999", posterUrl: nil, overview: "A hacker discovers reality."),
+                ]
+                : [
+                    CatalogSearchCard(imdbId: "tt11280740", mediaType: .series, title: "Severance", year: "2022", posterUrl: nil, overview: "Work-life balance taken literally."),
+                ]
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: DiscoverBrowseResponse(
+                    type: mediaType,
+                    catalogId: catalogId,
+                    genre: components?.queryItems?.first(where: { $0.name == "genre" })?.value,
+                    skip: 0,
+                    items: items,
+                    hasMore: false
+                )
+            )
+
+        case ("GET", "/api/catalog/search"):
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let q = components?.queryItems?.first(where: { $0.name == "q" })?.value ?? ""
+            let typeRaw = components?.queryItems?.first(where: { $0.name == "type" })?.value ?? "all"
+            let searchType = CatalogSearchType(rawValue: typeRaw) ?? .all
+            let allResults: [CatalogSearchCard] = [
+                CatalogSearchCard(imdbId: "tt15239678", mediaType: .movie, title: "Dune: Part Two", year: "2024", posterUrl: nil, overview: "Paul Atreides unites with the Fremen."),
+                CatalogSearchCard(imdbId: "tt11280740", mediaType: .series, title: "Severance", year: "2022", posterUrl: nil, overview: "Work-life balance taken literally."),
+            ]
+            let filtered = allResults.filter { card in
+                let matchesType = searchType == .all || card.mediaType.rawValue == searchType.rawValue
+                let matchesText = q.isEmpty
+                    || card.title.localizedCaseInsensitiveContains(q)
+                    || q.localizedCaseInsensitiveContains("Denis")
+                return matchesType && matchesText
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: CatalogSearchResponse(query: q, type: searchType, results: filtered)
+            )
+
+        case ("GET", let path) where path.hasPrefix("/api/catalog/meta/"):
+            let parts = path.replacingOccurrences(of: "/api/catalog/meta/", with: "").split(separator: "/")
+            let typeRaw = parts.first.map(String.init) ?? "movie"
+            let imdbId = parts.dropFirst().first.map(String.init) ?? "tt15239678"
+            if typeRaw == "series" || imdbId == "tt11280740" {
+                let seriesMeta = CatalogMetaDTO(
+                    imdbId: "tt11280740",
+                    mediaType: .series,
+                    title: "Severance",
+                    year: "2022",
+                    posterUrl: nil,
+                    backgroundUrl: nil,
+                    overview: "Mark leads a team of office workers whose memories have been surgically divided.",
+                    genres: ["Drama", "Sci-Fi", "Thriller"],
+                    imdbRating: "8.7",
+                    runtime: "55 min",
+                    status: "Continuing",
+                    country: "United States",
+                    awards: "Won 2 Primetime Emmys",
+                    cast: ["Adam Scott", "Britt Lower"],
+                    directors: ["Ben Stiller"],
+                    writers: ["Dan Erickson"],
+                    seasons: [
+                        CatalogSeasonDTO(
+                            season: 1,
+                            label: "Season 1",
+                            isSpecials: false,
+                            episodeCount: 2,
+                            episodes: [
+                                CatalogEpisodeDTO(stremioId: "tt11280740:1:1", season: 1, episode: 1, title: "Good News About Hell", overview: nil, thumbnailUrl: nil, released: "2022-02-18T00:00:00.000Z", isUnreleased: false),
+                                CatalogEpisodeDTO(stremioId: "tt11280740:1:2", season: 1, episode: 2, title: "Half Loop", overview: nil, thumbnailUrl: nil, released: "2022-02-18T00:00:00.000Z", isUnreleased: false),
+                            ]
+                        ),
+                        CatalogSeasonDTO(
+                            season: 0,
+                            label: "Specials",
+                            isSpecials: true,
+                            episodeCount: 1,
+                            episodes: [
+                                CatalogEpisodeDTO(stremioId: "tt11280740:0:1", season: 0, episode: 1, title: "Inside Lumon", overview: nil, thumbnailUrl: nil, released: nil, isUnreleased: true),
+                            ]
+                        ),
+                    ]
+                )
+                return encodeJSON(url: url, status: 200, value: CatalogMetaResponse(meta: seriesMeta))
+            }
+            let movieMeta = CatalogMetaDTO(
+                imdbId: imdbId,
+                mediaType: .movie,
+                title: imdbId == "tt0133093" ? "The Matrix" : "Dune: Part Two",
+                year: imdbId == "tt0133093" ? "1999" : "2024",
+                posterUrl: nil,
+                backgroundUrl: nil,
+                overview: "Paul Atreides unites with Chani and the Fremen while seeking revenge.",
+                genres: ["Sci-Fi", "Adventure"],
+                imdbRating: "8.5",
+                runtime: "166 min",
+                status: "Released",
+                country: "United States",
+                awards: "Won 2 Oscars",
+                cast: ["Timothee Chalamet", "Zendaya"],
+                directors: ["Denis Villeneuve"],
+                writers: ["Jon Spaihts"],
+                seasons: nil
+            )
+            return encodeJSON(url: url, status: 200, value: CatalogMetaResponse(meta: movieMeta))
+
+        case ("GET", let path) where path.hasPrefix("/api/library/availability/"):
+            let imdbId = path.replacingOccurrences(of: "/api/library/availability/", with: "")
+            if imdbId == "tt0133093" {
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: LibraryAvailabilityResult(
+                        imdbId: imdbId,
+                        inLibrary: true,
+                        movieAvailable: true,
+                        episodes: [],
+                        source: .jellyfin
+                    )
+                )
+            }
+            if imdbId == "tt11280740" {
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: LibraryAvailabilityResult(
+                        imdbId: imdbId,
+                        inLibrary: true,
+                        movieAvailable: false,
+                        episodes: [AvailableEpisode(season: 1, episode: 1)],
+                        source: .jellyfin
+                    )
+                )
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: LibraryAvailabilityResult(
+                    imdbId: imdbId,
+                    inLibrary: false,
+                    movieAvailable: false,
+                    episodes: [],
+                    source: .jellyfin
+                )
+            )
+
+        case ("POST", "/api/requests"):
+            let isAdmin = scenario == "admin"
+            if !isAdmin && state.creditBalance > 0 {
+                state.creditBalance -= 1
+            }
+            let nextRefill = Int64(Date().addingTimeInterval(3 * 3600).timeIntervalSince1970 * 1000)
+            let summary = CreditSummaryDTO(
+                enabled: true,
+                unlimited: isAdmin,
+                balance: isAdmin ? nil : state.creditBalance,
+                dailyAllowance: isAdmin ? nil : 5,
+                dailyAllowanceOverride: nil,
+                defaultDailyCredits: 5,
+                serverTimezone: "UTC",
+                lastRefillDay: isAdmin ? nil : "2026-12-25",
+                nextRefillAt: isAdmin ? nil : nextRefill
+            )
+            let created = CreatedRequestSummaryDTO(
+                id: 900,
+                mediaType: .movie,
+                imdbId: "tt15239678",
+                title: "Dune: Part Two",
+                status: "pending",
+                version: 1
+            )
+            return encodeJSON(
+                url: url,
+                status: 201,
+                value: CreateRequestResponse(
+                    request: created,
+                    addedCount: 1,
+                    skippedDuplicateCount: 0,
+                    skippedLibraryCount: 0,
+                    creditSummary: summary
+                )
+            )
 
         default:
             return json(url: url, status: 404, body: #"{"error":"Not found"}"#)
