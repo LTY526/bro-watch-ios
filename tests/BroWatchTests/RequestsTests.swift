@@ -1,0 +1,902 @@
+import Foundation
+import XCTest
+@testable import BroWatch
+
+@MainActor
+final class RequestsTests: XCTestCase {
+    private let server = ServerProfile(name: "Home", baseURL: "https://watch.example.com")
+    private let adminUser = AuthUser(id: 1, username: "admin", role: .admin)
+    private let standardUser = AuthUser(id: 2, username: "alex", role: .user)
+
+    override func setUp() {
+        super.setUp()
+        RequestsTestURLProtocol.reset()
+    }
+
+    // MARK: - Filter Mapping & DTO Decoding
+
+    func testFilterTabStatusQueryCountsAndMatching() {
+        let counts = RequestStatusCounts(
+            all: 14,
+            pending: 3,
+            active: 2,
+            partialFailed: 4,
+            completed: 3,
+            declined: 2
+        )
+
+        XCTAssertNil(RequestFilterTab.all.statusQuery)
+        XCTAssertEqual(RequestFilterTab.pending.statusQuery, "pending")
+        XCTAssertEqual(RequestFilterTab.active.statusQuery, "downloading")
+        XCTAssertEqual(RequestFilterTab.partialFailed.statusQuery, "partial,failed")
+        XCTAssertEqual(RequestFilterTab.completed.statusQuery, "available")
+        XCTAssertEqual(RequestFilterTab.declined.statusQuery, "declined,cancelled")
+
+        XCTAssertEqual(RequestFilterTab.all.count(in: counts), 14)
+        XCTAssertEqual(RequestFilterTab.pending.count(in: counts), 3)
+        XCTAssertEqual(RequestFilterTab.active.count(in: counts), 2)
+        XCTAssertEqual(RequestFilterTab.partialFailed.count(in: counts), 4)
+        XCTAssertEqual(RequestFilterTab.completed.count(in: counts), 3)
+        XCTAssertEqual(RequestFilterTab.declined.count(in: counts), 2)
+
+        XCTAssertTrue(RequestFilterTab.partialFailed.matches(.partial))
+        XCTAssertTrue(RequestFilterTab.partialFailed.matches(.failed))
+        XCTAssertFalse(RequestFilterTab.partialFailed.matches(.pending))
+        XCTAssertTrue(RequestFilterTab.declined.matches(.declined))
+        XCTAssertTrue(RequestFilterTab.declined.matches(.cancelled))
+        XCTAssertTrue(RequestFilterTab.completed.matches(.available))
+        XCTAssertTrue(RequestFilterTab.active.matches(.downloading))
+    }
+
+    func testRequestDTODecodingAndUnknownEnumTolerance() throws {
+        let json = """
+        {
+          "requests": [
+            {
+              "id": 42,
+              "userId": 2,
+              "username": "alex",
+              "mediaType": "series",
+              "imdbId": "tt11280740",
+              "title": "Severance",
+              "year": "2022",
+              "posterUrl": "https://images.example.com/severance.jpg",
+              "note": "4K if possible",
+              "status": "partial",
+              "fulfillmentMode": "mixed",
+              "fulfillmentNote": null,
+              "declineReason": null,
+              "version": 4,
+              "counts": {
+                "total": 2,
+                "available": 1,
+                "downloading": 0,
+                "pending": 0,
+                "failed": 0,
+                "declined": 1,
+                "cancelled": 0
+              },
+              "progress": 50,
+              "items": [
+                {
+                  "id": 101,
+                  "requestId": 42,
+                  "season": 2,
+                  "episode": 1,
+                  "episodeTitle": "Hello, Ms. Cobel",
+                  "status": "available",
+                  "fulfillmentMethod": "external",
+                  "fulfillmentNote": "Added manually",
+                  "declineReason": null,
+                  "resolvedBy": 1,
+                  "resolvedAt": 1700000500000,
+                  "progress": 100,
+                  "createdAt": 1700000000000,
+                  "updatedAt": 1700000500000,
+                  "downloadId": null
+                },
+                {
+                  "id": 102,
+                  "requestId": 42,
+                  "season": 2,
+                  "episode": 2,
+                  "episodeTitle": "Goodbye, Mrs. Selvig",
+                  "status": "future_item_status",
+                  "fulfillmentMethod": null,
+                  "fulfillmentNote": null,
+                  "declineReason": "Not aired yet",
+                  "resolvedBy": 1,
+                  "resolvedAt": 1700000600000,
+                  "progress": 0,
+                  "createdAt": 1700000000000,
+                  "updatedAt": 1700000600000
+                }
+              ],
+              "notifyTargets": [{ "channel": "email", "target": "alex@example.com" }],
+              "createdAt": 1700000000000,
+              "updatedAt": 1700000600000,
+              "hasOverlap": true,
+              "overlappingRequests": [
+                {
+                  "requestId": 40,
+                  "userId": 3,
+                  "username": "sam",
+                  "status": "pending",
+                  "overlappingItems": [{ "season": 2, "episode": 1 }]
+                }
+              ]
+            }
+          ],
+          "pagination": { "page": 1, "pageSize": 20, "total": 1, "totalPages": 1 },
+          "statusCounts": { "all": 1, "pending": 0, "active": 0, "partialFailed": 1, "completed": 0, "declined": 0 }
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(RequestsListResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.requests.count, 1)
+        let req = decoded.requests[0]
+        XCTAssertEqual(req.id, 42)
+        XCTAssertEqual(req.username, "alex")
+        XCTAssertEqual(req.mediaType, .series)
+        XCTAssertEqual(req.status, .partial)
+        XCTAssertEqual(req.fulfillmentMode, .mixed)
+        XCTAssertEqual(req.version, 4)
+        XCTAssertEqual(req.hasOverlap, true)
+        XCTAssertEqual(req.overlappingRequests?.count, 1)
+        XCTAssertEqual(req.items[0].fulfillmentMethod, .external)
+        XCTAssertEqual(req.items[1].status, .unknown("future_item_status"))
+        XCTAssertEqual(RequestUtils.formatSummaryCounts(req.counts, progress: req.progress), "1/2 Fulfilled · 1 Rejected")
+    }
+
+    // MARK: - ID Deduplication & Pagination + SSE Page-1 Refresh
+
+    func testPaginatedMergeAndPageOneRefreshDeduplicateByID() {
+        let req3 = Self.makeRequest(id: 3, title: "Third", status: .pending, createdAt: 300)
+        let req2 = Self.makeRequest(id: 2, title: "Second", status: .pending, createdAt: 200)
+        let req1 = Self.makeRequest(id: 1, title: "First", status: .pending, createdAt: 100)
+
+        let page1 = [req3, req2]
+        let req2Updated = Self.makeRequest(id: 2, title: "Second Updated", status: .pending, createdAt: 200, version: 2)
+        let page2WithOverlap = [req2Updated, req1]
+
+        let merged = RequestUtils.mergePaginated(existing: page1, incoming: page2WithOverlap)
+        XCTAssertEqual(merged.map(\.id), [3, 2, 1])
+        XCTAssertEqual(merged[1].title, "Second Updated")
+        XCTAssertEqual(merged[1].version, 2)
+
+        // New request #4 arrives on page-1 SSE refresh while user is on page 2
+        let req4 = Self.makeRequest(id: 4, title: "Fourth", status: .pending, createdAt: 400)
+        let afterRefresh = RequestUtils.mergePageOneRefresh(
+            existing: merged,
+            pageOne: [req4, req3],
+            currentPage: 2,
+            filter: .pending
+        )
+        XCTAssertEqual(afterRefresh.map(\.id), [4, 3, 2, 1])
+    }
+
+    // MARK: - Latest-Request-Wins Filter Switching
+
+    func testLatestRequestWinsDiscardsStaleFilterResponse() async {
+        let slowPendingStarted = expectation(description: "pending request started")
+        let slowPendingGate = AsyncGate()
+        let pendingDeliveredAfterCompleted = LockedBox(false)
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: RequestsMockSSE(), sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient)
+
+        RequestsTestURLProtocol.handler = { request in
+            let status = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "status" })?.value
+
+            if status == "pending" {
+                slowPendingStarted.fulfill()
+                slowPendingGate.waitBlocking(timeout: 3)
+                pendingDeliveredAfterCompleted.set(true)
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: [Self.makeRequest(id: 10, title: "Stale Pending", status: .pending, createdAt: 100)],
+                        pagination: PaginationMeta(page: 1, pageSize: 20, total: 1, totalPages: 1),
+                        statusCounts: RequestStatusCounts(all: 2, pending: 1, active: 0, partialFailed: 0, completed: 1, declined: 0)
+                    )
+                )
+            }
+            if status == "available" {
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: [Self.makeRequest(id: 20, title: "Fresh Completed", status: .available, createdAt: 200)],
+                        pagination: PaginationMeta(page: 1, pageSize: 20, total: 1, totalPages: 1),
+                        statusCounts: RequestStatusCounts(all: 2, pending: 1, active: 0, partialFailed: 0, completed: 1, declined: 0)
+                    )
+                )
+            }
+            return Self.encodeResponse(
+                url: request.url!,
+                status: 200,
+                value: RequestsListResponse(
+                    requests: [],
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: 0, totalPages: 1),
+                    statusCounts: .zero
+                )
+            )
+        }
+
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+
+        let slowTask = Task {
+            await store.selectFilter(.pending)
+        }
+        await fulfillment(of: [slowPendingStarted], timeout: 2)
+
+        // Switch quickly to Completed before Pending responds
+        await store.selectFilter(.completed)
+        XCTAssertFalse(pendingDeliveredAfterCompleted.value, "Completed must finish while Pending is still in flight")
+        XCTAssertEqual(store.activeFilter, .completed)
+        XCTAssertEqual(store.requests.map(\.id), [20])
+
+        // Release stale Pending response and confirm it does NOT overwrite Completed results
+        slowPendingGate.open()
+        await slowTask.value
+
+        XCTAssertTrue(pendingDeliveredAfterCompleted.value)
+        XCTAssertEqual(store.activeFilter, .completed)
+        XCTAssertEqual(store.requests.map(\.id), [20])
+        XCTAssertEqual(liveStore.pendingRequestCount, 1)
+        store.detach(from: liveStore)
+    }
+
+    // MARK: - Idempotency-Key Reuse vs Regeneration & Omission on Reopen
+
+    func testIdempotencyKeyReusedOnIdenticalRetryRegeneratedOnEditAndOmittedOnReopen() async {
+        let recordedHeaders = LockedBox<[(path: String, key: String?, body: String)]>([])
+        let fulfillAttempts = LockedBox(0)
+
+        RequestsTestURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let key = request.value(forHTTPHeaderField: "Idempotency-Key")
+            let body = Self.readBody(request)
+            recordedHeaders.mutate { $0.append((path: path, key: key, body: body)) }
+
+            if path == "/api/requests/50/fulfill-external" {
+                var attempt = 0
+                fulfillAttempts.mutate {
+                    $0 += 1
+                    attempt = $0
+                }
+                if attempt == 1 {
+                    throw URLError(.timedOut)
+                }
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: RequestResponse(request: Self.makeRequest(id: 50, title: "Dune", status: .available, createdAt: 100, version: 3))
+                )
+            }
+            if path == "/api/requests/50/decline" {
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: RequestResponse(request: Self.makeRequest(id: 50, title: "Dune", status: .declined, createdAt: 100, version: 4))
+                )
+            }
+            if path == "/api/requests/50/reopen" {
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: RequestResponse(request: Self.makeRequest(id: 50, title: "Dune", status: .pending, createdAt: 100, version: 5))
+                )
+            }
+            return Self.encodeResponse(
+                url: request.url!,
+                status: 200,
+                value: RequestsListResponse(
+                    requests: [],
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: 0, totalPages: 1),
+                    statusCounts: .zero
+                )
+            )
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: RequestsMockSSE(), sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient)
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+
+        let req = Self.makeRequest(id: 50, title: "Dune", status: .pending, createdAt: 100, version: 2)
+
+        // 1. First fulfill-external attempt times out
+        let firstResult = await store.fulfillExternal(request: req, itemIds: [501], note: "Uploaded", triggerJellyfinRefresh: true)
+        if case .success = firstResult {
+            XCTFail("Expected timeout failure on first attempt")
+        }
+
+        // 2. Identical retry MUST reuse the exact same Idempotency-Key
+        let retryResult = await store.fulfillExternal(request: req, itemIds: [501], note: "Uploaded", triggerJellyfinRefresh: true)
+        if case .failure(let err) = retryResult {
+            XCTFail("Expected retry to succeed, got \(err)")
+        }
+
+        // 3. New submission (decline) MUST generate a fresh Idempotency-Key
+        let declineReq = Self.makeRequest(id: 50, title: "Dune", status: .pending, createdAt: 100, version: 3)
+        let declineResult = await store.declineRequest(request: declineReq, itemIds: [501], reason: "No playable sources")
+        if case .failure(let err) = declineResult {
+            XCTFail("Expected decline to succeed, got \(err)")
+        }
+
+        // 4. Reopen MUST send expectedVersion and MUST NOT attach Idempotency-Key
+        let reopenReq = Self.makeRequest(id: 50, title: "Dune", status: .declined, createdAt: 100, version: 4)
+        let reopenResult = await store.reopenRequest(request: reopenReq, itemIds: [501])
+        if case .failure(let err) = reopenResult {
+            XCTFail("Expected reopen to succeed, got \(err)")
+        }
+
+        let calls = recordedHeaders.value
+        let fulfillCalls = calls.filter { $0.path == "/api/requests/50/fulfill-external" }
+        XCTAssertEqual(fulfillCalls.count, 2)
+        XCTAssertNotNil(fulfillCalls[0].key)
+        XCTAssertEqual(fulfillCalls[0].key, fulfillCalls[1].key, "Identical timeout retry must reuse Idempotency-Key")
+        XCTAssertTrue(fulfillCalls[0].body.contains(#""expectedVersion":2"#))
+
+        let declineCalls = calls.filter { $0.path == "/api/requests/50/decline" }
+        XCTAssertEqual(declineCalls.count, 1)
+        XCTAssertNotNil(declineCalls[0].key)
+        XCTAssertNotEqual(declineCalls[0].key, fulfillCalls[0].key)
+        XCTAssertTrue(declineCalls[0].body.contains(#""expectedVersion":3"#))
+
+        let reopenCalls = calls.filter { $0.path == "/api/requests/50/reopen" }
+        XCTAssertEqual(reopenCalls.count, 1)
+        XCTAssertNil(reopenCalls[0].key, "Reopen must omit Idempotency-Key")
+        XCTAssertTrue(reopenCalls[0].body.contains(#""expectedVersion":4"#))
+
+        store.detach(from: liveStore)
+    }
+
+    // MARK: - 409 Conflict Discrimination & Reload Recovery
+
+    func test409VersionConflictReloadsDetailWhileIdempotencyConflictIsDistinct() async {
+        let detailFetches = LockedBox(0)
+
+        RequestsTestURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+
+            if method == "POST" && path == "/api/requests/60/decline" {
+                return Self.json(
+                    url: request.url!,
+                    status: 409,
+                    body: #"{"error":"Request was modified concurrently; refresh and retry","code":"VERSION_CONFLICT"}"#
+                )
+            }
+            if method == "POST" && path == "/api/requests/60/fulfill-external" {
+                return Self.json(
+                    url: request.url!,
+                    status: 409,
+                    body: #"{"error":"Idempotency-Key was already used with a different request payload","code":"IDEMPOTENCY_CONFLICT"}"#
+                )
+            }
+            if method == "GET" && path == "/api/requests/60" {
+                detailFetches.mutate { $0 += 1 }
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: RequestResponse(request: Self.makeRequest(id: 60, title: "Updated Title", status: .available, createdAt: 100, version: 9))
+                )
+            }
+            return Self.encodeResponse(
+                url: request.url!,
+                status: 200,
+                value: RequestsListResponse(
+                    requests: [],
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: 0, totalPages: 1),
+                    statusCounts: .zero
+                )
+            )
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: RequestsMockSSE(), sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient)
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+
+        let staleReq = Self.makeRequest(id: 60, title: "Old Title", status: .pending, createdAt: 100, version: 2)
+
+        // 1. VERSION_CONFLICT triggers GET /api/requests/60 reload and updates activeDetail
+        let versionRes = await store.declineRequest(request: staleReq, itemIds: [601], reason: "No source")
+        if case .failure(let failure) = versionRes {
+            XCTAssertEqual(failure.conflictKind, .versionConflict(message: "Request was modified concurrently; refresh and retry"))
+        } else {
+            XCTFail("Expected version conflict failure")
+        }
+        XCTAssertEqual(detailFetches.value, 1)
+        XCTAssertEqual(store.activeDetail?.version, 9)
+        XCTAssertEqual(store.activeDetail?.title, "Updated Title")
+        XCTAssertEqual(store.lastConflictKind, .versionConflict(message: "Request was modified concurrently; refresh and retry"))
+
+        // 2. IDEMPOTENCY_CONFLICT is classified distinctly and does NOT confuse with stale-version reload
+        let idempRes = await store.fulfillExternal(request: staleReq, itemIds: [601], note: "Test", triggerJellyfinRefresh: true)
+        if case .failure(let failure) = idempRes {
+            XCTAssertEqual(
+                failure.conflictKind,
+                .idempotencyConflict(message: "Idempotency-Key was already used with a different request payload")
+            )
+        } else {
+            XCTFail("Expected idempotency conflict failure")
+        }
+        XCTAssertEqual(detailFetches.value, 1, "IDEMPOTENCY_CONFLICT should not be treated as a version-conflict reload")
+        XCTAssertEqual(
+            store.lastConflictKind,
+            .idempotencyConflict(message: "Idempotency-Key was already used with a different request payload")
+        )
+
+        store.detach(from: liveStore)
+    }
+
+    // MARK: - User Cancel Credit Refund & Missing Deep-Link 404/403
+
+    func testUserCancelRefreshesCreditsAndMissingDeepLinkSetsDismissibleBanner() async {
+        let creditsRequests = LockedBox(0)
+
+        RequestsTestURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+
+            if method == "GET" && path == "/api/credits/me" {
+                creditsRequests.mutate { $0 += 1 }
+                let balance = creditsRequests.value >= 2 ? 5 : 4
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: MyCreditsResponse(
+                        enabled: true,
+                        unlimited: false,
+                        balance: balance,
+                        dailyAllowance: 5,
+                        dailyAllowanceOverride: nil,
+                        defaultDailyCredits: 5,
+                        serverTimezone: "UTC",
+                        lastRefillDay: "2026-12-25",
+                        nextRefillAt: nil,
+                        entries: [],
+                        pagination: PaginationMeta(page: 1, pageSize: 1, total: 0, totalPages: 1)
+                    )
+                )
+            }
+            if method == "GET" && path == "/api/notifications" {
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: NotificationsListResponse(
+                        notifications: [],
+                        unreadCount: 0,
+                        pagination: PaginationMeta(page: 1, pageSize: 20, total: 0, totalPages: 1)
+                    )
+                )
+            }
+            if method == "DELETE" && path == "/api/requests/77" {
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: RequestResponse(request: Self.makeRequest(id: 77, title: "Cancelled Movie", status: .cancelled, createdAt: 100, version: 2))
+                )
+            }
+            if method == "GET" && path == "/api/requests/404" {
+                return Self.json(url: request.url!, status: 404, body: #"{"error":"Request not found","code":"NOT_FOUND"}"#)
+            }
+            if method == "GET" && path == "/api/requests/403" {
+                return Self.json(url: request.url!, status: 403, body: #"{"error":"You do not have access to this request","code":"FORBIDDEN"}"#)
+            }
+            return Self.encodeResponse(
+                url: request.url!,
+                status: 200,
+                value: RequestsListResponse(
+                    requests: [],
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: 0, totalPages: 1),
+                    statusCounts: .zero
+                )
+            )
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let mockSSE = RequestsMockSSE()
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: mockSSE, sleep: { _ in })
+        liveStore.sync(user: standardUser, server: server, token: "user-tok")
+        try? await Task.sleep(for: .milliseconds(50))
+
+        let store = RequestsStore(apiClient: apiClient)
+        store.attach(user: standardUser, server: server, token: "user-tok", liveStore: liveStore)
+
+        let cancelled = await store.cancelRequest(id: 77)
+        XCTAssertTrue(cancelled)
+        XCTAssertEqual(store.activeDetail?.status, .cancelled)
+        XCTAssertGreaterThanOrEqual(creditsRequests.value, 2)
+        XCTAssertEqual(liveStore.creditSummary?.balance, 5)
+
+        // 404 deep link sets dismissible missing banner
+        let missing404 = await store.resolveDeepLink(requestID: 404)
+        XCTAssertNil(missing404)
+        XCTAssertEqual(store.missingDeepLinkRequestID, 404)
+        store.dismissMissingDeepLinkBanner()
+        XCTAssertNil(store.missingDeepLinkRequestID)
+
+        // 403 deep link sets dismissible missing banner
+        let missing403 = await store.resolveDeepLink(requestID: 403)
+        XCTAssertNil(missing403)
+        XCTAssertEqual(store.missingDeepLinkRequestID, 403)
+
+        store.detach(from: liveStore)
+        liveStore.disconnect()
+    }
+
+    // MARK: - SSE Request Event Triggers Page-1 Refresh & Pending Count Update
+
+    func testSSERequestCreatedTriggersPageOneRefreshAndPendingCount() async {
+        let listCalls = LockedBox(0)
+
+        RequestsTestURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/requests" {
+                var call = 0
+                listCalls.mutate {
+                    $0 += 1
+                    call = $0
+                }
+                let requests = call >= 2
+                    ? [
+                        Self.makeRequest(id: 91, title: "New SSE Request", status: .pending, createdAt: 200),
+                        Self.makeRequest(id: 90, title: "Initial Request", status: .pending, createdAt: 100),
+                    ]
+                    : [Self.makeRequest(id: 90, title: "Initial Request", status: .pending, createdAt: 100)]
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: requests,
+                        pagination: PaginationMeta(page: 1, pageSize: 20, total: requests.count, totalPages: 1),
+                        statusCounts: RequestStatusCounts(
+                            all: requests.count,
+                            pending: requests.count,
+                            active: 0,
+                            partialFailed: 0,
+                            completed: 0,
+                            declined: 0
+                        )
+                    )
+                )
+            }
+            if path == "/api/credits/me" {
+                return Self.encodeResponse(
+                    url: request.url!,
+                    status: 200,
+                    value: MyCreditsResponse(
+                        enabled: false, unlimited: true, balance: nil, dailyAllowance: nil,
+                        dailyAllowanceOverride: nil, defaultDailyCredits: 5, serverTimezone: "UTC",
+                        lastRefillDay: nil, nextRefillAt: nil, entries: [],
+                        pagination: PaginationMeta(page: 1, pageSize: 1, total: 0, totalPages: 1)
+                    )
+                )
+            }
+            return Self.encodeResponse(
+                url: request.url!,
+                status: 200,
+                value: NotificationsListResponse(
+                    notifications: [], unreadCount: 0,
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: 0, totalPages: 1)
+                )
+            )
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let mockSSE = RequestsMockSSE()
+        let streamRef = LockedBox<AsyncThrowingStream<SSEStreamMessage, Error>.Continuation?>(nil)
+        let connected = expectation(description: "sse connected")
+        mockSSE.onStreamOpened = { _, continuation in
+            streamRef.set(continuation)
+            continuation.yield(.connected)
+            connected.fulfill()
+        }
+
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: mockSSE, sleep: { _ in })
+        liveStore.sync(user: adminUser, server: server, token: "admin-tok")
+        await fulfillment(of: [connected], timeout: 2)
+
+        let store = RequestsStore(apiClient: apiClient)
+        store.attach(user: adminUser, server: server, token: "admin-tok", liveStore: liveStore)
+        await store.refreshPageOne()
+
+        XCTAssertEqual(store.requests.map(\.id), [90])
+        XCTAssertEqual(liveStore.pendingRequestCount, 1)
+
+        streamRef.value?.yield(.event(SSEEvent(
+            event: "request.created",
+            data: #"{"requestId":91,"title":"New SSE Request","mediaType":"movie"}"#,
+            id: nil
+        )))
+
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline && store.requests.map(\.id) != [91, 90] {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertEqual(store.requests.map(\.id), [91, 90])
+        XCTAssertEqual(liveStore.pendingRequestCount, 2)
+
+        store.detach(from: liveStore)
+        liveStore.disconnect()
+    }
+
+    // MARK: - Idempotency Tracker Payload Edit & Eligibility / Timeline Helpers
+
+    func testIdempotencyTrackerRegeneratesKeyOnPayloadEditAndNonTransientError() {
+        var tracker = RequestMutationIdempotencyTracker()
+        let sig1 = RequestMutationSignature(
+            action: .fulfillExternal,
+            requestId: 10,
+            expectedVersion: 1,
+            sortedItemIds: [1, 2],
+            text: "Manual upload",
+            triggerJellyfinRefresh: true
+        )
+        let key1 = tracker.key(for: sig1)
+        // Transient timeout keeps key1
+        tracker.finish(with: APIError.transport(.timedOut, message: "Timed out", isLocalNetworkLikely: false, isTLSError: false))
+        XCTAssertEqual(tracker.key(for: sig1), key1)
+
+        // Editing note regenerates a fresh key
+        let sigEdited = RequestMutationSignature(
+            action: .fulfillExternal,
+            requestId: 10,
+            expectedVersion: 1,
+            sortedItemIds: [1, 2],
+            text: "Edited note",
+            triggerJellyfinRefresh: true
+        )
+        let key2 = tracker.key(for: sigEdited)
+        XCTAssertNotEqual(key1, key2)
+
+        // Non-transient 409 resets the key so a subsequent deliberate retry gets a new key
+        tracker.finish(with: APIError.http(statusCode: 409, message: "Conflict", code: "IDEMPOTENCY_CONFLICT", retryAfterSeconds: nil))
+        let key3 = tracker.key(for: sigEdited)
+        XCTAssertNotEqual(key2, key3)
+    }
+
+    func testTimelineOwnershipCancelAndEligibilityHelpers() {
+        let pendingReq = Self.makeRequest(id: 1, title: "Pending Movie", status: .pending, createdAt: 1_700_000_000_000)
+        XCTAssertTrue(RequestUtils.canUserCancel(pendingReq, currentUser: standardUser))
+        XCTAssertFalse(RequestUtils.canUserCancel(pendingReq, currentUser: AuthUser(id: 99, username: "other", role: .user)))
+        XCTAssertFalse(RequestUtils.canUserCancel(pendingReq, currentUser: adminUser))
+        XCTAssertTrue(RequestUtils.canAdminCancel(pendingReq))
+        XCTAssertEqual(RequestUtils.externalEligibleItems(in: pendingReq).count, 1)
+        XCTAssertEqual(RequestUtils.declineEligibleItems(in: pendingReq).count, 1)
+        XCTAssertEqual(RequestUtils.reopenEligibleItems(in: pendingReq).count, 0)
+
+        let declinedReq = Self.makeRequest(id: 2, title: "Declined Movie", status: .declined, createdAt: 1_700_000_000_000)
+        XCTAssertFalse(RequestUtils.canUserCancel(declinedReq, currentUser: standardUser))
+        XCTAssertFalse(RequestUtils.canAdminCancel(declinedReq))
+        XCTAssertEqual(RequestUtils.reopenEligibleItems(in: declinedReq).count, 1)
+        XCTAssertEqual(RequestUtils.externalEligibleItems(in: declinedReq).count, 1)
+        XCTAssertEqual(RequestUtils.declineEligibleItems(in: declinedReq).count, 0)
+
+        let timeline = RequestUtils.buildTimeline(for: declinedReq)
+        XCTAssertEqual(timeline.map(\.kind), ["requested", "declined"])
+
+        let overlap = RequestOverlapInfo(
+            requestId: 39,
+            userId: 3,
+            username: "sam",
+            status: .pending,
+            overlappingItems: [RequestOverlapEpisode(season: 2, episode: 1)]
+        )
+        XCTAssertEqual(RequestUtils.formatOverlapSummary(overlap), "sam (#39, Pending) · S02E01")
+    }
+
+    // MARK: - Helpers
+
+    nonisolated private static func makeRequest(
+        id: Int,
+        title: String,
+        status: RequestStatus,
+        createdAt: Int64,
+        version: Int = 1
+    ) -> RequestDTO {
+        let itemStatus: RequestItemStatus = switch status {
+        case .pending: .pending
+        case .downloading: .downloading
+        case .available: .available
+        case .failed: .failed
+        case .declined: .declined
+        case .cancelled: .cancelled
+        case .partial, .unknown: .pending
+        }
+        return RequestDTO(
+            id: id,
+            userId: 2,
+            username: "alex",
+            mediaType: .movie,
+            imdbId: "tt1160419",
+            title: title,
+            year: "2024",
+            posterUrl: nil,
+            note: nil,
+            status: status,
+            fulfillmentMode: status == .available ? .external : nil,
+            fulfillmentNote: nil,
+            declineReason: nil,
+            version: version,
+            counts: RequestCounts(
+                total: 1,
+                available: status == .available ? 1 : 0,
+                downloading: status == .downloading ? 1 : 0,
+                pending: status == .pending ? 1 : 0,
+                failed: status == .failed ? 1 : 0,
+                declined: status == .declined ? 1 : 0,
+                cancelled: status == .cancelled ? 1 : 0
+            ),
+            progress: status == .available ? 100 : 0,
+            items: [
+                RequestItemDTO(
+                    id: id * 10 + 1,
+                    requestId: id,
+                    season: -1,
+                    episode: -1,
+                    episodeTitle: nil,
+                    status: itemStatus,
+                    fulfillmentMethod: status == .available ? .external : nil,
+                    fulfillmentNote: nil,
+                    declineReason: nil,
+                    resolvedBy: nil,
+                    resolvedAt: nil,
+                    progress: status == .available ? 100 : 0,
+                    createdAt: createdAt,
+                    updatedAt: createdAt,
+                    downloadId: nil
+                )
+            ],
+            notifyTargets: nil,
+            createdAt: createdAt,
+            updatedAt: createdAt,
+            hasOverlap: false,
+            overlappingRequests: nil
+        )
+    }
+
+    nonisolated private static func readBody(_ request: URLRequest) -> String {
+        if let body = request.httpBody, let text = String(data: body, encoding: .utf8) {
+            return text
+        }
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                data.append(buffer, count: count)
+            }
+            return String(data: data, encoding: .utf8) ?? ""
+        }
+        return ""
+    }
+
+    nonisolated private static func encodeResponse<T: Encodable>(url: URL, status: Int, value: T) -> (HTTPURLResponse, Data) {
+        let data = (try? JSONEncoder().encode(value)) ?? Data("{}".utf8)
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: status,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        return (response, data)
+    }
+
+    nonisolated private static func json(url: URL, status: Int, body: String) -> (HTTPURLResponse, Data) {
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: status,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        return (response, Data(body.utf8))
+    }
+}
+
+// MARK: - Test Doubles
+
+private final class RequestsTestURLProtocol: URLProtocol, @unchecked Sendable {
+    typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var _handler: Handler?
+
+    static var handler: Handler? {
+        get { lock.lock(); defer { lock.unlock() }; return _handler }
+        set { lock.lock(); _handler = newValue; lock.unlock() }
+    }
+
+    static func reset() {
+        handler = nil
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        let req = request
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                let (response, data) = try handler(req)
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: data)
+                self.client?.urlProtocolDidFinishLoading(self)
+            } catch {
+                self.client?.urlProtocol(self, didFailWithError: error)
+            }
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+private final class RequestsMockSSE: SSEStreaming, @unchecked Sendable {
+    private let lock = NSLock()
+    private nonisolated(unsafe) var _onStreamOpened: ((String, AsyncThrowingStream<SSEStreamMessage, Error>.Continuation) -> Void)?
+
+    var onStreamOpened: ((String, AsyncThrowingStream<SSEStreamMessage, Error>.Continuation) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onStreamOpened }
+        set { lock.lock(); _onStreamOpened = newValue; lock.unlock() }
+    }
+
+    func stream(baseURL: String, path: String, token: String) -> AsyncThrowingStream<SSEStreamMessage, Error> {
+        AsyncThrowingStream { continuation in
+            self.onStreamOpened?(path, continuation)
+        }
+    }
+}
+
+private final class AsyncGate: @unchecked Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+
+    func waitBlocking(timeout: TimeInterval) {
+        _ = semaphore.wait(timeout: .now() + timeout)
+    }
+
+    func open() {
+        semaphore.signal()
+    }
+}
+
+private final class LockedBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private nonisolated(unsafe) var _value: Value
+
+    init(_ value: Value) {
+        self._value = value
+    }
+
+    var value: Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return _value
+    }
+
+    func set(_ newValue: Value) {
+        lock.lock()
+        _value = newValue
+        lock.unlock()
+    }
+
+    func mutate(_ transform: (inout Value) -> Void) {
+        lock.lock()
+        transform(&_value)
+        lock.unlock()
+    }
+}

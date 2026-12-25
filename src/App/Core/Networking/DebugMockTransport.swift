@@ -7,6 +7,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         var unreadNotificationIDs: Set<Int> = [101]
         var targets: [NotificationTargetDTO] = []
         var nextTargetID: Int = 500
+        var requests: [RequestDTO] = []
     }
 
     private static let lock = NSLock()
@@ -30,7 +31,8 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                     updatedAt: 1_700_000_000_000
                 )
             ],
-            nextTargetID: 500
+            nextTargetID: 500,
+            requests: Self.initialRequests(isAdmin: scenario == "admin")
         )
         lock.unlock()
     }
@@ -274,6 +276,85 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             state.targets.removeAll { $0.id == id }
             return encodeJSON(url: url, status: 200, value: DeleteNotificationTargetResponse(deleted: true, id: id))
 
+        case ("GET", "/api/requests"):
+            let statusParam = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "status" })?.value
+            let allowedStatuses: Set<String>? = statusParam.map { Set($0.split(separator: ",").map(String.init)) }
+            let filtered = state.requests.filter { req in
+                guard let allowedStatuses else { return true }
+                return allowedStatuses.contains(req.status.rawValue)
+            }
+            let counts = Self.computeStatusCounts(state.requests)
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: RequestsListResponse(
+                    requests: filtered,
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: filtered.count, totalPages: 1),
+                    statusCounts: counts
+                )
+            )
+
+        case ("GET", let path) where path.hasPrefix("/api/requests/"):
+            let id = Int(path.replacingOccurrences(of: "/api/requests/", with: "")) ?? -1
+            guard let req = state.requests.first(where: { $0.id == id }) else {
+                return json(url: url, status: 404, body: #"{"error":"Request not found","code":"NOT_FOUND"}"#)
+            }
+            return encodeJSON(url: url, status: 200, value: RequestResponse(request: req))
+
+        case ("DELETE", let path) where path.hasPrefix("/api/requests/"):
+            let id = Int(path.replacingOccurrences(of: "/api/requests/", with: "")) ?? -1
+            guard let idx = state.requests.firstIndex(where: { $0.id == id }) else {
+                return json(url: url, status: 404, body: #"{"error":"Request not found","code":"NOT_FOUND"}"#)
+            }
+            let updated = Self.mutateMockRequest(state.requests[idx], action: "cancel", itemIds: nil, text: nil)
+            state.requests[idx] = updated
+            return encodeJSON(url: url, status: 200, value: RequestResponse(request: updated))
+
+        case ("POST", let path) where path.hasPrefix("/api/requests/") && path.hasSuffix("/fulfill-external"):
+            let id = Int(
+                path.replacingOccurrences(of: "/api/requests/", with: "")
+                    .replacingOccurrences(of: "/fulfill-external", with: "")
+            ) ?? -1
+            guard let idx = state.requests.firstIndex(where: { $0.id == id }) else {
+                return json(url: url, status: 404, body: #"{"error":"Request not found","code":"NOT_FOUND"}"#)
+            }
+            let obj = (try? JSONSerialization.jsonObject(with: Data(readBody(from: request).utf8)) as? [String: Any]) ?? [:]
+            let itemIds = obj["requestItemIds"] as? [Int]
+            let note = obj["note"] as? String
+            let updated = Self.mutateMockRequest(state.requests[idx], action: "external", itemIds: itemIds, text: note)
+            state.requests[idx] = updated
+            return encodeJSON(url: url, status: 200, value: RequestResponse(request: updated))
+
+        case ("POST", let path) where path.hasPrefix("/api/requests/") && path.hasSuffix("/decline"):
+            let id = Int(
+                path.replacingOccurrences(of: "/api/requests/", with: "")
+                    .replacingOccurrences(of: "/decline", with: "")
+            ) ?? -1
+            guard let idx = state.requests.firstIndex(where: { $0.id == id }) else {
+                return json(url: url, status: 404, body: #"{"error":"Request not found","code":"NOT_FOUND"}"#)
+            }
+            let obj = (try? JSONSerialization.jsonObject(with: Data(readBody(from: request).utf8)) as? [String: Any]) ?? [:]
+            let itemIds = obj["requestItemIds"] as? [Int]
+            let reason = obj["reason"] as? String
+            let updated = Self.mutateMockRequest(state.requests[idx], action: "decline", itemIds: itemIds, text: reason)
+            state.requests[idx] = updated
+            return encodeJSON(url: url, status: 200, value: RequestResponse(request: updated))
+
+        case ("POST", let path) where path.hasPrefix("/api/requests/") && path.hasSuffix("/reopen"):
+            let id = Int(
+                path.replacingOccurrences(of: "/api/requests/", with: "")
+                    .replacingOccurrences(of: "/reopen", with: "")
+            ) ?? -1
+            guard let idx = state.requests.firstIndex(where: { $0.id == id }) else {
+                return json(url: url, status: 404, body: #"{"error":"Request not found","code":"NOT_FOUND"}"#)
+            }
+            let obj = (try? JSONSerialization.jsonObject(with: Data(readBody(from: request).utf8)) as? [String: Any]) ?? [:]
+            let itemIds = obj["requestItemIds"] as? [Int]
+            let updated = Self.mutateMockRequest(state.requests[idx], action: "reopen", itemIds: itemIds, text: nil)
+            state.requests[idx] = updated
+            return encodeJSON(url: url, status: 200, value: RequestResponse(request: updated))
+
         default:
             return json(url: url, status: 404, body: #"{"error":"Not found"}"#)
         }
@@ -307,6 +388,249 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             headerFields: ["Content-Type": "application/json"]
         )!
         return (response, data)
+    }
+
+    private static func initialRequests(isAdmin: Bool) -> [RequestDTO] {
+        let nowMs: Int64 = 1_700_000_400_000
+        let movie = RequestDTO(
+            id: 42,
+            userId: 2,
+            username: isAdmin ? "alex" : nil,
+            mediaType: .movie,
+            imdbId: "tt15239678",
+            title: "Dune: Part Two",
+            year: "2024",
+            posterUrl: nil,
+            note: "4K HDR please",
+            status: .pending,
+            fulfillmentMode: nil,
+            fulfillmentNote: nil,
+            declineReason: nil,
+            version: 1,
+            counts: RequestCounts(total: 1, available: 0, downloading: 0, pending: 1, failed: 0, declined: 0, cancelled: 0),
+            progress: 0,
+            items: [
+                RequestItemDTO(
+                    id: 421,
+                    requestId: 42,
+                    season: -1,
+                    episode: -1,
+                    episodeTitle: nil,
+                    status: .pending,
+                    fulfillmentMethod: nil,
+                    fulfillmentNote: nil,
+                    declineReason: nil,
+                    resolvedBy: nil,
+                    resolvedAt: nil,
+                    progress: 0,
+                    createdAt: nowMs,
+                    updatedAt: nowMs,
+                    downloadId: nil
+                ),
+            ],
+            notifyTargets: nil,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+            hasOverlap: isAdmin ? true : nil,
+            overlappingRequests: isAdmin ? [
+                RequestOverlapInfo(
+                    requestId: 39,
+                    userId: 3,
+                    username: "sam",
+                    status: .pending,
+                    overlappingItems: [RequestOverlapEpisode(season: -1, episode: -1)]
+                )
+            ] : nil
+        )
+
+        let series = RequestDTO(
+            id: 41,
+            userId: 2,
+            username: isAdmin ? "alex" : nil,
+            mediaType: .series,
+            imdbId: "tt11280740",
+            title: "Severance",
+            year: "2022",
+            posterUrl: nil,
+            note: nil,
+            status: .partial,
+            fulfillmentMode: .external,
+            fulfillmentNote: nil,
+            declineReason: nil,
+            version: 2,
+            counts: RequestCounts(total: 2, available: 1, downloading: 0, pending: 0, failed: 0, declined: 1, cancelled: 0),
+            progress: 50,
+            items: [
+                RequestItemDTO(
+                    id: 411,
+                    requestId: 41,
+                    season: 2,
+                    episode: 1,
+                    episodeTitle: "Hello, Ms. Cobel",
+                    status: .available,
+                    fulfillmentMethod: .external,
+                    fulfillmentNote: "Added manually",
+                    declineReason: nil,
+                    resolvedBy: 1,
+                    resolvedAt: nowMs - 10_000,
+                    progress: 100,
+                    createdAt: nowMs - 50_000,
+                    updatedAt: nowMs - 10_000,
+                    downloadId: nil
+                ),
+                RequestItemDTO(
+                    id: 412,
+                    requestId: 41,
+                    season: 2,
+                    episode: 2,
+                    episodeTitle: "Goodbye, Mrs. Selvig",
+                    status: .declined,
+                    fulfillmentMethod: nil,
+                    fulfillmentNote: nil,
+                    declineReason: "Episode not released yet",
+                    resolvedBy: 1,
+                    resolvedAt: nowMs - 5_000,
+                    progress: 0,
+                    createdAt: nowMs - 50_000,
+                    updatedAt: nowMs - 5_000,
+                    downloadId: nil
+                ),
+            ],
+            notifyTargets: nil,
+            createdAt: nowMs - 50_000,
+            updatedAt: nowMs - 5_000,
+            hasOverlap: isAdmin ? false : nil,
+            overlappingRequests: nil
+        )
+
+        return [movie, series]
+    }
+
+    private static func computeStatusCounts(_ requests: [RequestDTO]) -> RequestStatusCounts {
+        var pending = 0
+        var active = 0
+        var partialFailed = 0
+        var completed = 0
+        var declined = 0
+        for req in requests {
+            switch req.status {
+            case .pending: pending += 1
+            case .downloading: active += 1
+            case .partial, .failed: partialFailed += 1
+            case .available: completed += 1
+            case .declined, .cancelled: declined += 1
+            case .unknown: break
+            }
+        }
+        return RequestStatusCounts(
+            all: requests.count,
+            pending: pending,
+            active: active,
+            partialFailed: partialFailed,
+            completed: completed,
+            declined: declined
+        )
+    }
+
+    private static func mutateMockRequest(
+        _ req: RequestDTO,
+        action: String,
+        itemIds: [Int]?,
+        text: String?
+    ) -> RequestDTO {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let targetSet = itemIds.map(Set.init)
+        let updatedItems: [RequestItemDTO] = req.items.map { item in
+            let targeted = targetSet?.contains(item.id) ?? true
+            guard targeted else { return item }
+            switch action {
+            case "cancel":
+                return RequestItemDTO(
+                    id: item.id, requestId: item.requestId, season: item.season, episode: item.episode,
+                    episodeTitle: item.episodeTitle, status: .cancelled, fulfillmentMethod: item.fulfillmentMethod,
+                    fulfillmentNote: item.fulfillmentNote, declineReason: item.declineReason,
+                    resolvedBy: item.resolvedBy, resolvedAt: item.resolvedAt, progress: item.progress,
+                    createdAt: item.createdAt, updatedAt: nowMs, downloadId: item.downloadId
+                )
+            case "external":
+                return RequestItemDTO(
+                    id: item.id, requestId: item.requestId, season: item.season, episode: item.episode,
+                    episodeTitle: item.episodeTitle, status: .available, fulfillmentMethod: .external,
+                    fulfillmentNote: text, declineReason: nil,
+                    resolvedBy: 1, resolvedAt: nowMs, progress: 100,
+                    createdAt: item.createdAt, updatedAt: nowMs, downloadId: item.downloadId
+                )
+            case "decline":
+                return RequestItemDTO(
+                    id: item.id, requestId: item.requestId, season: item.season, episode: item.episode,
+                    episodeTitle: item.episodeTitle, status: .declined, fulfillmentMethod: nil,
+                    fulfillmentNote: nil, declineReason: text,
+                    resolvedBy: 1, resolvedAt: nowMs, progress: 0,
+                    createdAt: item.createdAt, updatedAt: nowMs, downloadId: item.downloadId
+                )
+            case "reopen":
+                guard item.status == .declined else { return item }
+                return RequestItemDTO(
+                    id: item.id, requestId: item.requestId, season: item.season, episode: item.episode,
+                    episodeTitle: item.episodeTitle, status: .pending, fulfillmentMethod: nil,
+                    fulfillmentNote: nil, declineReason: nil,
+                    resolvedBy: nil, resolvedAt: nil, progress: 0,
+                    createdAt: item.createdAt, updatedAt: nowMs, downloadId: item.downloadId
+                )
+            default:
+                return item
+            }
+        }
+
+        let counts = RequestCounts(
+            total: updatedItems.count,
+            available: updatedItems.filter { $0.status == .available }.count,
+            downloading: updatedItems.filter { $0.status == .downloading || $0.status == .queued }.count,
+            pending: updatedItems.filter { $0.status == .pending }.count,
+            failed: updatedItems.filter { $0.status == .failed }.count,
+            declined: updatedItems.filter { $0.status == .declined }.count,
+            cancelled: updatedItems.filter { $0.status == .cancelled }.count
+        )
+
+        let nextStatus: RequestStatus
+        if action == "cancel" || counts.cancelled == counts.total {
+            nextStatus = .cancelled
+        } else if counts.available == counts.total {
+            nextStatus = .available
+        } else if counts.declined == counts.total {
+            nextStatus = .declined
+        } else if counts.pending == counts.total {
+            nextStatus = .pending
+        } else if counts.downloading > 0 {
+            nextStatus = .downloading
+        } else {
+            nextStatus = .partial
+        }
+
+        return RequestDTO(
+            id: req.id,
+            userId: req.userId,
+            username: req.username,
+            mediaType: req.mediaType,
+            imdbId: req.imdbId,
+            title: req.title,
+            year: req.year,
+            posterUrl: req.posterUrl,
+            note: req.note,
+            status: nextStatus,
+            fulfillmentMode: action == "external" ? .external : req.fulfillmentMode,
+            fulfillmentNote: action == "external" ? text : req.fulfillmentNote,
+            declineReason: action == "decline" ? text : (action == "reopen" ? nil : req.declineReason),
+            version: req.version + 1,
+            counts: counts,
+            progress: counts.total > 0 ? Double(counts.available) / Double(counts.total) * 100 : 0,
+            items: updatedItems,
+            notifyTargets: req.notifyTargets,
+            createdAt: req.createdAt,
+            updatedAt: nowMs,
+            hasOverlap: req.hasOverlap,
+            overlappingRequests: req.overlappingRequests
+        )
     }
 
     private static func json(url: URL, status: Int, body: String) -> (HTTPURLResponse, Data) {

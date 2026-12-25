@@ -1,0 +1,553 @@
+import SwiftUI
+
+struct RequestDetailView: View {
+    let requestID: Int
+    let initialRequest: RequestDTO?
+    let user: AuthUser
+    let store: RequestsStore
+    let onFulfillWithDownload: ((RequestDTO) -> Void)?
+
+    @State private var showingCancelConfirmation: Bool = false
+    @State private var showingExternalSheet: Bool = false
+    @State private var showingDeclineSheet: Bool = false
+    @State private var showingDownloadPlaceholderAlert: Bool = false
+
+    private var request: RequestDTO? {
+        if let active = store.activeDetail, active.id == requestID {
+            return active
+        }
+        return initialRequest
+    }
+
+    private var isAdmin: Bool {
+        user.role == .admin
+    }
+
+    init(
+        requestID: Int,
+        initialRequest: RequestDTO? = nil,
+        user: AuthUser,
+        store: RequestsStore,
+        onFulfillWithDownload: ((RequestDTO) -> Void)? = nil
+    ) {
+        self.requestID = requestID
+        self.initialRequest = initialRequest
+        self.user = user
+        self.store = store
+        self.onFulfillWithDownload = onFulfillWithDownload
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                if let conflictBanner = store.conflictBanner {
+                    statusBanner(
+                        text: conflictBanner,
+                        icon: "exclamationmark.triangle.fill",
+                        tint: .orange,
+                        identifier: "requests.detail.conflictBanner"
+                    )
+                }
+
+                if let feedbackBanner = store.feedbackBanner {
+                    statusBanner(
+                        text: feedbackBanner,
+                        icon: "checkmark.circle.fill",
+                        tint: .green,
+                        identifier: "requests.detail.feedbackBanner"
+                    )
+                }
+
+                if let detailError = store.detailError {
+                    statusBanner(
+                        text: detailError,
+                        icon: "xmark.octagon.fill",
+                        tint: .red,
+                        identifier: "requests.detail.errorBanner"
+                    )
+                }
+
+                if let request {
+                    headerCard(request)
+
+                    if isAdmin,
+                       request.hasOverlap == true,
+                       let overlaps = request.overlappingRequests,
+                       !overlaps.isEmpty {
+                        overlapsCard(overlaps)
+                    }
+
+                    actionsCard(request)
+
+                    itemsTimelineCard(request)
+                } else if store.isLoadingDetail {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .tint(Color.watchAccent)
+                        Text("Loading request…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 48)
+                } else {
+                    EditorialCardContainer(title: "Request Unavailable") {
+                        Text("Request #\(requestID) could not be loaded.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .editorialInsetSubCard()
+                    }
+                }
+            }
+            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+        }
+        .background(Color.watchPaper.ignoresSafeArea())
+        .refreshable {
+            await store.openDetail(id: requestID, initial: request)
+        }
+        .navigationTitle(request?.title ?? "Request #\(requestID)")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("requests.detailView")
+        .task(id: requestID) {
+            await store.openDetail(id: requestID, initial: initialRequest)
+        }
+        .onDisappear {
+            store.closeDetail()
+        }
+        .confirmationDialog(
+            "Cancel this request?",
+            isPresented: $showingCancelConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Cancel Request", role: .destructive) {
+                Task {
+                    let ok = await store.cancelRequest(id: requestID)
+                    if ok {
+                        AppHaptics.success()
+                    } else {
+                        AppHaptics.error()
+                    }
+                }
+            }
+            Button("Keep Request", role: .cancel) {}
+        } message: {
+            Text(
+                isAdmin
+                    ? "Active linked downloads will be stopped and pending items cancelled."
+                    : "Your pending request will be cancelled and spent credits refunded."
+            )
+        }
+        .alert("Fulfill with Download", isPresented: $showingDownloadPlaceholderAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The interactive Source Picker & Download fulfillment flow arrives in T07.")
+        }
+        .sheet(isPresented: $showingExternalSheet) {
+            if let request {
+                FulfillExternalSheet(request: request, store: store)
+            }
+        }
+        .sheet(isPresented: $showingDeclineSheet) {
+            if let request {
+                DeclineRequestSheet(request: request, store: store)
+            }
+        }
+    }
+
+    // MARK: - Sections
+
+    private func headerCard(_ req: RequestDTO) -> some View {
+        let timeline = RequestUtils.buildTimeline(for: req)
+        let movieNotes = RequestUtils.movieInlineNotes(for: req)
+
+        return EditorialCardContainer(
+            title: "Request #\(req.id)",
+            trailing: "v\(req.version)"
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
+                    RequestPosterThumbnail(
+                        posterURL: req.posterUrl,
+                        mediaType: req.mediaType,
+                        width: 68,
+                        height: 100
+                    )
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(req.title)
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(.primary)
+
+                        HStack(spacing: 6) {
+                            if let year = req.year, !year.isEmpty {
+                                Text(year)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Text(req.mediaType.displayBadge)
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(req.mediaType == .series ? Color.watchAccent : .indigo)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(
+                                    (req.mediaType == .series ? Color.watchAccent : Color.indigo).opacity(0.12),
+                                    in: Capsule()
+                                )
+
+                            RequestStatusPill(
+                                status: req.status,
+                                fulfillmentMode: req.fulfillmentMode,
+                                isAdmin: isAdmin
+                            )
+                        }
+
+                        if isAdmin, let username = req.username, !username.isEmpty {
+                            Label("Requested by \(username)", systemImage: "person.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Text(RequestUtils.formatSummaryCounts(req.counts, progress: req.progress))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if req.status == .downloading {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProgressView(value: min(max(req.progress, 0), 100), total: 100)
+                            .tint(Color.watchAccent)
+                        Text("Overall download progress: \(Int(req.progress.rounded()))%")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.watchAccent)
+                            .monospacedDigit()
+                    }
+                    .padding(10)
+                    .editorialInsetSubCard()
+                }
+
+                if !timeline.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(timeline) { event in
+                            HStack(spacing: 8) {
+                                Image(systemName: "clock.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(timelineColor(event.tone))
+                                Text(event.label)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(timelineColor(event.tone))
+                                Spacer()
+                                Text(RequestUtils.formatShortTimestamp(event.epochMs))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .editorialInsetSubCard()
+                }
+
+                if let note = req.note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Requester Note")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                        Text(note)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .editorialInsetSubCard()
+                }
+
+                if let decline = movieNotes.declineReason {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Decline Reason")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.red)
+                            .textCase(.uppercase)
+                        Text(decline)
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .editorialInsetSubCard()
+                }
+
+                if let fulfillNote = movieNotes.fulfillmentNote {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Fulfillment Note")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.green)
+                            .textCase(.uppercase)
+                        Text(fulfillNote)
+                            .font(.subheadline)
+                            .foregroundStyle(.green)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .editorialInsetSubCard()
+                }
+            }
+        }
+        .accessibilityIdentifier("requests.detail.headerCard")
+    }
+
+    private func overlapsCard(_ overlaps: [RequestOverlapInfo]) -> some View {
+        EditorialCardContainer(
+            title: "Overlapping Requests",
+            trailing: "\(overlaps.count)"
+        ) {
+            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                ForEach(overlaps) { overlap in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.orange)
+                        Text(RequestUtils.formatOverlapSummary(overlap))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(10)
+                    .editorialInsetSubCard()
+                }
+            }
+        }
+        .accessibilityIdentifier("requests.detail.overlapsCard")
+    }
+
+    @ViewBuilder
+    private func actionsCard(_ req: RequestDTO) -> some View {
+        let canDownload = isAdmin && !RequestUtils.downloadEligibleItems(in: req).isEmpty
+        let canExternal = isAdmin && !RequestUtils.externalEligibleItems(in: req).isEmpty
+        let canDecline = isAdmin && !RequestUtils.declineEligibleItems(in: req).isEmpty
+        let canReopen = isAdmin && !RequestUtils.reopenEligibleItems(in: req).isEmpty
+        let canCancel = isAdmin ? RequestUtils.canAdminCancel(req) : RequestUtils.canUserCancel(req, currentUser: user)
+
+        if canDownload || canExternal || canDecline || canReopen || canCancel {
+            EditorialCardContainer(title: isAdmin ? "Admin Actions" : "Actions") {
+                VStack(spacing: 10) {
+                    if canDownload {
+                        Button {
+                            AppHaptics.selection()
+                            if let onFulfillWithDownload {
+                                onFulfillWithDownload(req)
+                            } else {
+                                showingDownloadPlaceholderAlert = true
+                            }
+                        } label: {
+                            Label("Fulfill with Download", systemImage: "arrow.down.circle.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.registry)
+                        .disabled(store.isMutating)
+                        .accessibilityIdentifier("requests.detail.fulfillDownloadButton")
+                    }
+
+                    if canExternal || canDecline {
+                        HStack(spacing: 10) {
+                            if canExternal {
+                                Button {
+                                    AppHaptics.selection()
+                                    showingExternalSheet = true
+                                } label: {
+                                    Label("Fulfill Externally", systemImage: "checkmark.seal.fill")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.registrySecondary)
+                                .disabled(store.isMutating)
+                                .accessibilityIdentifier("requests.detail.fulfillExternalButton")
+                            }
+
+                            if canDecline {
+                                Button(role: .destructive) {
+                                    AppHaptics.selection()
+                                    showingDeclineSheet = true
+                                } label: {
+                                    Label("Decline", systemImage: "xmark.circle.fill")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.registryOutline)
+                                .disabled(store.isMutating)
+                                .accessibilityIdentifier("requests.detail.declineButton")
+                            }
+                        }
+                    }
+
+                    if canReopen {
+                        Button {
+                            AppHaptics.selection()
+                            Task {
+                                let result = await store.reopenRequest(request: req)
+                                if case .success = result {
+                                    AppHaptics.success()
+                                } else {
+                                    AppHaptics.error()
+                                }
+                            }
+                        } label: {
+                            Label("Reopen Declined Items", systemImage: "arrow.uturn.backward.circle")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.registryOutline)
+                        .disabled(store.isMutating)
+                        .accessibilityIdentifier("requests.detail.reopenButton")
+                    }
+
+                    if canCancel {
+                        Button(role: .destructive) {
+                            AppHaptics.selection()
+                            showingCancelConfirmation = true
+                        } label: {
+                            Label("Cancel Request", systemImage: "trash")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.registryDestructive)
+                        .disabled(store.isMutating)
+                        .accessibilityIdentifier("requests.detail.cancelButton")
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("requests.detail.actionsCard")
+        }
+    }
+
+    private func itemsTimelineCard(_ req: RequestDTO) -> some View {
+        EditorialCardContainer(
+            title: req.mediaType == .series ? "Episode Timeline" : "Item Timeline",
+            trailing: "\(req.items.count) item(s)"
+        ) {
+            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                ForEach(req.items) { item in
+                    itemRow(item, parent: req)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("requests.detail.timelineCard")
+    }
+
+    private func itemRow(_ item: RequestItemDTO, parent: RequestDTO) -> some View {
+        let itemEvent = RequestUtils.buildItemTimestamp(for: item)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(WatchFormatting.episodeCode(season: item.season, episode: item.episode))
+                    .font(.caption.weight(.bold).monospaced())
+                    .foregroundStyle(.primary)
+
+                if let title = item.episodeTitle, !title.isEmpty {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: 6)
+
+                RequestItemStatusPill(
+                    status: item.status,
+                    progress: item.progress,
+                    fulfillmentMethod: item.fulfillmentMethod,
+                    isAdmin: isAdmin
+                )
+            }
+
+            if item.status == .downloading || item.status == .queued {
+                ProgressView(value: min(max(item.progress, 0), 100), total: 100)
+                    .tint(Color.watchAccent)
+            }
+
+            if let method = item.fulfillmentMethod {
+                Text("Method: \(method.displayLabel)")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let note = item.fulfillmentNote, !note.isEmpty {
+                Text("Note: \(note)")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            }
+
+            if let reason = item.declineReason, !reason.isEmpty {
+                Text("Reason: \(reason)")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                if let itemEvent {
+                    Text("\(itemEvent.label) \(RequestUtils.formatShortTimestamp(itemEvent.epochMs))")
+                        .font(.caption2)
+                        .foregroundStyle(timelineColor(itemEvent.tone))
+                }
+                Spacer()
+                if isAdmin, item.status == .declined {
+                    Button {
+                        AppHaptics.selection()
+                        Task {
+                            let result = await store.reopenRequest(request: parent, itemIds: [item.id])
+                            if case .success = result {
+                                AppHaptics.success()
+                            } else {
+                                AppHaptics.error()
+                            }
+                        }
+                    } label: {
+                        Label("Reopen", systemImage: "arrow.uturn.backward")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Color.watchAccent)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isMutating)
+                    .accessibilityIdentifier("requests.detail.reopenItem.\(item.id)")
+                }
+            }
+        }
+        .padding(12)
+        .editorialInsetSubCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("requests.detail.item.\(item.id)")
+    }
+
+    private func statusBanner(text: String, icon: String, tint: Color, identifier: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(tint)
+            Text(text)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                store.clearBanners()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .editorialInsetSubCard(highlighted: tint == .orange)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func timelineColor(_ tone: RequestTimelineEventTone) -> Color {
+        switch tone {
+        case .neutral: .secondary
+        case .success: .green
+        case .destructive: .red
+        case .muted: .secondary
+        }
+    }
+}
