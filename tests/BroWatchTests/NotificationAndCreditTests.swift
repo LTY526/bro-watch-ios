@@ -80,6 +80,13 @@ final class NotificationAndCreditTests: XCTestCase {
         )
         let merged = CreditUtils.mergeLedgerEntries(existing: decoded.entries, incoming: [secondEntry, decoded.entries[0]])
         XCTAssertEqual(merged.map(\.id), [11, 10])
+
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let targetMs = Int64(now.addingTimeInterval(2 * 3600 + 15 * 60).timeIntervalSince1970 * 1000)
+        let countdown = CreditUtils.formatRefillCountdown(nextRefillAt: targetMs, serverTimezone: "UTC", now: now)
+        XCTAssertTrue(countdown.hasPrefix("In 2h 15m · "), "Unexpected countdown: \(countdown)")
+        XCTAssertTrue(countdown.contains("(UTC midnight)"), "Unexpected timezone note: \(countdown)")
+        XCTAssertEqual(CreditUtils.formatRefillCountdown(nextRefillAt: nil, serverTimezone: "UTC", now: now), "Next daily reset")
     }
 
     // MARK: - Email Target Validation & Non-Admin Payload Hygiene

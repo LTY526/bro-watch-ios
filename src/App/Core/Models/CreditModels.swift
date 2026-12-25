@@ -171,7 +171,7 @@ enum CreditUtils: Sendable {
         if let tz = serverTimezone?.trimmingCharacters(in: .whitespacesAndNewlines),
            !tz.isEmpty,
            TimeZone(identifier: tz) != nil {
-            return "\(countdown) · \(localTime) (\(tz))"
+            return "\(countdown) · \(localTime) (\(tz) midnight)"
         }
         return "\(countdown) · \(localTime)"
     }

@@ -258,6 +258,7 @@ struct CreditHistorySheet: View {
 
     private func loadPage(_ page: Int, replace: Bool) async {
         guard let token = session.activeToken else { return }
+        if isLoading && page == 1 { return }
         errorMessage = nil
         if replace {
             isLoading = true
@@ -278,7 +279,7 @@ struct CreditHistorySheet: View {
                 pageSize: CreditUtils.defaultLedgerPageSize
             )
             summary = response.summary
-            liveStore.applyCreditSummary(response.summary)
+            liveStore.applyCreditSummary(response.summary, bumpRevision: false)
             currentPage = response.pagination.page
             totalPages = max(1, response.pagination.totalPages)
             if replace {

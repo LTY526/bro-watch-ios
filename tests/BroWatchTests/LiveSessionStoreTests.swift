@@ -106,12 +106,16 @@ final class LiveSessionStoreTests: XCTestCase {
 
         store.handleScenePhase(.active)
         await fulfillment(of: [secondConnect], timeout: 2)
-        await waitUntil { refresherCalls >= 2 && store.requestsRevision > priorRequestsRev }
+        await waitUntil { refresherCalls == 2 && store.requestsRevision == priorRequestsRev + 1 }
 
+        // Give any stray duplicate refresh a brief window to surface if present
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(refresherCalls, 2, "Foreground resume should refresh exactly once, not duplicate on .connected")
         XCTAssertEqual(mockSSE.openedPaths.count, 2)
         XCTAssertEqual(store.connectionState, .connected)
-        XCTAssertGreaterThan(store.downloadsRevision, priorDownloadsRev)
-        XCTAssertGreaterThan(store.downloadsHistoryRevision, priorHistoryRev)
+        XCTAssertEqual(store.requestsRevision, priorRequestsRev + 1)
+        XCTAssertEqual(store.downloadsRevision, priorDownloadsRev + 1)
+        XCTAssertEqual(store.downloadsHistoryRevision, priorHistoryRev + 1)
         store.disconnect()
     }
 
@@ -135,6 +139,11 @@ final class LiveSessionStoreTests: XCTestCase {
             }
         )
 
+        var refresherCalls = 0
+        _ = store.registerReconnectRefresher {
+            refresherCalls += 1
+        }
+
         let openCount = LockedBox(0)
         let thirdConnect = expectation(description: "reconnected on third attempt")
         mockSSE.onStreamOpened = { _, continuation in
@@ -155,11 +164,15 @@ final class LiveSessionStoreTests: XCTestCase {
 
         store.sync(user: standardUser, server: server, token: "tok")
         await fulfillment(of: [thirdConnect], timeout: 3)
-        await waitUntil { store.connectionState == .connected }
+        await waitUntil { store.connectionState == .connected && refresherCalls >= 2 && store.requestsRevision >= 1 }
 
         XCTAssertEqual(recordedDelays.value, [1.0, 2.0])
         XCTAssertFalse(expiredCalled)
         XCTAssertEqual(store.connectionState, .connected)
+        XCTAssertGreaterThanOrEqual(refresherCalls, 2)
+        XCTAssertGreaterThanOrEqual(store.requestsRevision, 1)
+        XCTAssertGreaterThanOrEqual(store.creditsRevision, 1)
+        XCTAssertGreaterThanOrEqual(store.notificationsRevision, 1)
         store.disconnect()
     }
 
@@ -337,6 +350,30 @@ final class LiveSessionStoreTests: XCTestCase {
         XCTAssertTrue(store.notifications.isEmpty)
         XCTAssertEqual(store.unreadNotificationCount, 0)
         XCTAssertEqual(store.connectionState, .disconnected)
+    }
+
+    func testApplyCreditSummaryWithBumpRevisionFalsePreventsSelfRefreshLoop() {
+        let mockSSE = MockSSEStreamer()
+        let apiClient = BroWatchAPIClient(protocolClasses: [LiveStoreTestURLProtocol.self])
+        let store = LiveSessionStore(
+            apiClient: apiClient,
+            sseClient: mockSSE,
+            sleep: { _ in }
+        )
+
+        let summary = CreditSummaryDTO(
+            enabled: true, unlimited: false, balance: 4, dailyAllowance: 5,
+            dailyAllowanceOverride: nil, defaultDailyCredits: 5,
+            serverTimezone: "UTC", lastRefillDay: "2026-12-25", nextRefillAt: 1_798_243_200_000
+        )
+
+        let initialRev = store.creditsRevision
+        store.applyCreditSummary(summary, bumpRevision: false)
+        XCTAssertEqual(store.creditSummary, summary)
+        XCTAssertEqual(store.creditsRevision, initialRev, "Sheet snapshot sync must not increment creditsRevision")
+
+        store.applyCreditSummary(summary, bumpRevision: true)
+        XCTAssertEqual(store.creditsRevision, initialRev + 1)
     }
 
     // MARK: - Helpers

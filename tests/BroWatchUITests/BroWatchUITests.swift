@@ -68,16 +68,22 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(creditsButton.waitForExistence(timeout: 5))
         creditsButton.tap()
         XCTAssertTrue(app.descendants(matching: .any)["credits.summaryCard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["credits.ledgerRow.2"].waitForExistence(timeout: 5))
         app.buttons["credits.doneButton"].tap()
 
-        // Open Notification Inbox Sheet and mark all read
+        // Verify unread badge label, open Notification Inbox Sheet, mark all read, confirm badge clears
         let bellButton = app.buttons["toolbar.notificationsButton"]
         XCTAssertTrue(bellButton.waitForExistence(timeout: 5))
+        XCTAssertEqual(bellButton.label, "Notifications, 1 unread")
         bellButton.tap()
         let markAllButton = app.buttons["notifications.markAllReadButton"]
         XCTAssertTrue(markAllButton.waitForExistence(timeout: 5))
         markAllButton.tap()
+        XCTAssertFalse(markAllButton.waitForExistence(timeout: 2))
         app.buttons["notifications.doneButton"].tap()
+        let clearedPredicate = NSPredicate(format: "label == %@", "Notifications")
+        expectation(for: clearedPredicate, evaluatedWith: bellButton)
+        waitForExpectations(timeout: 5)
 
         // Navigate Admin -> Account & Preferences, verify email targets, appearance, and sign out
         app.tabBars.buttons["Admin"].tap()
@@ -87,7 +93,7 @@ final class BroWatchUITests: XCTestCase {
 
         XCTAssertTrue(app.descendants(matching: .any)["account.emailTargetsCard"].waitForExistence(timeout: 5))
 
-        // Add a new email target
+        // Add a new email target and verify it renders
         let addTargetButton = app.buttons["account.addTargetButton"]
         XCTAssertTrue(addTargetButton.waitForExistence(timeout: 3))
         addTargetButton.tap()
@@ -97,6 +103,7 @@ final class BroWatchUITests: XCTestCase {
         emailField.tap()
         emailField.typeText("alerts@example.com")
         app.buttons["account.newTarget.saveButton"].tap()
+        XCTAssertTrue(app.staticTexts["alerts@example.com"].waitForExistence(timeout: 5))
 
         // Scroll to Appearance & Sign Out
         let lightButton = app.buttons["shell.appearance.light"]
@@ -117,7 +124,7 @@ final class BroWatchUITests: XCTestCase {
     }
 
     @MainActor
-    func testStandardUserSeesThreeTabAppShellCreditsAndAccountTabInLightMode() {
+    func testStandardUserSeesThreeTabAppShellChromeInboxCreditsAccountAndSignOut() {
         let app = launchApp(appearance: "light", scenario: "user")
 
         let urlField = app.textFields["connect.urlField"]
@@ -142,12 +149,67 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertFalse(app.tabBars.buttons["Downloads"].exists)
         XCTAssertFalse(app.tabBars.buttons["Admin"].exists)
 
-        // Credits pill shows user balance
-        XCTAssertTrue(app.buttons["toolbar.creditsButton"].waitForExistence(timeout: 5))
+        // Open Credit History Sheet from global toolbar pill
+        let creditsButton = app.buttons["toolbar.creditsButton"]
+        XCTAssertTrue(creditsButton.waitForExistence(timeout: 5))
+        creditsButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["credits.summaryCard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["credits.ledgerRow.2"].waitForExistence(timeout: 5))
+        app.buttons["credits.doneButton"].tap()
+
+        // Open Notification Inbox Sheet and mark single notification read
+        let bellButton = app.buttons["toolbar.notificationsButton"]
+        XCTAssertTrue(bellButton.waitForExistence(timeout: 5))
+        XCTAssertEqual(bellButton.label, "Notifications, 1 unread")
+        bellButton.tap()
+        let markSingleButton = app.buttons["notifications.markRead.101"]
+        XCTAssertTrue(markSingleButton.waitForExistence(timeout: 5))
+        markSingleButton.tap()
+        XCTAssertFalse(app.buttons["notifications.markAllReadButton"].waitForExistence(timeout: 2))
+        app.buttons["notifications.doneButton"].tap()
+        let userClearedPredicate = NSPredicate(format: "label == %@", "Notifications")
+        expectation(for: userClearedPredicate, evaluatedWith: bellButton)
+        waitForExpectations(timeout: 5)
 
         // Account tab renders AccountView directly without admin alerts toggle
         app.tabBars.buttons["Account"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["account.emailTargetsCard"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.switches["account.target.adminAlerts.1"].exists)
+
+        // Add a new email target as a normal user (verify admin-alerts toggle is absent in sheet)
+        let addTargetButton = app.buttons["account.addTargetButton"]
+        XCTAssertTrue(addTargetButton.waitForExistence(timeout: 3))
+        addTargetButton.tap()
+        XCTAssertFalse(app.switches["account.newTarget.adminAlertsToggle"].exists)
+
+        let emailField = app.textFields["account.newTarget.emailField"]
+        XCTAssertTrue(emailField.waitForExistence(timeout: 3))
+        emailField.tap()
+        emailField.typeText("user-alerts@example.com")
+        app.buttons["account.newTarget.saveButton"].tap()
+        XCTAssertTrue(app.staticTexts["user-alerts@example.com"].waitForExistence(timeout: 5))
+
+        // Delete the newly added email target (ID 500 from mock)
+        let deleteNewTargetButton = app.buttons["account.target.delete.500"]
+        XCTAssertTrue(deleteNewTargetButton.waitForExistence(timeout: 3))
+        deleteNewTargetButton.tap()
+        XCTAssertFalse(app.staticTexts["user-alerts@example.com"].waitForExistence(timeout: 2))
+
+        // Switch Appearance and Sign Out
+        let darkButton = app.buttons["shell.appearance.dark"]
+        if !darkButton.waitForExistence(timeout: 3) || !darkButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(darkButton.waitForExistence(timeout: 5))
+        darkButton.tap()
+        XCTAssertTrue(darkButton.isSelected)
+
+        let signOutButton = app.buttons["shell.signOutButton"]
+        if !signOutButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(signOutButton.waitForExistence(timeout: 3))
+        signOutButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["login.hero"].waitForExistence(timeout: 5))
     }
 }

@@ -184,6 +184,7 @@ final class LiveSessionStore {
     func resumeFromBackgroundIfNeeded() {
         guard let context = activeContext, isPausedForBackground else { return }
         isPausedForBackground = false
+        needsReconnectRefresh = false
         generation += 1
         let currentGen = generation
         startStreamLoop(context: context, generation: currentGen)
@@ -224,9 +225,11 @@ final class LiveSessionStore {
         activeDownloadCount = max(0, count)
     }
 
-    func applyCreditSummary(_ summary: CreditSummaryDTO) {
+    func applyCreditSummary(_ summary: CreditSummaryDTO, bumpRevision: Bool = true) {
         creditSummary = summary
-        creditsRevision += 1
+        if bumpRevision {
+            creditsRevision += 1
+        }
     }
 
     // MARK: - Snapshot & Mutations
