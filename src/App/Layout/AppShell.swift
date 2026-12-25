@@ -78,7 +78,7 @@ struct AppShell: View {
                 }
 
                 NavigationStack {
-                    AdminTabStubView(user: user, server: server)
+                    AdminHubView(user: user, server: server)
                         .globalShellToolbar(
                             onOpenNotifications: { showingNotifications = true },
                             onOpenCredits: { showingCredits = true }
@@ -257,93 +257,5 @@ private struct ShellStubTabView: View {
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.large)
-    }
-}
-
-private struct AdminTabStubView: View {
-    @Environment(\.registryTheme) private var theme
-
-    let user: AuthUser
-    let server: ServerProfile
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                adminToolsPreviewCard
-                accountEntryCard
-            }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
-        }
-        .background(Color.watchPaper.ignoresSafeArea())
-        .navigationTitle("Admin")
-        .navigationBarTitleDisplayMode(.large)
-    }
-
-    private var adminToolsPreviewCard: some View {
-        EditorialCardContainer(
-            title: "Server Administration",
-            trailing: "Arriving in T08",
-            footer: "Users, credit overrides, server settings, and notification outbox."
-        ) {
-            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
-                adminRow(title: "Users & Credits", icon: "person.2.fill")
-                adminRow(title: "Server Settings", icon: "slider.horizontal.3")
-                adminRow(title: "Notification Outbox", icon: "paperplane.fill")
-            }
-        }
-        .accessibilityIdentifier("shell.adminToolsPreview")
-    }
-
-    private var accountEntryCard: some View {
-        EditorialCardContainer(
-            title: "Account & Preferences",
-            footer: "Email notification targets, appearance, server switching, and sign out."
-        ) {
-            NavigationLink {
-                AccountView(user: user, server: server)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Color.watchAccent)
-                        .frame(width: 28)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(user.username)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text("\(server.name) · Email targets & appearance")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(12)
-                .editorialInsetSubCard()
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("shell.admin.accountLink")
-        }
-    }
-
-    private func adminRow(title: String, icon: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.watchAccent)
-                .frame(width: 24)
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-            Spacer()
-            Text("Soon")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-        }
-        .padding(12)
-        .editorialInsetSubCard()
     }
 }

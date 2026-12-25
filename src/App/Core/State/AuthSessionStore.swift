@@ -13,6 +13,9 @@ enum AuthRoute: Equatable {
 @MainActor
 @Observable
 final class AuthSessionStore {
+    static let sessionExpiredNotice = "Your session expired. Please sign in again."
+    static let credentialsUpdatedNotice = "Credentials updated — please sign in again."
+
     let apiClient: BroWatchAPIClient
     let registry: ServerRegistryStore
     @ObservationIgnored let tokenStore: any TokenStoring
@@ -23,6 +26,7 @@ final class AuthSessionStore {
     private(set) var retryAfterSeconds: Int?
 
     @ObservationIgnored private var hasConfiguredHandler = false
+    @ObservationIgnored private var pendingSelfCredentialUpdateServerID: UUID?
 
     init(
         apiClient: BroWatchAPIClient,
@@ -208,14 +212,47 @@ final class AuthSessionStore {
         route = .login(server, notice: nil)
     }
 
-    func handleSessionExpired(for serverID: UUID) {
+    func beginSelfCredentialUpdate(for serverID: UUID) {
+        pendingSelfCredentialUpdateServerID = serverID
+    }
+
+    func cancelSelfCredentialUpdate(for serverID: UUID) {
+        if pendingSelfCredentialUpdateServerID == serverID {
+            pendingSelfCredentialUpdateServerID = nil
+        }
+    }
+
+    func completeSelfCredentialUpdate(for serverID: UUID) {
+        if pendingSelfCredentialUpdateServerID == serverID {
+            pendingSelfCredentialUpdateServerID = nil
+        }
         guard registry.activeServerID == serverID,
               let server = registry.activeServer else {
             return
         }
         tokenStore.deleteToken(for: serverID)
         clearError()
-        route = .login(server, notice: "Your session expired. Please sign in again.")
+        route = .login(server, notice: Self.credentialsUpdatedNotice)
+    }
+
+    func handleSessionExpired(for serverID: UUID) {
+        guard registry.activeServerID == serverID,
+              let server = registry.activeServer else {
+            return
+        }
+        if pendingSelfCredentialUpdateServerID == serverID {
+            completeSelfCredentialUpdate(for: serverID)
+            return
+        }
+        if case .login(let existingServer, let existingNotice) = route,
+           existingServer.id == serverID,
+           existingNotice == Self.credentialsUpdatedNotice {
+            tokenStore.deleteToken(for: serverID)
+            return
+        }
+        tokenStore.deleteToken(for: serverID)
+        clearError()
+        route = .login(server, notice: Self.sessionExpiredNotice)
     }
 
     // MARK: - Private Helpers
