@@ -20,9 +20,10 @@ struct AppShell: View {
     @State private var showingCredits: Bool = false
     @State private var pendingDeepLinkRequestID: Int?
     @State private var requestsNavigationPath = NavigationPath()
+    @State private var requestsStore: RequestsStore?
     @State private var downloadsStore: DownloadsStore?
 
-    private var adminDownloadsSessionKey: String {
+    private var shellSessionKey: String {
         "\(server.id.uuidString)-\(user.id)-\(user.role.rawValue)-\(session.activeToken ?? "")"
     }
 
@@ -49,6 +50,7 @@ struct AppShell: View {
                 RequestsView(
                     user: user,
                     server: server,
+                    store: requestsStore,
                     navigationPath: $requestsNavigationPath,
                     deepLinkRequestID: $pendingDeepLinkRequestID
                 )
@@ -58,6 +60,7 @@ struct AppShell: View {
                 )
             }
             .tag(AppShellTab.requests)
+            .badge(liveStore.pendingRequestCount)
             .tabItem {
                 Label("Requests", systemImage: "tray.full")
             }
@@ -88,11 +91,16 @@ struct AppShell: View {
                 }
 
                 NavigationStack {
-                    AdminHubView(user: user, server: server)
-                        .globalShellToolbar(
-                            onOpenNotifications: { showingNotifications = true },
-                            onOpenCredits: { showingCredits = true }
-                        )
+                    AdminHubView(
+                        user: user,
+                        server: server,
+                        onOpenNotifications: { showingNotifications = true },
+                        onOpenCredits: { showingCredits = true }
+                    )
+                    .globalShellToolbar(
+                        onOpenNotifications: { showingNotifications = true },
+                        onOpenCredits: { showingCredits = true }
+                    )
                 }
                 .tag(AppShellTab.admin)
                 .tabItem {
@@ -115,8 +123,29 @@ struct AppShell: View {
         .tint(Color.watchAccent)
         .environment(downloadsStore)
         .accessibilityIdentifier("shell.tabView")
-        .task(id: adminDownloadsSessionKey) {
-            guard user.role == .admin, let token = session.activeToken else {
+        .task(id: shellSessionKey) {
+            guard let token = session.activeToken else {
+                if let existingRequests = requestsStore {
+                    existingRequests.detach(from: liveStore)
+                }
+                if let existingDownloads = downloadsStore {
+                    existingDownloads.detach(from: liveStore)
+                }
+                liveStore.setActiveDownloadCount(0)
+                return
+            }
+
+            let activeRequestsStore: RequestsStore
+            if let existing = requestsStore {
+                activeRequestsStore = existing
+            } else {
+                let created = RequestsStore(apiClient: session.apiClient)
+                requestsStore = created
+                activeRequestsStore = created
+            }
+            activeRequestsStore.attach(user: user, server: server, token: token, liveStore: liveStore)
+
+            guard user.role == .admin else {
                 if let existing = downloadsStore {
                     existing.detach(from: liveStore)
                 }
@@ -134,7 +163,15 @@ struct AppShell: View {
             activeStore.attach(user: user, server: server, token: token, liveStore: liveStore)
             await activeStore.loadInitialActiveIfNeeded()
         }
+        .onChange(of: liveStore.creditsEnabled) { _, enabled in
+            if !enabled && showingCredits {
+                showingCredits = false
+            }
+        }
         .onDisappear {
+            if let existingRequests = requestsStore {
+                existingRequests.detach(from: liveStore)
+            }
             if let existing = downloadsStore {
                 existing.detach(from: liveStore)
             }
@@ -145,6 +182,11 @@ struct AppShell: View {
                 server: server,
                 onSelectRequest: { requestId in
                     pendingDeepLinkRequestID = requestId
+                    selectedTab = .requests
+                },
+                onSelectRequestsTab: {
+                    pendingDeepLinkRequestID = nil
+                    requestsNavigationPath = NavigationPath()
                     selectedTab = .requests
                 },
                 onSelectDownloads: user.role == .admin ? {
@@ -164,7 +206,13 @@ struct CreditPillButton: View {
     let summary: CreditSummaryDTO
     let action: () -> Void
 
+    private var isDepleted: Bool {
+        CreditUtils.isBalanceDepleted(summary)
+    }
+
     var body: some View {
+        let tintColor: Color = isDepleted ? .red : Color.watchAccent
+
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: summary.unlimited ? "infinity" : "sparkles")
@@ -173,10 +221,16 @@ struct CreditPillButton: View {
                     .font(.caption.weight(.bold))
                     .monospacedDigit()
             }
-            .foregroundStyle(Color.watchAccent)
+            .foregroundStyle(tintColor)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Color.watchAccent.opacity(0.14), in: Capsule())
+            .background(tintColor.opacity(0.14), in: Capsule())
+            .overlay {
+                if isDepleted {
+                    Capsule()
+                        .strokeBorder(Color.red.opacity(0.35), lineWidth: 1)
+                }
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(summary.unlimited ? "Unlimited request credits" : "Request credits \(CreditUtils.formatBalancePill(summary))")
@@ -243,7 +297,7 @@ private struct GlobalShellToolbarModifier: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func globalShellToolbar(
         onOpenNotifications: @escaping () -> Void,
         onOpenCredits: @escaping () -> Void

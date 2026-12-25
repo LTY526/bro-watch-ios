@@ -41,6 +41,9 @@ struct BroWatchApp: App {
                 authSession?.handleSessionExpired(for: serverID)
             }
         )
+        authSession.onWillSignOut = { [weak liveSession] in
+            liveSession?.disconnect(clearData: true)
+        }
 
         _appearance = State(initialValue: appearanceStore)
         _session = State(initialValue: authSession)

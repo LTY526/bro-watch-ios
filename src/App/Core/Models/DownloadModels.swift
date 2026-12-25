@@ -373,7 +373,7 @@ enum FulfillConflictKind: Equatable, Sendable {
 
     static func classify(_ error: Error) -> FulfillConflictKind? {
         guard let apiError = error as? APIError,
-              case .http(let statusCode, let message, let code, _) = apiError,
+              case .http(let statusCode, let message, let code, _, _) = apiError,
               statusCode == 409 else {
             return nil
         }

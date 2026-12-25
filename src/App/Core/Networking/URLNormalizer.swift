@@ -102,7 +102,8 @@ enum URLNormalizer: Sendable {
         if lower.hasSuffix(".local") {
             return true
         }
-        if lower.hasPrefix("fe80:") || lower.hasPrefix("fc") || lower.hasPrefix("fd") {
+        if lower.contains(":"),
+           lower.hasPrefix("fe80:") || lower.hasPrefix("fc") || lower.hasPrefix("fd") {
             return true
         }
         let octets = lower.split(separator: ".").compactMap { UInt8($0) }

@@ -61,7 +61,89 @@ struct PaginationMeta: Codable, Equatable, Sendable {
     let totalPages: Int
 }
 
+struct APIErrorDetails: Codable, Equatable, Sendable {
+    let balance: Int?
+    let required: Int?
+    let dailyAllowance: Int?
+    let nextRefillAt: Int64?
+
+    var isEmpty: Bool {
+        balance == nil && required == nil && dailyAllowance == nil && nextRefillAt == nil
+    }
+}
+
 struct APIErrorEnvelope: Codable, Equatable, Sendable {
-    let error: String
+    let error: String?
+    let message: String?
     let code: String?
+    let balance: Int?
+    let required: Int?
+    let dailyAllowance: Int?
+    let nextRefillAt: Int64?
+
+    var resolvedMessage: String? {
+        if let error = error?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty {
+            return error
+        }
+        if let message = message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+            return message
+        }
+        return nil
+    }
+
+    var resolvedCode: String? {
+        guard let trimmed = code?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    var details: APIErrorDetails? {
+        let value = APIErrorDetails(
+            balance: balance,
+            required: required,
+            dailyAllowance: dailyAllowance,
+            nextRefillAt: nextRefillAt
+        )
+        return value.isEmpty ? nil : value
+    }
+}
+
+enum AuthFormValidator: Sendable {
+    static let minUsernameLength = 2
+    static let maxUsernameLength = 64
+    static let minPasswordLength = 8
+    static let maxPasswordLength = 1024
+
+    static func isValidUsername(_ username: String) -> Bool {
+        guard (minUsernameLength...maxUsernameLength).contains(username.count) else {
+            return false
+        }
+        return username.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 65 && scalar.value <= 90)
+                || (scalar.value >= 97 && scalar.value <= 122)
+                || (scalar.value >= 48 && scalar.value <= 57)
+                || scalar == "." || scalar == "_" || scalar == "-"
+        }
+    }
+
+    static func validateSetup(username: String, password: String, confirmPassword: String) -> String? {
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "Username is required."
+        }
+        guard isValidUsername(trimmed) else {
+            return "Username must be 2–64 characters using letters, numbers, dots, hyphens, or underscores."
+        }
+        guard password.count >= minPasswordLength else {
+            return "Password must be at least \(minPasswordLength) characters."
+        }
+        guard password.count <= maxPasswordLength else {
+            return "Password must be at most \(maxPasswordLength) characters."
+        }
+        guard password == confirmPassword else {
+            return "Passwords do not match."
+        }
+        return nil
+    }
 }

@@ -158,7 +158,7 @@ struct CreateRequestSheet: View {
                 noteSection
                 emailNotificationSection
 
-                if let insufficientCreditsMessage {
+                if let insufficientCreditsMessage, !blockedByCredits {
                     errorBanner(title: "Insufficient Request Credits", message: insufficientCreditsMessage)
                 } else if let submitError {
                     errorBanner(title: "Request Failed", message: submitError)
@@ -632,11 +632,12 @@ struct CreateRequestSheet: View {
         } catch let apiError as APIError {
             idempotencyCoordinator.recordFailure(apiError)
             AppHaptics.error()
-            if case .http(let statusCode, let message, let code, _) = apiError,
-               statusCode == 409,
-               code == "INSUFFICIENT_CREDITS" {
+            if let insufficient = CreditUtils.parseInsufficientCreditsError(apiError) {
                 await liveStore.refreshCredits()
-                insufficientCreditsMessage = message
+                insufficientCreditsMessage = CreditUtils.formatInsufficientCreditsDetail(
+                    insufficient,
+                    serverTimezone: creditSummary?.serverTimezone
+                )
             } else {
                 submitError = apiError.localizedDescription
             }

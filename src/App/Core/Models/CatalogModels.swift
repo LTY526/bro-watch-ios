@@ -1088,7 +1088,7 @@ struct RequestIdempotencyCoordinator: Sendable {
         case .transport:
             // Preserve the active key so an identical retry after timeout/drop is deduplicated safely.
             canReuseLastKey = (lastKey != nil)
-        case .http(let statusCode, _, let code, _):
+        case .http(let statusCode, _, let code, _, _):
             if statusCode == 409 && code == "IDEMPOTENCY_CONFLICT" {
                 reset()
             } else if statusCode >= 500 {

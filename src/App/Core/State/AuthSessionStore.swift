@@ -24,7 +24,9 @@ final class AuthSessionStore {
     private(set) var isWorking: Bool = false
     private(set) var inlineError: String?
     private(set) var retryAfterSeconds: Int?
+    private(set) var isRateLimited: Bool = false
 
+    @ObservationIgnored var onWillSignOut: (@MainActor () -> Void)?
     @ObservationIgnored private var hasConfiguredHandler = false
     @ObservationIgnored private var pendingSelfCredentialUpdateServerID: UUID?
 
@@ -46,6 +48,7 @@ final class AuthSessionStore {
     func clearError() {
         inlineError = nil
         retryAfterSeconds = nil
+        isRateLimited = false
     }
 
     func bootstrap() async {
@@ -74,13 +77,17 @@ final class AuthSessionStore {
                 lastConnectedAt: Date()
             )
             if probe.needsSetup {
+                tokenStore.deleteToken(for: profile.id)
                 route = .setup(profile)
+            } else if tokenStore.readToken(for: profile.id) != nil {
+                await validateSessionOrFallback(for: profile)
             } else {
                 route = .login(profile, notice: nil)
             }
         } catch let error as APIError {
             inlineError = error.localizedDescription
             retryAfterSeconds = error.retryAfterSeconds
+            isRateLimited = error.httpStatusCode == 429
         } catch {
             inlineError = error.localizedDescription
         }
@@ -135,12 +142,13 @@ final class AuthSessionStore {
             route = .authenticated(response.user, refreshedServer)
         } catch let error as APIError {
             guard registry.activeServerID == server.id else { return }
-            if case .http(let statusCode, _, _, _) = error, statusCode == 409 {
+            if case .http(let statusCode, _, _, _, _) = error, statusCode == 409 {
                 route = .login(server, notice: "Setup has already been completed. Please sign in.")
                 return
             }
             inlineError = error.localizedDescription
             retryAfterSeconds = error.retryAfterSeconds
+            isRateLimited = error.httpStatusCode == 429
         } catch {
             guard registry.activeServerID == server.id else { return }
             inlineError = error.localizedDescription
@@ -176,6 +184,7 @@ final class AuthSessionStore {
             guard registry.activeServerID == server.id else { return }
             inlineError = error.localizedDescription
             retryAfterSeconds = error.retryAfterSeconds
+            isRateLimited = error.httpStatusCode == 429
         } catch {
             guard registry.activeServerID == server.id else { return }
             inlineError = error.localizedDescription
@@ -189,6 +198,8 @@ final class AuthSessionStore {
 
     func signOut() async {
         clearError()
+        onWillSignOut?()
+
         let currentServer: ServerProfile? = switch route {
         case .authenticated(_, let server): server
         case .offlineRetry(let server, _): server
@@ -271,14 +282,34 @@ final class AuthSessionStore {
         isWorking = true
         defer { isWorking = false }
 
-        guard let token = tokenStore.readToken(for: server.id) else {
-            let status = try? await apiClient.fetchAuthStatus(baseURL: server.baseURL)
+        let existingToken = tokenStore.readToken(for: server.id)
+
+        do {
+            let status = try await apiClient.fetchAuthStatus(baseURL: server.baseURL)
             guard registry.activeServerID == server.id else { return }
-            if status?.needsSetup == true {
+            if status.needsSetup {
+                tokenStore.deleteToken(for: server.id)
                 route = .setup(server)
-            } else {
-                route = .login(server, notice: nil)
+                return
             }
+        } catch let error as APIError {
+            guard registry.activeServerID == server.id else { return }
+            if error.isTransientOfflineOrServerError {
+                route = .offlineRetry(server, message: error.localizedDescription)
+                return
+            }
+            if existingToken == nil {
+                route = .offlineRetry(server, message: error.localizedDescription)
+                return
+            }
+        } catch {
+            guard registry.activeServerID == server.id else { return }
+            route = .offlineRetry(server, message: error.localizedDescription)
+            return
+        }
+
+        guard let token = existingToken else {
+            route = .login(server, notice: nil)
             return
         }
 
@@ -286,7 +317,8 @@ final class AuthSessionStore {
             let user = try await apiClient.fetchMe(
                 baseURL: server.baseURL,
                 token: token,
-                serverID: server.id
+                serverID: server.id,
+                notifySessionExpired: false
             )
             guard registry.activeServerID == server.id else { return }
             registry.markConnected(serverID: server.id)
@@ -296,7 +328,7 @@ final class AuthSessionStore {
             guard registry.activeServerID == server.id else { return }
             if error.isGenuineSessionExpired {
                 tokenStore.deleteToken(for: server.id)
-                route = .login(server, notice: "Your session expired. Please sign in again.")
+                route = .login(server, notice: Self.sessionExpiredNotice)
             } else {
                 route = .offlineRetry(server, message: error.localizedDescription)
             }

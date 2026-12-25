@@ -34,7 +34,13 @@ enum ServerProbeFailure: Equatable, LocalizedError, Sendable {
 
 enum APIError: Error, Equatable, LocalizedError, Sendable {
     case invalidURL(String)
-    case http(statusCode: Int, message: String, code: String?, retryAfterSeconds: Int?)
+    case http(
+        statusCode: Int,
+        message: String,
+        code: String?,
+        retryAfterSeconds: Int?,
+        details: APIErrorDetails? = nil
+    )
     case decoding(String)
     case transport(URLError.Code, message: String, isLocalNetworkLikely: Bool, isTLSError: Bool)
     case serverIncompatible(ServerProbeFailure)
@@ -42,7 +48,7 @@ enum APIError: Error, Equatable, LocalizedError, Sendable {
     static let sessionExpiredServerMessage = "Authentication required"
 
     var isGenuineSessionExpired: Bool {
-        if case .http(let statusCode, let message, _, _) = self {
+        if case .http(let statusCode, let message, _, _, _) = self {
             return statusCode == 401 && message == Self.sessionExpiredServerMessage
         }
         return false
@@ -52,7 +58,7 @@ enum APIError: Error, Equatable, LocalizedError, Sendable {
         switch self {
         case .transport:
             return true
-        case .http(let statusCode, _, _, _):
+        case .http(let statusCode, _, _, _, _):
             return statusCode >= 500
         case .invalidURL, .decoding, .serverIncompatible:
             return false
@@ -60,8 +66,15 @@ enum APIError: Error, Equatable, LocalizedError, Sendable {
     }
 
     var retryAfterSeconds: Int? {
-        if case .http(_, _, _, let seconds) = self {
+        if case .http(_, _, _, let seconds, _) = self {
             return seconds
+        }
+        return nil
+    }
+
+    var httpStatusCode: Int? {
+        if case .http(let statusCode, _, _, _, _) = self {
+            return statusCode
         }
         return nil
     }
@@ -70,7 +83,7 @@ enum APIError: Error, Equatable, LocalizedError, Sendable {
         switch self {
         case .invalidURL(let message):
             return message
-        case .http(let statusCode, let message, _, let retryAfter):
+        case .http(let statusCode, let message, _, let retryAfter, _):
             if statusCode == 429, let retryAfter, retryAfter > 0 {
                 let unit = retryAfter == 1 ? "second" : "seconds"
                 return "\(message) Try again in \(retryAfter) \(unit)."
@@ -259,14 +272,20 @@ actor BroWatchAPIClient {
         )
     }
 
-    func fetchMe(baseURL: String, token: String, serverID: UUID) async throws -> AuthUser {
+    func fetchMe(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        notifySessionExpired: Bool = true
+    ) async throws -> AuthUser {
         let response: AuthUserResponse = try await request(
             baseURL: baseURL,
             path: "/api/auth/me",
             method: "GET",
             token: token,
             serverID: serverID,
-            requiresAuth: true
+            requiresAuth: true,
+            notifySessionExpired: notifySessionExpired
         )
         return response.user
     }
@@ -445,6 +464,7 @@ actor BroWatchAPIClient {
         token: String? = nil,
         serverID: UUID? = nil,
         requiresAuth: Bool = true,
+        notifySessionExpired: Bool = true,
         idempotencyKey: String? = nil,
         timeout: TimeInterval = standardTimeout
     ) async throws -> Response {
@@ -464,9 +484,14 @@ actor BroWatchAPIClient {
         guard (200...299).contains(httpResponse.statusCode) else {
             let retryAfter = RetryAfterParser.parse(httpResponse.value(forHTTPHeaderField: "Retry-After"))
             let envelope = try? decoder.decode(APIErrorEnvelope.self, from: data)
-            let message = envelope?.error ?? HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode)
+            let message = Self.resolveErrorMessage(
+                envelope: envelope,
+                data: data,
+                response: httpResponse
+            )
 
             if requiresAuth,
+               notifySessionExpired,
                httpResponse.statusCode == 401,
                envelope?.error == APIError.sessionExpiredServerMessage,
                let serverID,
@@ -477,8 +502,9 @@ actor BroWatchAPIClient {
             throw APIError.http(
                 statusCode: httpResponse.statusCode,
                 message: message,
-                code: envelope?.code,
-                retryAfterSeconds: retryAfter
+                code: envelope?.resolvedCode,
+                retryAfterSeconds: retryAfter,
+                details: envelope?.details
             )
         }
 
@@ -655,8 +681,40 @@ actor BroWatchAPIClient {
         return false
     }
 
+    private static func resolveErrorMessage(
+        envelope: APIErrorEnvelope?,
+        data: Data,
+        response: HTTPURLResponse
+    ) -> String {
+        if let resolved = envelope?.resolvedMessage {
+            return resolved
+        }
+        if !looksLikeHTML(response: response, data: data),
+           let rawText = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawText.isEmpty,
+           !rawText.hasPrefix("{"),
+           !rawText.hasPrefix("[") {
+            return rawText
+        }
+        return HTTPURLResponse.localizedString(forStatusCode: response.statusCode)
+    }
+
     private static func decodeErrorMessage(from data: Data) -> String? {
-        (try? JSONDecoder().decode(APIErrorEnvelope.self, from: data))?.error
+        if let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data),
+           let resolved = envelope.resolvedMessage {
+            return resolved
+        }
+        if let rawText = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawText.isEmpty,
+           !rawText.hasPrefix("{"),
+           !rawText.hasPrefix("["),
+           !rawText.lowercased().hasPrefix("<!doctype html"),
+           !rawText.lowercased().hasPrefix("<html") {
+            return rawText
+        }
+        return nil
     }
 }
 

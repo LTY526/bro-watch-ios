@@ -83,10 +83,104 @@ final class NotificationAndCreditTests: XCTestCase {
 
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let targetMs = Int64(now.addingTimeInterval(2 * 3600 + 15 * 60).timeIntervalSince1970 * 1000)
-        let countdown = CreditUtils.formatRefillCountdown(nextRefillAt: targetMs, serverTimezone: "UTC", now: now)
+        let countdown = CreditUtils.formatRefillCountdown(
+            nextRefillAt: targetMs,
+            serverTimezone: "UTC",
+            now: now,
+            locale: Locale(identifier: "en_US_POSIX"),
+            timeZone: TimeZone(secondsFromGMT: 0)!
+        )
         XCTAssertTrue(countdown.hasPrefix("In 2h 15m · "), "Unexpected countdown: \(countdown)")
+        XCTAssertTrue(countdown.contains("Nov 15"), "Expected abbreviated date in refill countdown: \(countdown)")
         XCTAssertTrue(countdown.contains("(UTC midnight)"), "Unexpected timezone note: \(countdown)")
         XCTAssertEqual(CreditUtils.formatRefillCountdown(nextRefillAt: nil, serverTimezone: "UTC", now: now), "Next daily reset")
+    }
+
+    func testNotificationNavigationFallbackAndFullTimestamp() {
+        // Request ID > 0 always navigates to request detail
+        XCTAssertEqual(
+            NotificationUtils.resolveNavigation(category: .downloadFailed, requestId: 42, isAdmin: true),
+            .requestDetail(42)
+        )
+        XCTAssertEqual(
+            NotificationUtils.resolveNavigation(category: .requestResolved, requestId: 42, isAdmin: false),
+            .requestDetail(42)
+        )
+        // Admin download_failed without requestId goes to Downloads
+        XCTAssertEqual(
+            NotificationUtils.resolveNavigation(category: .downloadFailed, requestId: nil, isAdmin: true),
+            .downloads
+        )
+        // Non-admin or non-downloadFailed without valid requestId falls back to Requests list
+        XCTAssertEqual(
+            NotificationUtils.resolveNavigation(category: .downloadFailed, requestId: nil, isAdmin: false),
+            .requestsList
+        )
+        XCTAssertEqual(
+            NotificationUtils.resolveNavigation(category: .requestResolved, requestId: nil, isAdmin: false),
+            .requestsList
+        )
+        XCTAssertEqual(
+            NotificationUtils.resolveNavigation(category: .requestCreated, requestId: 0, isAdmin: true),
+            .requestsList
+        )
+
+        XCTAssertEqual(NotificationUtils.formatFullTimestamp(epochMs: 0), "")
+        XCTAssertFalse(NotificationUtils.formatFullTimestamp(epochMs: 1_700_000_000_000).isEmpty)
+    }
+
+    func testCreditDepletionPaginationAndInsufficientCreditsHelper() {
+        let depleted = CreditSummaryDTO(
+            enabled: true, unlimited: false, balance: 0, dailyAllowance: 5,
+            dailyAllowanceOverride: nil, defaultDailyCredits: 5,
+            serverTimezone: "UTC", lastRefillDay: "2026-12-25", nextRefillAt: 1_798_243_200_000
+        )
+        let adminUnlimited = CreditSummaryDTO(
+            enabled: true, unlimited: true, balance: 0, dailyAllowance: nil,
+            dailyAllowanceOverride: nil, defaultDailyCredits: 5,
+            serverTimezone: "UTC", lastRefillDay: nil, nextRefillAt: nil
+        )
+        let healthy = CreditSummaryDTO(
+            enabled: true, unlimited: false, balance: 2, dailyAllowance: 5,
+            dailyAllowanceOverride: 8, defaultDailyCredits: 5,
+            serverTimezone: "UTC", lastRefillDay: "2026-12-25", nextRefillAt: 1_798_243_200_000
+        )
+
+        XCTAssertTrue(CreditUtils.isBalanceDepleted(depleted))
+        XCTAssertFalse(CreditUtils.isBalanceDepleted(adminUnlimited))
+        XCTAssertFalse(CreditUtils.isBalanceDepleted(healthy))
+
+        // H13: resolvedCurrentPage preserves page 2+ on non-replace SSE refresh and clamps to totalPages
+        XCTAssertEqual(CreditUtils.resolvedCurrentPage(existingPage: 3, responsePage: 1, totalPages: 5, replace: false), 3)
+        XCTAssertEqual(CreditUtils.resolvedCurrentPage(existingPage: 4, responsePage: 1, totalPages: 2, replace: false), 2)
+        XCTAssertEqual(CreditUtils.resolvedCurrentPage(existingPage: 3, responsePage: 1, totalPages: 5, replace: true), 1)
+
+        // H14: parseInsufficientCreditsError + detail formatting
+        let err = APIError.http(
+            statusCode: 409,
+            message: "Insufficient request credits",
+            code: "INSUFFICIENT_CREDITS",
+            retryAfterSeconds: nil,
+            details: APIErrorDetails(balance: 0, required: 1, dailyAllowance: 5, nextRefillAt: 1_798_243_200_000)
+        )
+        let parsed = CreditUtils.parseInsufficientCreditsError(err)
+        XCTAssertEqual(parsed?.balance, 0)
+        XCTAssertEqual(parsed?.required, 1)
+        XCTAssertEqual(parsed?.dailyAllowance, 5)
+        XCTAssertEqual(parsed?.nextRefillAt, 1_798_243_200_000)
+
+        if let parsed {
+            let formatted = CreditUtils.formatInsufficientCreditsDetail(
+                parsed,
+                serverTimezone: "UTC",
+                now: Date(timeIntervalSince1970: 1_798_236_000)
+            )
+            XCTAssertTrue(formatted.contains("Balance: 0 / 5 (requires 1)"))
+            XCTAssertTrue(formatted.contains("Next refill:"))
+        }
+
+        let unrelated = APIError.http(statusCode: 409, message: "Other", code: "VERSION_CONFLICT", retryAfterSeconds: nil)
+        XCTAssertNil(CreditUtils.parseInsufficientCreditsError(unrelated))
     }
 
     // MARK: - Email Target Validation & Non-Admin Payload Hygiene

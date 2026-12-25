@@ -75,6 +75,9 @@ struct ServerConnectView: View {
                         .autocorrectionDisabled()
                         .submitLabel(.go)
                         .onSubmit(connect)
+                        .onChange(of: urlInput) { _, _ in
+                            session.clearError()
+                        }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
                         .editorialInsetSubCard()
@@ -89,6 +92,9 @@ struct ServerConnectView: View {
                         .textInputAutocapitalization(.words)
                         .submitLabel(.go)
                         .onSubmit(connect)
+                        .onChange(of: displayNameInput) { _, _ in
+                            session.clearError()
+                        }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
                         .editorialInsetSubCard()
@@ -196,21 +202,31 @@ struct ServerConnectView: View {
 struct InlineStatusBanner: View {
     enum Style {
         case error
+        case warning
         case notice
     }
 
     @Environment(\.registryTheme) private var theme
 
+    let title: String?
     let message: String
     let style: Style
+
+    init(title: String? = nil, message: String, style: Style) {
+        self.title = title
+        self.message = message
+        self.style = style
+    }
 
     var body: some View {
         let tintColor: Color = switch style {
         case .error: theme.negative
+        case .warning: .orange
         case .notice: Color.watchAccent
         }
         let iconName = switch style {
         case .error: "exclamationmark.triangle.fill"
+        case .warning: "clock.fill"
         case .notice: "info.circle.fill"
         }
 
@@ -220,11 +236,18 @@ struct InlineStatusBanner: View {
                 .foregroundStyle(tintColor)
                 .padding(.top, 1)
 
-            Text(message)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                if let title, !title.isEmpty {
+                    Text(title)
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.primary)
+                }
+                Text(message)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
         .background(tintColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))

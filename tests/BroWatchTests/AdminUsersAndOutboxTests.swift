@@ -448,7 +448,7 @@ final class AdminUsersAndOutboxTests: XCTestCase {
             )
             XCTFail("Expected 409 conflict error")
         } catch let error as APIError {
-            if case .http(let status, let message, _, _) = error {
+            if case .http(let status, let message, _, _, _) = error {
                 XCTAssertEqual(status, 409)
                 XCTAssertTrue(message.contains("same dedupe key"))
             } else {

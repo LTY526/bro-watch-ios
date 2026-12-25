@@ -12,7 +12,9 @@ struct CreditHistorySheet: View {
     @State private var entries: [CreditLedgerEntryDTO] = []
     @State private var currentPage: Int = 1
     @State private var totalPages: Int = 1
+    @State private var loadGeneration: Int = 0
     @State private var isLoading: Bool = false
+    @State private var isRefreshing: Bool = false
     @State private var isLoadingMore: Bool = false
     @State private var errorMessage: String?
 
@@ -60,10 +62,23 @@ struct CreditHistorySheet: View {
         .accessibilityIdentifier("credits.sheet")
         .task {
             summary = liveStore.creditSummary
+            if !liveStore.creditsEnabled && liveStore.creditSummary != nil {
+                dismiss()
+                return
+            }
             await loadPage(1, replace: true)
         }
+        .onChange(of: liveStore.creditsEnabled) { _, enabled in
+            if !enabled {
+                dismiss()
+            }
+        }
         .onChange(of: liveStore.creditsRevision) { _, _ in
-            Task { await loadPage(1, replace: false) }
+            guard liveStore.creditsEnabled else {
+                dismiss()
+                return
+            }
+            Task { await loadPage(1, replace: false, silent: true) }
         }
     }
 
@@ -100,6 +115,15 @@ struct CreditHistorySheet: View {
                             Text("/ \(daily) daily")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Color.watchHeroHighlight)
+                            if summary.dailyAllowanceOverride != nil {
+                                Text("OVERRIDE")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(Color.watchHeroSurface)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.watchHeroHighlight, in: Capsule())
+                                    .accessibilityIdentifier("credits.overrideBadge")
+                            }
                         }
                     }
                 }
@@ -118,13 +142,21 @@ struct CreditHistorySheet: View {
                     .font(.caption)
                     .foregroundStyle(Color.watchHeroHighlight.opacity(0.92))
             } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.watchHeroHighlight)
-                    Text("Next refill: \(CreditUtils.formatRefillCountdown(nextRefillAt: summary.nextRefillAt, serverTimezone: summary.serverTimezone))")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.watchHeroHighlight.opacity(0.95))
+                let daily = summary.dailyAllowance ?? summary.defaultDailyCredits
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.watchHeroHighlight)
+                            Text("Next refill: \(CreditUtils.formatRefillCountdown(nextRefillAt: summary.nextRefillAt, serverTimezone: summary.serverTimezone, now: context.date))")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color.watchHeroHighlight.opacity(0.95))
+                        }
+                        Text("Tops up to \(daily) if below daily allowance.")
+                            .font(.caption2)
+                            .foregroundStyle(Color.watchHeroHighlight.opacity(0.82))
+                    }
                 }
             }
         }
@@ -178,7 +210,7 @@ struct CreditHistorySheet: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.registryOutline)
-                        .disabled(isLoadingMore)
+                        .disabled(isLoadingMore || isLoading)
                         .padding(.top, 4)
                         .accessibilityIdentifier("credits.loadMoreButton")
                     }
@@ -203,10 +235,20 @@ struct CreditHistorySheet: View {
                 )
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
+                HStack(spacing: 6) {
                     Text(entry.reason.displayLabel)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
+                    if let requestId = entry.requestId {
+                        Text("Request #\(requestId)")
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.07), in: Capsule())
+                            .accessibilityIdentifier("credits.ledgerRow.\(entry.id).requestBadge")
+                    }
                     Spacer(minLength: 4)
                     Text("Bal: \(entry.balanceAfter)")
                         .font(.caption.weight(.semibold))
@@ -226,7 +268,7 @@ struct CreditHistorySheet: View {
                         epochMs: entry.createdAt,
                         serverTimezone: displaySummary?.serverTimezone
                     ))
-                    if let actor = entry.actorUsername, !actor.isEmpty {
+                    if entry.reason == .adminAdjust, let actor = entry.actorUsername, !actor.isEmpty {
                         Text("· by \(actor)")
                     }
                 }
@@ -256,18 +298,32 @@ struct CreditHistorySheet: View {
         .editorialInsetSubCard()
     }
 
-    private func loadPage(_ page: Int, replace: Bool) async {
+    private func loadPage(_ page: Int, replace: Bool, silent: Bool = false) async {
         guard let token = session.activeToken else { return }
-        if isLoading && page == 1 { return }
-        errorMessage = nil
+        if !replace && page > 1 && isLoadingMore { return }
+
+        loadGeneration += 1
+        let gen = loadGeneration
+        if !silent {
+            errorMessage = nil
+        }
+
         if replace {
             isLoading = true
-        } else {
-            isLoadingMore = true
-        }
-        defer {
-            isLoading = false
+            isRefreshing = false
             isLoadingMore = false
+        } else if page > 1 {
+            isLoadingMore = true
+        } else {
+            isRefreshing = true
+        }
+
+        defer {
+            if gen == loadGeneration {
+                isLoading = false
+                isRefreshing = false
+                isLoadingMore = false
+            }
         }
 
         do {
@@ -278,17 +334,31 @@ struct CreditHistorySheet: View {
                 page: page,
                 pageSize: CreditUtils.defaultLedgerPageSize
             )
+            guard gen == loadGeneration else { return }
             summary = response.summary
             liveStore.applyCreditSummary(response.summary, bumpRevision: false)
-            currentPage = response.pagination.page
+            if !response.summary.enabled {
+                dismiss()
+                return
+            }
             totalPages = max(1, response.pagination.totalPages)
+            currentPage = CreditUtils.resolvedCurrentPage(
+                existingPage: currentPage,
+                responsePage: response.pagination.page,
+                totalPages: totalPages,
+                replace: replace
+            )
             if replace {
                 entries = CreditUtils.mergeLedgerEntries(existing: [], incoming: response.entries)
             } else {
                 entries = CreditUtils.mergeLedgerEntries(existing: entries, incoming: response.entries)
             }
+            errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            guard gen == loadGeneration else { return }
+            if !silent {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

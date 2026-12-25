@@ -371,10 +371,58 @@ final class DownloadsTests: XCTestCase {
         activeListBox.set([])
 
         sse.yield(.event(SSEEvent(event: "download.completed", data: #"{"downloadId":50}"#, id: nil)))
-        try await Task.sleep(for: .milliseconds(150))
+        let completionDeadline = Date().addingTimeInterval(2)
+        while Date() < completionDeadline && !store.activeDownloads.isEmpty {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
 
         XCTAssertEqual(store.activeDownloads.count, 0)
         XCTAssertEqual(liveStore.activeDownloadCount, 0)
+
+        store.detach(from: liveStore)
+        liveStore.disconnect()
+    }
+
+    func testDownloadsStoreCoalescesRapidSSELifecycleEvents() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [DownloadsTestURLProtocol.self])
+        let sse = DownloadsStubSSEClient()
+        let liveStore = LiveSessionStore(apiClient: client, sseClient: sse)
+        let store = DownloadsStore(apiClient: client, sseDebounceSeconds: 0.08)
+
+        let activeRefreshCalls = DownloadsLockedBox<Int>(0)
+        DownloadsTestURLProtocol.handler = { request in
+            let url = request.url!
+            if url.path == "/api/downloads" {
+                activeRefreshCalls.mutate { $0 += 1 }
+                let data = try JSONEncoder().encode(DownloadsListResponse(downloads: [], pagination: nil))
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+            }
+            if url.path == "/api/credits/me" {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"enabled":false,"unlimited":true,"balance":null,"dailyAllowance":null,"dailyAllowanceOverride":null,"defaultDailyCredits":5,"serverTimezone":"UTC","lastRefillDay":null,"nextRefillAt":null,"entries":[],"pagination":{"page":1,"pageSize":1,"total":0,"totalPages":1}}"#.utf8))
+            }
+            if url.path == "/api/requests" {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"requests":[],"pagination":{"page":1,"pageSize":1,"total":0,"totalPages":1},"statusCounts":{"all":0,"pending":0,"active":0,"partialFailed":0,"completed":0,"declined":0}}"#.utf8))
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"notifications":[],"unreadCount":0,"pagination":{"page":1,"pageSize":20,"total":0,"totalPages":1}}"#.utf8))
+        }
+
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        liveStore.sync(user: adminUser, server: server, token: "tok")
+        sse.yield(.connected)
+        try await Task.sleep(for: .milliseconds(30))
+
+        let callsBefore = activeRefreshCalls.value
+        for i in 1...5 {
+            sse.yield(.event(SSEEvent(event: "download.queued", data: #"{"downloadId":\#(i)}"#, id: nil)))
+        }
+
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline && activeRefreshCalls.value == callsBefore {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(120))
+
+        XCTAssertEqual(activeRefreshCalls.value, callsBefore + 1, "Rapid download.queued burst must coalesce into one refresh")
 
         store.detach(from: liveStore)
         liveStore.disconnect()

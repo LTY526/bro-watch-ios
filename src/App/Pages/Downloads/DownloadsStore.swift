@@ -12,6 +12,7 @@ final class DownloadsStore {
 
     let apiClient: BroWatchAPIClient
     let historyPageSize: Int
+    let sseDebounceSeconds: TimeInterval
 
     private(set) var activeDownloads: [DownloadDTO] = []
     private(set) var historyDownloads: [DownloadDTO] = []
@@ -38,6 +39,8 @@ final class DownloadsStore {
     @ObservationIgnored private var historyGeneration: Int = 0
     @ObservationIgnored private var hasLoadedActiveOnce: Bool = false
     @ObservationIgnored private var hasLoadedHistoryOnce: Bool = false
+    @ObservationIgnored private var activeRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var historyRefreshTask: Task<Void, Never>?
     @ObservationIgnored private let decoder = JSONDecoder()
 
     var hasMoreHistory: Bool {
@@ -46,10 +49,12 @@ final class DownloadsStore {
 
     init(
         apiClient: BroWatchAPIClient,
-        historyPageSize: Int = DownloadUtils.defaultHistoryPageSize
+        historyPageSize: Int = DownloadUtils.defaultHistoryPageSize,
+        sseDebounceSeconds: TimeInterval = 0.12
     ) {
         self.apiClient = apiClient
         self.historyPageSize = max(1, historyPageSize)
+        self.sseDebounceSeconds = max(0, sseDebounceSeconds)
     }
 
     // MARK: - LiveSessionStore Attachment
@@ -101,6 +106,10 @@ final class DownloadsStore {
             liveStore.unregisterReconnectRefresher(reconnectRefresherID)
             self.reconnectRefresherID = nil
         }
+        activeRefreshTask?.cancel()
+        activeRefreshTask = nil
+        historyRefreshTask?.cancel()
+        historyRefreshTask = nil
         sessionGeneration += 1
         historyGeneration += 1
         self.liveStore = nil
@@ -462,30 +471,48 @@ final class DownloadsStore {
                 activeDownloads = patched.downloads
                 syncBadgeCount()
             } else {
-                Task { [weak self] in
-                    await self?.refreshActive(silent: true)
-                }
-            }
-            if payload.requestId != nil {
-                liveStore?.bumpRequestsRevision()
+                scheduleActiveRefresh()
             }
 
         case "download.queued":
-            Task { [weak self] in
-                await self?.refreshActive(silent: true)
-            }
+            scheduleActiveRefresh()
 
         case "download.completed", "download.failed", "download.cancelled":
-            Task { [weak self] in
-                guard let self else { return }
-                await self.refreshActive(silent: true)
-                if self.hasLoadedHistoryOnce {
-                    await self.refreshHistoryPageOne(silent: true)
-                }
+            scheduleActiveRefresh()
+            if hasLoadedHistoryOnce {
+                scheduleHistoryRefresh()
             }
 
         default:
             break
+        }
+    }
+
+    private func scheduleActiveRefresh() {
+        guard context != nil, activeRefreshTask == nil else { return }
+        let gen = sessionGeneration
+        let delay = sseDebounceSeconds
+        activeRefreshTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            guard let self, !Task.isCancelled, gen == self.sessionGeneration else { return }
+            self.activeRefreshTask = nil
+            await self.refreshActive(silent: true)
+        }
+    }
+
+    private func scheduleHistoryRefresh() {
+        guard context != nil, historyRefreshTask == nil else { return }
+        let gen = sessionGeneration
+        let delay = sseDebounceSeconds
+        historyRefreshTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            guard let self, !Task.isCancelled, gen == self.sessionGeneration else { return }
+            self.historyRefreshTask = nil
+            await self.refreshHistoryPageOne(silent: true)
         }
     }
 
@@ -515,6 +542,10 @@ final class DownloadsStore {
     }
 
     private func resetState() {
+        activeRefreshTask?.cancel()
+        activeRefreshTask = nil
+        historyRefreshTask?.cancel()
+        historyRefreshTask = nil
         sessionGeneration += 1
         historyGeneration += 1
         activeDownloads = []

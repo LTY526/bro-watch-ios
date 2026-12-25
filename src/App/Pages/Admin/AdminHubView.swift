@@ -5,8 +5,22 @@ struct AdminHubView: View {
 
     let user: AuthUser
     let server: ServerProfile
+    let onOpenNotifications: () -> Void
+    let onOpenCredits: () -> Void
 
     @State private var settingsStore = AdminSettingsStore()
+
+    init(
+        user: AuthUser,
+        server: ServerProfile,
+        onOpenNotifications: @escaping () -> Void = {},
+        onOpenCredits: @escaping () -> Void = {}
+    ) {
+        self.user = user
+        self.server = server
+        self.onOpenNotifications = onOpenNotifications
+        self.onOpenCredits = onOpenCredits
+    }
 
     var body: some View {
         ScrollView {
@@ -76,6 +90,10 @@ struct AdminHubView: View {
         ) {
             NavigationLink {
                 AccountView(user: user, server: server)
+                    .globalShellToolbar(
+                        onOpenNotifications: onOpenNotifications,
+                        onOpenCredits: onOpenCredits
+                    )
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "person.crop.circle.fill")

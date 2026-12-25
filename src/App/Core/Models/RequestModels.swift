@@ -601,7 +601,7 @@ enum RequestConflictKind: Equatable, Sendable {
 
     static func classify(_ error: Error) -> RequestConflictKind? {
         guard let apiError = error as? APIError,
-              case .http(let statusCode, let message, let code, _) = apiError,
+              case .http(let statusCode, let message, let code, _, _) = apiError,
               statusCode == 409 else {
             return nil
         }
@@ -875,7 +875,7 @@ enum RequestUtils: Sendable {
 
     static func isMissingRequestError(_ error: Error) -> Bool {
         guard let apiError = error as? APIError,
-              case .http(let statusCode, _, _, _) = apiError else {
+              case .http(let statusCode, _, _, _, _) = apiError else {
             return false
         }
         return statusCode == 404 || statusCode == 403

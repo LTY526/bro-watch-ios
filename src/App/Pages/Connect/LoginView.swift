@@ -77,6 +77,9 @@ struct LoginView: View {
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .onChange(of: username) { _, _ in
+                            session.clearError()
+                        }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
                         .editorialInsetSubCard()
@@ -91,6 +94,9 @@ struct LoginView: View {
                         .textContentType(.password)
                         .submitLabel(.go)
                         .onSubmit(submit)
+                        .onChange(of: password) { _, _ in
+                            session.clearError()
+                        }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
                         .editorialInsetSubCard()
@@ -98,8 +104,17 @@ struct LoginView: View {
                 }
 
                 if let error = session.inlineError {
-                    InlineStatusBanner(message: error, style: .error)
-                        .accessibilityIdentifier("login.errorBanner")
+                    if session.retryAfterSeconds != nil || session.isRateLimited {
+                        InlineStatusBanner(
+                            title: "Too many sign-in attempts",
+                            message: error,
+                            style: .warning
+                        )
+                        .accessibilityIdentifier("login.rateLimitBanner")
+                    } else {
+                        InlineStatusBanner(message: error, style: .error)
+                            .accessibilityIdentifier("login.errorBanner")
+                    }
                 }
 
                 Button(action: submit) {
