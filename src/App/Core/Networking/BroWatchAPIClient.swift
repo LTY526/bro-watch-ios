@@ -282,6 +282,158 @@ actor BroWatchAPIClient {
         )
     }
 
+    // MARK: - Notifications, Credits & Notification Targets Endpoints
+
+    func fetchNotifications(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        page: Int = 1,
+        pageSize: Int = NotificationUtils.defaultInboxPageSize,
+        unreadOnly: Bool = false
+    ) async throws -> NotificationsListResponse {
+        var queryItems = [
+            URLQueryItem(name: "page", value: String(max(1, page))),
+            URLQueryItem(name: "pageSize", value: String(max(1, pageSize))),
+        ]
+        if unreadOnly {
+            queryItems.append(URLQueryItem(name: "unreadOnly", value: "true"))
+        }
+        return try await request(
+            baseURL: baseURL,
+            path: "/api/notifications",
+            method: "GET",
+            queryItems: queryItems,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func markNotificationRead(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int
+    ) async throws -> MarkNotificationReadResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/notifications/\(id)/read",
+            method: "POST",
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func markAllNotificationsRead(
+        baseURL: String,
+        token: String,
+        serverID: UUID
+    ) async throws -> MarkAllNotificationsReadResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/notifications/read-all",
+            method: "POST",
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func fetchMyCredits(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        page: Int = 1,
+        pageSize: Int = CreditUtils.defaultLedgerPageSize
+    ) async throws -> MyCreditsResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/credits/me",
+            method: "GET",
+            queryItems: [
+                URLQueryItem(name: "page", value: String(max(1, page))),
+                URLQueryItem(name: "pageSize", value: String(max(1, pageSize))),
+            ],
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func fetchNotificationTargets(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        channel: String? = "email"
+    ) async throws -> NotificationTargetsListResponse {
+        var queryItems: [URLQueryItem] = []
+        if let channel, !channel.isEmpty {
+            queryItems.append(URLQueryItem(name: "channel", value: channel))
+        }
+        return try await request(
+            baseURL: baseURL,
+            path: "/api/me/notification-targets",
+            method: "GET",
+            queryItems: queryItems,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func createNotificationTarget(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: CreateNotificationTargetPayload
+    ) async throws -> NotificationTargetResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/me/notification-targets",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func updateNotificationTarget(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int,
+        payload: UpdateNotificationTargetPayload
+    ) async throws -> NotificationTargetResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/me/notification-targets/\(id)",
+            method: "PATCH",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func deleteNotificationTarget(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int
+    ) async throws -> DeleteNotificationTargetResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/me/notification-targets/\(id)",
+            method: "DELETE",
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
     // MARK: - Generic JSON Request Primitive
 
     func request<Response: Decodable>(

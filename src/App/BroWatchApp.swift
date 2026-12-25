@@ -2,8 +2,11 @@ import SwiftUI
 
 @main
 struct BroWatchApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+
     @State private var appearance: AppearanceStore
     @State private var session: AuthSessionStore
+    @State private var liveStore: LiveSessionStore
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -25,14 +28,23 @@ struct BroWatchApp: App {
         #endif
 
         let apiClient = BroWatchAPIClient(protocolClasses: protocolClasses)
+        let sseClient = SSEClient(protocolClasses: protocolClasses)
         let authSession = AuthSessionStore(
             apiClient: apiClient,
             registry: registry,
             tokenStore: tokenStore
         )
+        let liveSession = LiveSessionStore(
+            apiClient: apiClient,
+            sseClient: sseClient,
+            onSessionExpired: { [weak authSession] serverID in
+                authSession?.handleSessionExpired(for: serverID)
+            }
+        )
 
         _appearance = State(initialValue: appearanceStore)
         _session = State(initialValue: authSession)
+        _liveStore = State(initialValue: liveSession)
     }
 
     var body: some Scene {
@@ -40,12 +52,28 @@ struct BroWatchApp: App {
             RootRouterView()
                 .environment(appearance)
                 .environment(session)
+                .environment(liveStore)
                 .preferredColorScheme(appearance.mode.colorScheme)
                 .registryTheme(.watch)
                 .tint(Color.watchAccent)
                 .task {
                     await session.bootstrap()
                 }
+                .onChange(of: session.route) { _, newRoute in
+                    syncLiveStore(for: newRoute)
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    liveStore.handleScenePhase(newPhase)
+                }
+        }
+    }
+
+    private func syncLiveStore(for route: AuthRoute) {
+        if case .authenticated(let user, let server) = route,
+           let token = session.activeToken {
+            liveStore.sync(user: user, server: server, token: token)
+        } else {
+            liveStore.disconnect(clearData: true)
         }
     }
 }
