@@ -116,6 +116,20 @@ final class SettingsPayloadTests: XCTestCase {
             SettingsPayloadBuilder.parseExcludedTagInput(" Private, HIDDEN , , private , archive "),
             ["private", "hidden", "archive"]
         )
+
+        let moviesMount = MediaRootInfo(path: "/media/movies", exists: true, writable: true)
+        let firstDraft = SettingsPayloadBuilder.makeDetectedRootDraft(from: moviesMount, existingIds: [])
+        XCTAssertEqual(firstDraft.id, "movies")
+        XCTAssertEqual(firstDraft.label, "Movies")
+        XCTAssertEqual(firstDraft.containerPath, "/media/movies")
+
+        let secondDraft = SettingsPayloadBuilder.makeDetectedRootDraft(from: moviesMount, existingIds: ["movies"])
+        XCTAssertEqual(secondDraft.id, "movies-2")
+
+        let rootSlashMount = MediaRootInfo(path: "/", exists: true, writable: false)
+        let fallbackDraft = SettingsPayloadBuilder.makeDetectedRootDraft(from: rootSlashMount, existingIds: [])
+        XCTAssertEqual(fallbackDraft.label, "Media")
+        XCTAssertEqual(fallbackDraft.id, "media")
     }
 
     // MARK: - Downloader & Speed Limits
@@ -150,6 +164,28 @@ final class SettingsPayloadTests: XCTestCase {
         XCTAssertTrue(SettingsPayloadBuilder.isValidSpeedLimit("10M"))
         XCTAssertFalse(SettingsPayloadBuilder.isValidSpeedLimit("0M"))
         XCTAssertFalse(SettingsPayloadBuilder.isValidSpeedLimit("-5M"))
+
+        // M29: Per-file speed exceeds total speed detection
+        XCTAssertTrue(SettingsPayloadBuilder.perFileSpeedExceedsTotal(
+            perFileValue: 20, perFileUnit: .megabytesPerSecond,
+            totalValue: 10, totalUnit: .megabytesPerSecond
+        ))
+        XCTAssertTrue(SettingsPayloadBuilder.perFileSpeedExceedsTotal(
+            perFileValue: 2, perFileUnit: .megabytesPerSecond,
+            totalValue: 1024, totalUnit: .kilobytesPerSecond
+        ))
+        XCTAssertFalse(SettingsPayloadBuilder.perFileSpeedExceedsTotal(
+            perFileValue: 10, perFileUnit: .megabytesPerSecond,
+            totalValue: 10, totalUnit: .megabytesPerSecond
+        ))
+        XCTAssertFalse(SettingsPayloadBuilder.perFileSpeedExceedsTotal(
+            perFileValue: 20, perFileUnit: .megabytesPerSecond,
+            totalValue: 0, totalUnit: .megabytesPerSecond
+        ))
+        XCTAssertFalse(SettingsPayloadBuilder.perFileSpeedExceedsTotal(
+            perFileValue: 0, perFileUnit: .megabytesPerSecond,
+            totalValue: 10, totalUnit: .megabytesPerSecond
+        ))
     }
 
     // MARK: - Request Credits & IANA Timezone Validation

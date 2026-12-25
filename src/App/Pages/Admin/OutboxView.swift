@@ -5,12 +5,12 @@ struct OutboxView: View {
 
     let server: ServerProfile
 
-    @State private var selectedFilter: OutboxFilterTab = .all
+    @State private var selectedFilter: OutboxFilterTab = .active
     @State private var jobs: [OutboxJobDTO] = []
     @State private var isLoading: Bool = false
     @State private var loadError: String?
     @State private var feedbackMessage: String?
-    @State private var retryingJobID: Int?
+    @State private var retryingJobIDs: Set<Int> = []
     @State private var loadGeneration: Int = 0
 
     var body: some View {
@@ -136,7 +136,7 @@ struct OutboxView: View {
     }
 
     private func jobRow(_ job: OutboxJobDTO) -> some View {
-        let isRetrying = retryingJobID == job.id
+        let isRetrying = retryingJobIDs.contains(job.id)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
@@ -254,11 +254,11 @@ struct OutboxView: View {
     }
 
     private func retryJob(_ job: OutboxJobDTO) async {
-        guard let token = session.activeToken else { return }
-        retryingJobID = job.id
+        guard let token = session.activeToken, !retryingJobIDs.contains(job.id) else { return }
+        retryingJobIDs.insert(job.id)
         feedbackMessage = nil
         loadError = nil
-        defer { retryingJobID = nil }
+        defer { retryingJobIDs.remove(job.id) }
 
         do {
             let response = try await session.apiClient.retryOutboxJob(

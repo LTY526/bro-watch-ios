@@ -9,6 +9,7 @@ struct CreditsSettingsView: View {
 
     @State private var creditsEnabled: Bool = true
     @State private var defaultDailyCredits: Int = 5
+    @State private var defaultDailyCreditsInput: String = "5"
     @State private var serverTimezone: String = "UTC"
     @State private var hasHydrated: Bool = false
 
@@ -41,14 +42,48 @@ struct CreditsSettingsView: View {
                             .editorialInsetSubCard()
                             .accessibilityIdentifier("admin.settings.credits.enabledToggle")
 
-                        Stepper(
-                            "Default Daily Credits: \(defaultDailyCredits)",
-                            value: $defaultDailyCredits,
-                            in: SettingsPayloadBuilder.minDailyCredits...SettingsPayloadBuilder.maxDailyCredits
-                        )
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 10) {
+                                Text("Default Daily Credits (\(SettingsPayloadBuilder.minDailyCredits)–\(SettingsPayloadBuilder.maxDailyCredits))")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                TextField("5", text: $defaultDailyCreditsInput)
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .monospacedDigit()
+                                    .frame(width: 76)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .accessibilityIdentifier("admin.settings.credits.dailyField")
+                                    .onChange(of: defaultDailyCreditsInput) { _, newValue in
+                                        errorMessage = nil
+                                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if let parsed = Int(trimmed),
+                                           parsed >= SettingsPayloadBuilder.minDailyCredits,
+                                           parsed <= SettingsPayloadBuilder.maxDailyCredits,
+                                           parsed != defaultDailyCredits {
+                                            defaultDailyCredits = parsed
+                                        }
+                                    }
+                            }
+
+                            Stepper(
+                                "Adjust: \(defaultDailyCredits) / day",
+                                value: $defaultDailyCredits,
+                                in: SettingsPayloadBuilder.minDailyCredits...SettingsPayloadBuilder.maxDailyCredits
+                            )
+                            .accessibilityIdentifier("admin.settings.credits.dailyStepper")
+                            .onChange(of: defaultDailyCredits) { _, newValue in
+                                errorMessage = nil
+                                if defaultDailyCreditsInput.trimmingCharacters(in: .whitespacesAndNewlines) != String(newValue) {
+                                    defaultDailyCreditsInput = String(newValue)
+                                }
+                            }
+                        }
                         .padding(12)
                         .editorialInsetSubCard()
-                        .accessibilityIdentifier("admin.settings.credits.dailyStepper")
                     }
                 }
 
@@ -135,12 +170,23 @@ struct CreditsSettingsView: View {
         hasHydrated = true
         creditsEnabled = settings.creditsEnabled
         defaultDailyCredits = settings.defaultDailyCredits
+        defaultDailyCreditsInput = String(settings.defaultDailyCredits)
         serverTimezone = settings.serverTimezone
     }
 
     private func save() async {
         errorMessage = nil
         successMessage = nil
+
+        let trimmedDaily = defaultDailyCreditsInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedDaily.range(of: #"^\d+$"#, options: .regularExpression) != nil,
+              let parsedDaily = Int(trimmedDaily),
+              parsedDaily >= SettingsPayloadBuilder.minDailyCredits,
+              parsedDaily <= SettingsPayloadBuilder.maxDailyCredits else {
+            errorMessage = "Default daily credits must be a whole number between \(SettingsPayloadBuilder.minDailyCredits) and \(SettingsPayloadBuilder.maxDailyCredits)."
+            return
+        }
+        defaultDailyCredits = parsedDaily
 
         let trimmedTz = serverTimezone.trimmingCharacters(in: .whitespacesAndNewlines)
         guard SettingsPayloadBuilder.isValidIANATimeZone(trimmedTz) else {
@@ -155,7 +201,7 @@ struct CreditsSettingsView: View {
         let payload = SettingsPayloadBuilder.buildCreditsSettingsUpdatePayload(
             CreditsSettingsDraft(
                 creditsEnabled: creditsEnabled,
-                defaultDailyCredits: defaultDailyCredits,
+                defaultDailyCredits: parsedDaily,
                 serverTimezone: trimmedTz
             )
         )
@@ -169,6 +215,7 @@ struct CreditsSettingsView: View {
             )
             creditsEnabled = updated.creditsEnabled
             defaultDailyCredits = updated.defaultDailyCredits
+            defaultDailyCreditsInput = String(updated.defaultDailyCredits)
             serverTimezone = updated.serverTimezone
             await liveStore.refreshCredits()
             successMessage = "Request credit settings saved."

@@ -19,7 +19,7 @@ struct UsersView: View {
     @State private var isDeleting: Bool = false
 
     private var creditsEnabled: Bool {
-        liveStore.creditsEnabled || users.contains(where: { $0.credits?.enabled == true })
+        liveStore.creditsEnabled
     }
 
     var body: some View {
@@ -88,6 +88,11 @@ struct UsersView: View {
         }
         .task {
             await loadUsers()
+        }
+        .onChange(of: liveStore.creditsEnabled) { _, enabled in
+            if !enabled {
+                creditsUser = nil
+            }
         }
         .sheet(isPresented: $showingCreateSheet) {
             CreateUserSheet(server: server) { created in
@@ -184,22 +189,34 @@ struct UsersView: View {
                             creditBadge(for: account, credits: credits)
                         }
                     }
+
+                    if account.createdAt > 0 {
+                        Text("Created \(CreditUtils.formatLedgerTimestamp(epochMs: account.createdAt))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer(minLength: 8)
             }
 
             HStack(spacing: 8) {
-                Button {
-                    AppHaptics.selection()
-                    creditsUser = account
-                } label: {
-                    Label("Credits", systemImage: "sparkles")
+                if creditsEnabled {
+                    Button {
+                        AppHaptics.selection()
+                        creditsUser = account
+                    } label: {
+                        Label(
+                            account.role == .admin ? "Ledger" : "Credits",
+                            systemImage: account.role == .admin ? "clock.arrow.circlepath" : "sparkles"
+                        )
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.registryOutline)
+                    .accessibilityIdentifier("admin.users.credits.\(account.id)")
                 }
-                .buttonStyle(.registryOutline)
-                .accessibilityIdentifier("admin.users.credits.\(account.id)")
 
                 Button {
                     AppHaptics.selection()
@@ -425,6 +442,7 @@ private struct CreateUserSheet: View {
             }
             .background(Color.watchPaper.ignoresSafeArea())
         }
+        .interactiveDismissDisabled(isSaving)
     }
 
     private func submit() async {
@@ -512,17 +530,25 @@ private struct EditUserSheet: View {
                             .accessibilityIdentifier("admin.users.edit.error")
                     }
 
-                    if isSelf {
-                        HStack(spacing: 8) {
-                            Image(systemName: "info.circle.fill")
-                                .foregroundStyle(Color.watchAccent)
-                            Text("Changing your own password or role will revoke this session and prompt you to sign in again.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Active sessions will be revoked")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(
+                                isSelf
+                                    ? "Changing your own password or role revokes all your active sessions immediately and prompts you to sign in again."
+                                    : "Changing this user's role or resetting their password signs them out immediately across all devices."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         }
-                        .padding(12)
-                        .editorialInsetSubCard()
                     }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .editorialInsetSubCard()
 
                     EditorialCardContainer(
                         title: "Role & Password",
@@ -561,6 +587,7 @@ private struct EditUserSheet: View {
             }
             .background(Color.watchPaper.ignoresSafeArea())
         }
+        .interactiveDismissDisabled(isSaving)
     }
 
     private func submit() async {

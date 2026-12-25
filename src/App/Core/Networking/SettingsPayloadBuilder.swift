@@ -493,10 +493,38 @@ enum SettingsPayloadBuilder: Sendable {
         return "\(clean)\(unit.rawValue)"
     }
 
+    static func makeDetectedRootDraft(
+        from root: MediaRootInfo,
+        existingIds: [String]
+    ) -> LibraryRootDraft {
+        let segment = root.path.split(separator: "/").last.map(String.init) ?? "Media"
+        let label = segment.isEmpty
+            ? "Media"
+            : segment.prefix(1).uppercased() + segment.dropFirst()
+        let id = slugifyRootId(label, existingIds: existingIds)
+        return LibraryRootDraft(
+            id: id,
+            label: label,
+            containerPath: root.path,
+            jellyfinPath: ""
+        )
+    }
+
     static func speedLimitToKbps(value: Int, unit: SpeedLimitUnit) -> Int {
         let clean = max(0, value)
         guard clean > 0 else { return 0 }
         return unit == .megabytesPerSecond ? clean * 1024 : clean
+    }
+
+    static func perFileSpeedExceedsTotal(
+        perFileValue: Int,
+        perFileUnit: SpeedLimitUnit,
+        totalValue: Int,
+        totalUnit: SpeedLimitUnit
+    ) -> Bool {
+        let perFileKbps = speedLimitToKbps(value: perFileValue, unit: perFileUnit)
+        let totalKbps = speedLimitToKbps(value: totalValue, unit: totalUnit)
+        return perFileKbps > 0 && totalKbps > 0 && perFileKbps > totalKbps
     }
 
     // MARK: - Payload Builders

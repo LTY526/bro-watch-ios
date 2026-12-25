@@ -514,6 +514,228 @@ final class DownloadsTests: XCTestCase {
         store.detach(from: liveStore)
     }
 
+    // MARK: - H21 Parity Fixes (Sequence Guard, History Pruning, Pagination, SSE & Re-attach)
+
+    func testRefreshActiveSequenceGuardPrunesHistoryAndPreventsStaleOverwrite() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [DownloadsTestURLProtocol.self])
+        let sse = DownloadsStubSSEClient()
+        let liveStore = LiveSessionStore(apiClient: client, sseClient: sse)
+        let store = DownloadsStore(apiClient: client)
+
+        let activeCallCount = DownloadsLockedBox<Int>(0)
+        let firstCallStarted = expectation(description: "slow first refreshActive started")
+        let releaseFirstCall = DispatchSemaphore(value: 0)
+
+        DownloadsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let statusParam = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "status" })?.value ?? ""
+
+            if url.path == "/api/downloads", statusParam.contains("completed") {
+                let hist = [Self.staticDownload(id: 80, title: "Retried Movie", status: .failed)]
+                let res = DownloadsListResponse(
+                    downloads: hist,
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: 1, totalPages: 1)
+                )
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+            }
+
+            if url.path == "/api/downloads" {
+                let n = activeCallCount.withValue { v -> Int in v += 1; return v }
+                if n == 1 {
+                    firstCallStarted.fulfill()
+                    _ = releaseFirstCall.wait(timeout: .now() + 2)
+                    // Stale response returns old state
+                    let res = DownloadsListResponse(
+                        downloads: [Self.staticDownload(id: 80, title: "Stale Title", status: .queued)],
+                        pagination: nil
+                    )
+                    return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+                } else {
+                    // Newer response returns #80 active (remotely retried)
+                    let res = DownloadsListResponse(
+                        downloads: [Self.staticDownload(id: 80, title: "Fresh Active Title", status: .downloading)],
+                        pagination: nil
+                    )
+                    return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+                }
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"ok":true}"#.utf8))
+        }
+
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        await store.refreshHistoryPageOne(silent: false)
+        XCTAssertEqual(store.historyDownloads.map(\.id), [80])
+
+        let slowTask = Task { await store.refreshActive(silent: false) }
+        await fulfillment(of: [firstCallStarted], timeout: 2)
+
+        // Newer refresh finishes before slow first refresh
+        await store.refreshActive(silent: false)
+        XCTAssertEqual(store.activeDownloads.first?.title, "Fresh Active Title")
+        XCTAssertTrue(store.historyDownloads.isEmpty, "Active ID must be pruned from historyDownloads")
+
+        // Release slow first refresh -> must be ignored due to activeRequestSeq
+        releaseFirstCall.signal()
+        await slowTask.value
+        XCTAssertEqual(store.activeDownloads.first?.title, "Fresh Active Title")
+
+        store.detach(from: liveStore)
+    }
+
+    func testSSEDownloadQueuedBumpsRequestsRevisionAndPrunesHistory() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [DownloadsTestURLProtocol.self])
+        let sse = DownloadsStubSSEClient()
+        let liveStore = LiveSessionStore(apiClient: client, sseClient: sse)
+        let store = DownloadsStore(apiClient: client, sseDebounceSeconds: 0.05)
+
+        DownloadsTestURLProtocol.handler = { request in
+            let url = request.url!
+            if url.path == "/api/downloads" {
+                let statusParam = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "status" })?.value ?? ""
+                let items = statusParam.contains("completed")
+                    ? [Self.staticDownload(id: 88, title: "Failed Item", status: .failed)]
+                    : [Self.staticDownload(id: 88, title: "Failed Item", status: .queued)]
+                let res = DownloadsListResponse(
+                    downloads: items,
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: items.count, totalPages: 1)
+                )
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+            }
+            if url.path == "/api/credits/me" {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"enabled":false,"unlimited":true,"balance":null,"dailyAllowance":null,"dailyAllowanceOverride":null,"defaultDailyCredits":5,"serverTimezone":"UTC","lastRefillDay":null,"nextRefillAt":null,"entries":[],"pagination":{"page":1,"pageSize":1,"total":0,"totalPages":1}}"#.utf8))
+            }
+            if url.path == "/api/requests" {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"requests":[],"pagination":{"page":1,"pageSize":1,"total":0,"totalPages":1},"statusCounts":{"all":0,"pending":0,"active":0,"partialFailed":0,"completed":0,"declined":0}}"#.utf8))
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"notifications":[],"unreadCount":0,"pagination":{"page":1,"pageSize":20,"total":0,"totalPages":1}}"#.utf8))
+        }
+
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        liveStore.sync(user: adminUser, server: server, token: "tok")
+        sse.yield(.connected)
+        await store.refreshHistoryPageOne(silent: false)
+        XCTAssertEqual(store.historyDownloads.map(\.id), [88])
+
+        let revBefore = liveStore.requestsRevision
+        sse.yield(.event(SSEEvent(event: "download.queued", data: #"{"downloadId":88}"#, id: nil)))
+        try await Task.sleep(for: .milliseconds(120))
+
+        XCTAssertGreaterThan(liveStore.requestsRevision, revBefore)
+        XCTAssertFalse(store.historyDownloads.contains(where: { $0.id == 88 }))
+
+        store.detach(from: liveStore)
+        liveStore.disconnect()
+    }
+
+    func testRefreshAllReplacesHistoryPageOneAndDeleteRecomputesTotalPages() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [DownloadsTestURLProtocol.self])
+        let sse = DownloadsStubSSEClient()
+        let liveStore = LiveSessionStore(apiClient: client, sseClient: sse)
+        let store = DownloadsStore(apiClient: client, historyPageSize: 2)
+
+        let pageOneItems = DownloadsLockedBox<[DownloadDTO]>([
+            Self.staticDownload(id: 301, title: "Item 301", status: .completed, createdAt: 3000),
+            Self.staticDownload(id: 302, title: "Item 302", status: .completed, createdAt: 2000),
+        ])
+        let pageTwoItems = DownloadsLockedBox<[DownloadDTO]>([
+            Self.staticDownload(id: 303, title: "Item 303", status: .completed, createdAt: 1000),
+        ])
+
+        DownloadsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let statusParam = components?.queryItems?.first(where: { $0.name == "status" })?.value ?? ""
+            let page = Int(components?.queryItems?.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
+
+            if request.httpMethod == "DELETE" {
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"ok":true}"#.utf8))
+            }
+
+            if url.path == "/api/downloads", statusParam.contains("completed") {
+                let p1 = pageOneItems.value
+                let p2 = pageTwoItems.value
+                let total = p1.count + p2.count
+                let totalPages = max(1, Int(ceil(Double(total) / 2.0)))
+                let items = page == 1 ? p1 : p2
+                let res = DownloadsListResponse(
+                    downloads: items,
+                    pagination: PaginationMeta(page: page, pageSize: 2, total: total, totalPages: totalPages)
+                )
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+            }
+
+            let res = DownloadsListResponse(downloads: [], pagination: nil)
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+        }
+
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        await store.refreshHistoryPageOne(silent: false)
+        XCTAssertEqual(store.historyPage, 1)
+        XCTAssertEqual(store.historyTotalPages, 2)
+        XCTAssertTrue(store.hasMoreHistory)
+
+        await store.loadNextHistoryPage()
+        XCTAssertEqual(store.historyPage, 2)
+        XCTAssertEqual(store.historyDownloads.map(\.id), [301, 302, 303])
+
+        // Delete item #303 -> total drops from 3 to 2 -> totalPages recomputes from 2 to 1 & historyPage clamps to 1
+        let deleted = await store.deleteHistory(id: 303)
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(store.historyTotal, 2)
+        XCTAssertEqual(store.historyTotalPages, 1)
+        XCTAssertEqual(store.historyPage, 1)
+        XCTAssertFalse(store.hasMoreHistory)
+
+        // Load page 2 again with 3 items, then simulate remote deletion of #301 on page 1 -> refreshAll() replaces cleanly
+        pageTwoItems.set([Self.staticDownload(id: 304, title: "Item 304", status: .completed, createdAt: 900)])
+        await store.refreshHistoryPageOne(silent: false)
+        await store.loadNextHistoryPage()
+        XCTAssertEqual(store.historyPage, 2)
+        XCTAssertEqual(store.historyDownloads.map(\.id), [301, 302, 304])
+
+        // Server removes #301 remotely; pull-to-refresh (refreshAll) resets to page 1 and drops stale #301
+        pageOneItems.set([Self.staticDownload(id: 302, title: "Item 302", status: .completed, createdAt: 2000)])
+        pageTwoItems.set([])
+        await store.refreshAll()
+        XCTAssertEqual(store.historyPage, 1)
+        XCTAssertEqual(store.historyDownloads.map(\.id), [302])
+
+        store.detach(from: liveStore)
+    }
+
+    func testSameSessionReattachPreservesStateWhileIdentitySwitchResets() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [DownloadsTestURLProtocol.self])
+        let sse = DownloadsStubSSEClient()
+        let liveStore = LiveSessionStore(apiClient: client, sseClient: sse)
+        let store = DownloadsStore(apiClient: client)
+
+        DownloadsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let res = DownloadsListResponse(
+                downloads: [Self.staticDownload(id: 90, title: "Cached Active", status: .downloading)],
+                pagination: nil
+            )
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+        }
+
+        store.attach(user: adminUser, server: server, token: "tok-1", liveStore: liveStore)
+        await store.refreshActive(silent: false)
+        XCTAssertEqual(store.activeDownloads.map(\.id), [90])
+
+        // Same user & server with updated token must NOT wipe local activeDownloads
+        store.attach(user: adminUser, server: server, token: "tok-2", liveStore: liveStore)
+        XCTAssertEqual(store.activeDownloads.map(\.id), [90])
+
+        // Switching to a different admin user MUST wipe local activeDownloads
+        let otherAdmin = AuthUser(id: 99, username: "ops", role: .admin)
+        store.attach(user: otherAdmin, server: server, token: "tok-3", liveStore: liveStore)
+        XCTAssertTrue(store.activeDownloads.isEmpty)
+
+        store.detach(from: liveStore)
+    }
+
     // MARK: - Helpers
 
     private func makeEnqueuePayload(title: String, episode: Int? = nil) -> EnqueueDownloadPayload {

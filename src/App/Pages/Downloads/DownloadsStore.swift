@@ -10,6 +10,17 @@ final class DownloadsStore {
         let token: String
     }
 
+    private struct SessionIdentity: Equatable {
+        let userID: Int
+        let role: UserRole
+        let serverID: UUID
+    }
+
+    private struct DownloadIDPayload: Decodable {
+        let downloadId: Int?
+        let id: Int?
+    }
+
     let apiClient: BroWatchAPIClient
     let historyPageSize: Int
     let sseDebounceSeconds: TimeInterval
@@ -32,10 +43,12 @@ final class DownloadsStore {
     private(set) var actionError: String?
 
     @ObservationIgnored private var context: SessionContext?
+    @ObservationIgnored private var lastIdentity: SessionIdentity?
     @ObservationIgnored private weak var liveStore: LiveSessionStore?
     @ObservationIgnored private var sliceHandlerID: UUID?
     @ObservationIgnored private var reconnectRefresherID: UUID?
     @ObservationIgnored private var sessionGeneration: Int = 0
+    @ObservationIgnored private var activeRequestSeq: Int = 0
     @ObservationIgnored private var historyGeneration: Int = 0
     @ObservationIgnored private var hasLoadedActiveOnce: Bool = false
     @ObservationIgnored private var hasLoadedHistoryOnce: Bool = false
@@ -79,19 +92,23 @@ final class DownloadsStore {
             return
         }
 
+        let previousContext = self.context
+        let nextIdentity = SessionIdentity(userID: user.id, role: user.role, serverID: server.id)
+        let previousIdentity = previousContext.map {
+            SessionIdentity(userID: $0.user.id, role: $0.user.role, serverID: $0.server.id)
+        } ?? lastIdentity
+
         if let existing = self.liveStore {
             detach(from: existing)
         }
 
-        let switchedIdentity = context?.user.id != user.id
-            || context?.user.role != user.role
-            || context?.server.id != server.id
-
+        let switchedIdentity = previousIdentity != nil && previousIdentity != nextIdentity
         if switchedIdentity {
             resetState()
         }
 
         context = next
+        lastIdentity = nextIdentity
         self.liveStore = liveStore
 
         sliceHandlerID = liveStore.registerSliceHandler { [weak self] event in
@@ -116,6 +133,7 @@ final class DownloadsStore {
         historyRefreshTask?.cancel()
         historyRefreshTask = nil
         sessionGeneration += 1
+        activeRequestSeq += 1
         historyGeneration += 1
         self.liveStore = nil
         context = nil
@@ -135,18 +153,20 @@ final class DownloadsStore {
 
     func refreshAll() async {
         async let activeTask: Void = refreshActive(silent: false)
-        async let historyTask: Void = refreshHistoryPageOne(silent: false)
+        async let historyTask: Void = refreshHistoryPageOne(silent: false, replace: true)
         _ = await (activeTask, historyTask)
     }
 
     func refreshActive(silent: Bool = false) async {
         guard let context else { return }
         let gen = sessionGeneration
+        activeRequestSeq += 1
+        let seq = activeRequestSeq
         if !silent {
             isLoadingActive = true
         }
         defer {
-            if gen == sessionGeneration && !silent {
+            if gen == sessionGeneration && seq == activeRequestSeq && !silent {
                 isLoadingActive = false
             }
         }
@@ -159,20 +179,21 @@ final class DownloadsStore {
                 status: DownloadUtils.activeStatusQuery,
                 limit: DownloadUtils.activeListLimit
             )
-            guard gen == sessionGeneration else { return }
+            guard gen == sessionGeneration && seq == activeRequestSeq else { return }
             hasLoadedActiveOnce = true
             activeDownloads = response.downloads.filter { $0.status.isActive }
+            pruneActiveFromHistory()
             activeError = nil
             syncBadgeCount()
         } catch {
-            guard gen == sessionGeneration else { return }
+            guard gen == sessionGeneration && seq == activeRequestSeq else { return }
             if !silent {
                 activeError = error.localizedDescription
             }
         }
     }
 
-    func refreshHistoryPageOne(silent: Bool = false) async {
+    func refreshHistoryPageOne(silent: Bool = false, replace: Bool = false) async {
         guard let context else { return }
         historyGeneration += 1
         let gen = historyGeneration
@@ -197,7 +218,7 @@ final class DownloadsStore {
             guard gen == historyGeneration else { return }
             hasLoadedHistoryOnce = true
 
-            if historyPage <= 1 {
+            if replace || historyPage <= 1 {
                 historyDownloads = DownloadUtils.mergeHistoryPaginated(existing: [], incoming: response.downloads)
             } else {
                 historyDownloads = DownloadUtils.mergeHistoryPaginated(
@@ -205,11 +226,12 @@ final class DownloadsStore {
                     incoming: response.downloads
                 )
             }
+            pruneActiveFromHistory()
 
             if let pagination = response.pagination {
                 historyTotal = pagination.total
                 historyTotalPages = max(1, pagination.totalPages)
-                historyPage = min(max(historyPage, pagination.page), historyTotalPages)
+                historyPage = replace ? 1 : min(max(historyPage, pagination.page), historyTotalPages)
             } else {
                 historyTotal = historyDownloads.count
                 historyTotalPages = 1
@@ -413,8 +435,6 @@ final class DownloadsStore {
                 id: id
             )
             applyUpsertedDownload(response.download)
-            historyDownloads.removeAll { $0.id == id }
-            historyTotal = max(0, historyTotal - 1)
             feedbackMessage = "Re-queued \(response.download.title) with fresh stream URL."
             liveStore?.bumpRequestsRevision()
             await refreshHistoryPageOne(silent: true)
@@ -442,7 +462,11 @@ final class DownloadsStore {
             historyDownloads.removeAll { $0.id == id }
             activeDownloads.removeAll { $0.id == id }
             historyTotal = max(0, historyTotal - 1)
+            recomputeHistoryPagination()
             syncBadgeCount()
+            if historyDownloads.isEmpty && historyTotal > 0 {
+                await refreshHistoryPageOne(silent: true, replace: true)
+            }
             if let removedTitle {
                 feedbackMessage = "Removed \"\(removedTitle)\" from history. Downloaded files remain untouched."
             } else {
@@ -480,7 +504,17 @@ final class DownloadsStore {
             }
 
         case "download.queued":
+            liveStore?.bumpRequestsRevision()
             scheduleActiveRefresh()
+            if let queuedID = decodeDownloadID(from: event.data),
+               historyDownloads.contains(where: { $0.id == queuedID }) {
+                historyDownloads.removeAll { $0.id == queuedID }
+                historyTotal = max(historyDownloads.count, historyTotal - 1)
+                recomputeHistoryPagination()
+                if hasLoadedHistoryOnce {
+                    scheduleHistoryRefresh()
+                }
+            }
 
         case "download.completed", "download.failed", "download.cancelled":
             scheduleActiveRefresh()
@@ -529,9 +563,15 @@ final class DownloadsStore {
     }
 
     private func applyUpsertedDownload(_ updated: DownloadDTO) {
+        activeRequestSeq += 1
         if updated.status.isActive {
             activeDownloads = DownloadUtils.upsertDownload(updated, into: activeDownloads)
+            let before = historyDownloads.count
             historyDownloads.removeAll { $0.id == updated.id }
+            if historyDownloads.count < before {
+                historyTotal = max(historyDownloads.count, historyTotal - (before - historyDownloads.count))
+                recomputeHistoryPagination()
+            }
         } else {
             activeDownloads.removeAll { $0.id == updated.id }
             historyDownloads = DownloadUtils.mergeHistoryPaginated(
@@ -540,6 +580,30 @@ final class DownloadsStore {
             )
         }
         syncBadgeCount()
+    }
+
+    private func pruneActiveFromHistory() {
+        guard !activeDownloads.isEmpty, !historyDownloads.isEmpty else { return }
+        let activeIDs = Set(activeDownloads.map(\.id))
+        let before = historyDownloads.count
+        historyDownloads.removeAll { activeIDs.contains($0.id) }
+        let removed = before - historyDownloads.count
+        if removed > 0 {
+            historyTotal = max(historyDownloads.count, historyTotal - removed)
+            recomputeHistoryPagination()
+        }
+    }
+
+    private func recomputeHistoryPagination() {
+        historyTotalPages = max(1, Int(ceil(Double(historyTotal) / Double(historyPageSize))))
+        historyPage = min(max(1, historyPage), historyTotalPages)
+    }
+
+    private func decodeDownloadID(from rawData: String) -> Int? {
+        guard let payload = try? decoder.decode(DownloadIDPayload.self, from: Data(rawData.utf8)) else {
+            return nil
+        }
+        return payload.downloadId ?? payload.id
     }
 
     private func syncBadgeCount() {
@@ -552,6 +616,7 @@ final class DownloadsStore {
         historyRefreshTask?.cancel()
         historyRefreshTask = nil
         sessionGeneration += 1
+        activeRequestSeq += 1
         historyGeneration += 1
         activeDownloads = []
         historyDownloads = []

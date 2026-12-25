@@ -19,7 +19,8 @@ extension BroWatchAPIClient {
             token: token,
             serverID: serverID,
             requiresAuth: true,
-            timeout: 30
+            timeout: 30,
+            isPathPercentEncoded: true
         )
     }
 
@@ -337,7 +338,7 @@ extension BroWatchAPIClient {
 
     private static func encodePathSegment(_ raw: String) -> String {
         var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/?&=#")
+        allowed.remove(charactersIn: "/?&=#%")
         return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
     }
 }

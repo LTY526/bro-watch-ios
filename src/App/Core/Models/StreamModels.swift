@@ -663,6 +663,40 @@ enum SourcePickerValidationError: Error, LocalizedError, Equatable, Sendable {
 
 enum SourcePickerUtils: Sendable {
     static let resolutionChoices = ["all", "2160p", "1080p", "720p", "480p"]
+    static let streamBatchSize = 25
+
+    static func playableStreamCount(_ streams: [ParsedStreamDTO]) -> Int {
+        streams.filter { $0.playable && $0.url != nil }.count
+    }
+
+    static func allowedBatchActions(
+        for row: BatchReviewRow,
+        isRequestFulfillment: Bool
+    ) -> [FulfillAction] {
+        let hasPlayableStream = row.selectedStream != nil && row.selectedStream?.url != nil
+        if isRequestFulfillment {
+            return hasPlayableStream
+                ? [.download, .pending, .external, .decline]
+                : [.pending, .external, .decline]
+        }
+        return hasPlayableStream ? [.download, .pending] : [.pending]
+    }
+
+    static func dispositionLabel(
+        for action: FulfillAction,
+        isRequestFulfillment: Bool
+    ) -> String {
+        switch action {
+        case .download:
+            "Download"
+        case .pending:
+            isRequestFulfillment ? "Keep Pending" : "Skip"
+        case .external:
+            "Fulfill Externally"
+        case .decline:
+            "Reject with Reason"
+        }
+    }
 
     static func normalizeResolutionTag(_ res: String?) -> String {
         guard let res else { return "" }

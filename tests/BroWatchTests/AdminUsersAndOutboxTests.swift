@@ -377,6 +377,14 @@ final class AdminUsersAndOutboxTests: XCTestCase {
     // MARK: - Outbox Filtering & Retry
 
     func testOutboxFilterQueryMappingAndRetry() async throws {
+        XCTAssertEqual(OutboxFilterTab.allCases.first, .active)
+        XCTAssertEqual(OutboxFilterTab.active.statusQuery, "pending,failed,dead")
+        XCTAssertTrue(OutboxFilterTab.active.matches(.pending))
+        XCTAssertTrue(OutboxFilterTab.active.matches(.failed))
+        XCTAssertTrue(OutboxFilterTab.active.matches(.dead))
+        XCTAssertFalse(OutboxFilterTab.active.matches(.completed))
+        XCTAssertFalse(OutboxFilterTab.active.matches(.running))
+
         XCTAssertEqual(OutboxFilterTab.all.statusQuery, "pending,running,completed,failed,dead")
         XCTAssertEqual(OutboxFilterTab.pending.statusQuery, "pending")
         XCTAssertEqual(OutboxFilterTab.failed.statusQuery, "failed")
@@ -416,6 +424,15 @@ final class AdminUsersAndOutboxTests: XCTestCase {
                 return StubURLProtocol.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
             }
         }
+
+        let activeListed = try await apiClient.fetchOutboxJobs(
+            baseURL: server.baseURL,
+            token: "tok",
+            serverID: server.id,
+            statusQuery: OutboxFilterTab.active.statusQuery
+        )
+        XCTAssertEqual(lastStatusQuery.snapshot, "pending,failed,dead")
+        XCTAssertEqual(activeListed.jobs.count, 2)
 
         let listed = try await apiClient.fetchOutboxJobs(
             baseURL: server.baseURL,

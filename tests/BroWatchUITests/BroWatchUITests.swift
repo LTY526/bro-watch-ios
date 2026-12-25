@@ -506,6 +506,11 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(jellyfinTestButton.waitForExistence(timeout: 5))
         jellyfinTestButton.tap()
         XCTAssertTrue(app.descendants(matching: .any)["admin.settings.jellyfin.testResult"].waitForExistence(timeout: 5))
+        let mountsCard = app.descendants(matching: .any)["admin.settings.jellyfin.detectedMountsCard"]
+        if !mountsCard.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(mountsCard.waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let downloaderLink = app.buttons["admin.settings.downloaderLink"]
@@ -517,6 +522,7 @@ final class BroWatchUITests: XCTestCase {
         let creditsSettingsLink = app.buttons["admin.settings.creditsLink"]
         XCTAssertTrue(creditsSettingsLink.waitForExistence(timeout: 5))
         creditsSettingsLink.tap()
+        XCTAssertTrue(app.textFields["admin.settings.credits.dailyField"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["admin.settings.credits.timezoneField"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
@@ -524,13 +530,23 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(notificationsLink.waitForExistence(timeout: 5))
         notificationsLink.tap()
         XCTAssertTrue(app.descendants(matching: .any)["admin.settings.notifications.fromAddressField"].waitForExistence(timeout: 5))
+        let personalTargetsCard = app.descendants(matching: .any)["admin.settings.notifications.personalTargetsCard"]
+        if !personalTargetsCard.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(personalTargetsCard.waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // 3. Outbox Jobs: filter Dead and retry job #201
+        // 3. Outbox Jobs: verify failed/dead badge on Hub, default Active filter shows dead job #201, filter Dead and retry
+        XCTAssertTrue(app.descendants(matching: .any)["admin.hub.outboxBadge"].waitForExistence(timeout: 5))
         let outboxLink = app.buttons["admin.hub.outboxLink"]
         XCTAssertTrue(outboxLink.waitForExistence(timeout: 5))
         outboxLink.tap()
+
+        XCTAssertTrue(app.buttons["admin.outbox.filter.active"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["admin.outbox.job.201"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["admin.outbox.job.202"].exists)
 
         let deadFilter = app.buttons["admin.outbox.filter.dead"]
         XCTAssertTrue(deadFilter.waitForExistence(timeout: 5))
@@ -567,6 +583,13 @@ final class BroWatchUITests: XCTestCase {
         downloadsTab.tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["downloads.card.601"].waitForExistence(timeout: 5))
+        // M23: Download card title navigates to TitleDetailView
+        let titleLink = app.buttons["downloads.titleLink.601"]
+        XCTAssertTrue(titleLink.waitForExistence(timeout: 5))
+        titleLink.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["title.heroCard"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
         let pauseButton = app.buttons["downloads.pause.601"]
         XCTAssertTrue(pauseButton.waitForExistence(timeout: 5))
         pauseButton.tap()
