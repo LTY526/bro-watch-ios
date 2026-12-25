@@ -182,7 +182,7 @@ enum CreditUtils: Sendable {
         } else {
             parts.append("Balance: \(info.balance) (requires \(info.required))")
         }
-        if let nextRefillAt = info.nextRefillAt {
+        if let nextRefillAt = info.nextRefillAt, nextRefillAt > 0 {
             let refill = formatRefillCountdown(
                 nextRefillAt: nextRefillAt,
                 serverTimezone: serverTimezone,
@@ -190,7 +190,8 @@ enum CreditUtils: Sendable {
             )
             parts.append("Next refill: \(refill)")
         }
-        return "\(info.message). \(parts.joined(separator: " · "))."
+        let baseMessage = info.message.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return "\(baseMessage). \(parts.joined(separator: " · "))."
     }
 
     static func resolvedCurrentPage(

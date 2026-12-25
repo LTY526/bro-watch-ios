@@ -16,6 +16,7 @@ struct NotificationInboxSheet: View {
     @State private var totalPages: Int = 1
     @State private var isLoading: Bool = false
     @State private var isLoadingMore: Bool = false
+    @State private var loadGeneration: Int = 0
     @State private var isMarkingAll: Bool = false
     @State private var markingIDs: Set<Int> = []
     @State private var errorMessage: String?
@@ -312,6 +313,8 @@ struct NotificationInboxSheet: View {
 
     private func loadPage(_ page: Int, replace: Bool) async {
         guard let token = session.activeToken else { return }
+        loadGeneration += 1
+        let gen = loadGeneration
         errorMessage = nil
         if replace {
             isLoading = true
@@ -319,8 +322,10 @@ struct NotificationInboxSheet: View {
             isLoadingMore = true
         }
         defer {
-            isLoading = false
-            isLoadingMore = false
+            if gen == loadGeneration {
+                isLoading = false
+                isLoadingMore = false
+            }
         }
 
         do {
@@ -338,6 +343,7 @@ struct NotificationInboxSheet: View {
                     pageSize: NotificationUtils.defaultInboxPageSize
                 )
             }
+            guard gen == loadGeneration else { return }
             currentPage = response.pagination.page
             totalPages = max(1, response.pagination.totalPages)
             if replace {
@@ -346,6 +352,7 @@ struct NotificationInboxSheet: View {
                 items = NotificationUtils.mergePaginated(existing: items, incoming: response.notifications)
             }
         } catch {
+            guard gen == loadGeneration else { return }
             errorMessage = error.localizedDescription
         }
     }

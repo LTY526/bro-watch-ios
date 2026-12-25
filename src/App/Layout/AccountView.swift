@@ -12,6 +12,7 @@ struct AccountView: View {
     @State private var targets: [NotificationTargetDTO] = []
     @State private var maxPerChannel: Int = NotificationUtils.defaultMaxPerChannel
     @State private var isLoadingTargets: Bool = false
+    @State private var targetsLoadGeneration: Int = 0
     @State private var hasAttemptedTargetsLoad: Bool = false
     @State private var targetError: String?
     @State private var busyTargetIDs: Set<Int> = []
@@ -389,10 +390,14 @@ struct AccountView: View {
 
     private func loadTargets() async {
         guard let token = session.activeToken else { return }
+        targetsLoadGeneration += 1
+        let gen = targetsLoadGeneration
         isLoadingTargets = true
         defer {
-            isLoadingTargets = false
-            hasAttemptedTargetsLoad = true
+            if gen == targetsLoadGeneration {
+                isLoadingTargets = false
+                hasAttemptedTargetsLoad = true
+            }
         }
 
         do {
@@ -402,10 +407,12 @@ struct AccountView: View {
                 serverID: server.id,
                 channel: "email"
             )
+            guard gen == targetsLoadGeneration else { return }
             targets = response.targets
             maxPerChannel = max(1, response.maxPerChannel)
             targetError = nil
         } catch {
+            guard gen == targetsLoadGeneration else { return }
             targetError = error.localizedDescription
         }
     }

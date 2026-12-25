@@ -70,7 +70,12 @@ final class DownloadsStore {
         }
 
         let next = SessionContext(user: user, server: server, token: token)
-        if context == next && self.liveStore === liveStore && sliceHandlerID != nil {
+        if context == next,
+           self.liveStore === liveStore,
+           let sliceID = sliceHandlerID,
+           let refresherID = reconnectRefresherID,
+           liveStore.isSliceHandlerRegistered(sliceID),
+           liveStore.isReconnectRefresherRegistered(refresherID) {
             return
         }
 

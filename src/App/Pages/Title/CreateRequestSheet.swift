@@ -158,7 +158,7 @@ struct CreateRequestSheet: View {
                 noteSection
                 emailNotificationSection
 
-                if let insufficientCreditsMessage, !blockedByCredits {
+                if let insufficientCreditsMessage {
                     errorBanner(title: "Insufficient Request Credits", message: insufficientCreditsMessage)
                 } else if let submitError {
                     errorBanner(title: "Request Failed", message: submitError)
@@ -354,7 +354,7 @@ struct CreateRequestSheet: View {
                         )
                 }
 
-                if blockedByCredits {
+                if blockedByCredits && insufficientCreditsMessage == nil {
                     let daily = summary.dailyAllowance ?? summary.defaultDailyCredits
                     let refill = CreditUtils.formatRefillCountdown(
                         nextRefillAt: summary.nextRefillAt,

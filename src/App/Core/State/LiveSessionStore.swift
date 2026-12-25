@@ -224,6 +224,10 @@ final class LiveSessionStore {
         sliceHandlers.removeAll { $0.id == id }
     }
 
+    func isSliceHandlerRegistered(_ id: UUID) -> Bool {
+        sliceHandlers.contains { $0.id == id }
+    }
+
     @discardableResult
     func registerReconnectRefresher(_ refresher: @escaping ReconnectRefresher) -> UUID {
         let id = UUID()
@@ -233,6 +237,10 @@ final class LiveSessionStore {
 
     func unregisterReconnectRefresher(_ id: UUID) {
         reconnectRefreshers.removeAll { $0.id == id }
+    }
+
+    func isReconnectRefresherRegistered(_ id: UUID) -> Bool {
+        reconnectRefreshers.contains { $0.id == id }
     }
 
     func setPendingRequestCount(_ count: Int) {

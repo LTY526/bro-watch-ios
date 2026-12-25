@@ -476,6 +476,53 @@ final class LiveSessionStoreTests: XCTestCase {
         XCTAssertEqual(sliceEventCount, sliceBeforeDisconnect, "Cleared slice handler must not fire after disconnect(clearData: true)")
         XCTAssertEqual(reconnectCallCount, 1, "Cleared reconnect refresher must not fire after disconnect(clearData: true)")
 
+        // H15 re-attach invariant: RequestsStore & DownloadsStore must re-register after disconnect(clearData: true) even with identical context
+        let requestsStore = RequestsStore(apiClient: apiClient, lifecycleDebounceSeconds: 0, progressThrottleSeconds: 0)
+        let downloadsStore = DownloadsStore(apiClient: apiClient, sseDebounceSeconds: 0)
+        requestsStore.attach(user: adminUser, server: server, token: "admin-tok", liveStore: store)
+        downloadsStore.attach(user: adminUser, server: server, token: "admin-tok", liveStore: store)
+
+        store.disconnect(clearData: true)
+        XCTAssertFalse(store.isSliceHandlerRegistered(UUID()))
+
+        let reattachedConnected = expectation(description: "reattached connected")
+        mockSSE.onStreamOpened = { _, continuation in
+            streamRef.set(continuation)
+            continuation.yield(.connected)
+            reattachedConnected.fulfill()
+        }
+
+        // Re-attach with the exact same context after disconnect(clearData: true)
+        requestsStore.attach(user: adminUser, server: server, token: "admin-tok", liveStore: store)
+        downloadsStore.attach(user: adminUser, server: server, token: "admin-tok", liveStore: store)
+        store.sync(user: adminUser, server: server, token: "admin-tok")
+        await fulfillment(of: [reattachedConnected], timeout: 2)
+        await waitUntil { store.connectionState == .connected }
+
+        let beforeReattachSSE = store.requestsRevision
+        streamRef.value?.yield(.event(SSEEvent(event: "request.updated", data: #"{"requestId":42}"#, id: nil)))
+        await waitUntil { store.requestsRevision == beforeReattachSSE + 1 }
+        XCTAssertEqual(store.requestsRevision, beforeReattachSSE + 1)
+        // Verify slice handler was re-registered (not silently skipped on identical context)
+        let requestsReattachedHandlerCheck = expectation(description: "requests store refreshed after re-attach")
+        requestsReattachedHandlerCheck.assertForOverFulfill = false
+        let previousHandler = LiveStoreTestURLProtocol.handler
+        LiveStoreTestURLProtocol.handler = { request in
+            if request.url?.path == "/api/requests", request.url?.query?.contains("pageSize=20") == true {
+                requestsReattachedHandlerCheck.fulfill()
+                return Self.jsonResponse(
+                    url: request.url!,
+                    status: 200,
+                    body: #"{"requests":[],"pagination":{"page":1,"pageSize":20,"total":0,"totalPages":1},"statusCounts":{"all":0,"pending":0,"active":0,"partialFailed":0,"completed":0,"declined":0}}"#
+                )
+            }
+            return previousHandler?(request) ?? Self.jsonResponse(url: request.url!, status: 404, body: #"{"error":"Not found"}"#)
+        }
+        streamRef.value?.yield(.event(SSEEvent(event: "request.created", data: #"{"requestId":43}"#, id: nil)))
+        await fulfillment(of: [requestsReattachedHandlerCheck], timeout: 2)
+
+        requestsStore.detach(from: store)
+        downloadsStore.detach(from: store)
         store.disconnect()
     }
 

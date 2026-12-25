@@ -50,7 +50,11 @@ final class AuthSessionStoreTests: XCTestCase {
         try tokenStore.saveToken("expired-token", for: server.id)
 
         StubURLProtocol.setHandler { request in
-            StubURLProtocol.jsonResponse(url: request.url!, status: 401, body: #"{"error":"Authentication required"}"#)
+            let url = request.url!
+            if url.path == "/api/auth/status" {
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            }
+            return StubURLProtocol.jsonResponse(url: url, status: 401, body: #"{"error":"Authentication required"}"#)
         }
         await store.bootstrap()
         if case .login(let active, let notice) = store.route {
@@ -262,6 +266,7 @@ final class AuthSessionStoreTests: XCTestCase {
             )
         }
         await store.submitLogin(username: "alice", password: "wrong")
+        XCTAssertTrue(store.isRateLimited)
         XCTAssertEqual(store.retryAfterSeconds, 45)
         XCTAssertTrue(store.inlineError?.contains("45 seconds") == true)
     }
@@ -373,6 +378,30 @@ final class AuthSessionStoreTests: XCTestCase {
             XCTAssertEqual(user.username, "alex")
         } else {
             XCTFail("Expected reconnect with existing token to authenticate, got \(store.route)")
+        }
+
+        // Expired token on connectServer clears stale token and falls back cleanly to login
+        try tokenStore.saveToken("expired-reconnect-token", for: existing.id)
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/info":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"app":"bro-watch","version":"0.2.0","apiVersion":1}"#)
+            case "/api/auth/status":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            case "/api/auth/me":
+                return StubURLProtocol.jsonResponse(url: url, status: 401, body: #"{"error":"Authentication required"}"#)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+        await store.connectServer(rawURL: "https://watch.example.com", displayName: "Home")
+        if case .login(let active, let notice) = store.route {
+            XCTAssertEqual(active.id, existing.id)
+            XCTAssertNotNil(notice)
+            XCTAssertNil(tokenStore.readToken(for: existing.id))
+        } else {
+            XCTFail("Expected login fallback when reconnect token is expired, got \(store.route)")
         }
 
         // No-token bootstrap routes to offlineRetry on network/5xx errors

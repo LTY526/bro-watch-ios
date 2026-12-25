@@ -83,7 +83,12 @@ final class RequestsStore {
 
     func attach(user: AuthUser, server: ServerProfile, token: String, liveStore: LiveSessionStore) {
         let next = SessionContext(user: user, server: server, token: token)
-        if context == next && self.liveStore === liveStore && sliceHandlerID != nil {
+        if context == next,
+           self.liveStore === liveStore,
+           let sliceID = sliceHandlerID,
+           let refresherID = reconnectRefresherID,
+           liveStore.isSliceHandlerRegistered(sliceID),
+           liveStore.isReconnectRefresherRegistered(refresherID) {
             return
         }
 
@@ -698,6 +703,9 @@ final class RequestsStore {
             detailGeneration += 1
             let gen = detailGeneration
             await refreshDetail(id: activeID, silent: true, expectedGeneration: gen)
+        }
+        if let liveStore {
+            lastHandledRequestsRevision = liveStore.requestsRevision
         }
     }
 

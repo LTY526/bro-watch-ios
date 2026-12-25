@@ -177,7 +177,19 @@ final class NotificationAndCreditTests: XCTestCase {
             )
             XCTAssertTrue(formatted.contains("Balance: 0 / 5 (requires 1)"))
             XCTAssertTrue(formatted.contains("Next refill:"))
+            XCTAssertFalse(formatted.contains(".."), "Should not produce double periods")
         }
+
+        // Trailing period in server message & nil/0 nextRefillAt formatting edge cases
+        let dottedInfo = InsufficientCreditsInfo(
+            message: "No credits left.",
+            balance: 0,
+            required: 1,
+            dailyAllowance: 5,
+            nextRefillAt: nil
+        )
+        let dottedFormatted = CreditUtils.formatInsufficientCreditsDetail(dottedInfo, serverTimezone: "UTC")
+        XCTAssertEqual(dottedFormatted, "No credits left. Balance: 0 / 5 (requires 1).")
 
         let unrelated = APIError.http(statusCode: 409, message: "Other", code: "VERSION_CONFLICT", retryAfterSeconds: nil)
         XCTAssertNil(CreditUtils.parseInsufficientCreditsError(unrelated))
