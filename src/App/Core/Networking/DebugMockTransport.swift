@@ -10,6 +10,47 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         var requests: [RequestDTO] = []
         var shelves: [UserCatalogShelf] = MockState.defaultShelves
         var creditBalance: Int = 4
+        var users: [UserDTO] = []
+        var nextUserID: Int = 10
+        var settings: PublicSettings = MockState.defaultSettings
+        var outboxJobs: [OutboxJobDTO] = []
+
+        static let defaultSettings = PublicSettings(
+            hasAIOStreamsUrl: true,
+            aiostreamsHostHint: "addon.example.com",
+            jellyfinEnabled: true,
+            jellyfinUrl: "http://192.168.1.10:8096",
+            hasJellyfinApiKey: true,
+            jellyfinNamingEnabled: true,
+            jellyfinExcludedLibraryIds: [],
+            jellyfinExcludedTags: ["private"],
+            libraryRoots: [
+                LibraryRootSetting(id: "movies", label: "Movies", containerPath: "/media/movies", jellyfinPath: "/data/movies"),
+            ],
+            maxConcurrentDownloads: 3,
+            downloadSplit: 16,
+            downloadSpeedLimit: "0",
+            downloadPerFileSpeedLimit: "0",
+            cachedOnlyDefault: true,
+            creditsEnabled: true,
+            defaultDailyCredits: 5,
+            serverTimezone: "UTC",
+            emailEnabled: true,
+            emailProvider: .resend,
+            emailFromAddress: "noreply@example.com",
+            emailFromName: "bro-watch",
+            hasResendApiKey: true,
+            smtpHost: nil,
+            smtpPort: 587,
+            smtpSecure: false,
+            smtpUser: nil,
+            hasSmtpPassword: false,
+            adminEmailRecipients: ["ops@example.com"],
+            adminDigest: SettingsPayloadBuilder.defaultAdminDigest,
+            userDigest: SettingsPayloadBuilder.defaultUserDigest,
+            suppressEmailIfReadInApp: true,
+            notifyAdminOnDownloadFailed: false
+        )
 
         static let defaultShelves: [UserCatalogShelf] = [
             UserCatalogShelf(id: "default-movie-top", mediaType: .movie, catalogId: .top, genre: nil, label: nil, enabled: true),
@@ -41,7 +82,11 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             nextTargetID: 500,
             requests: Self.initialRequests(isAdmin: scenario == "admin"),
             shelves: MockState.defaultShelves,
-            creditBalance: 4
+            creditBalance: 4,
+            users: Self.initialUsers(),
+            nextUserID: 10,
+            settings: MockState.defaultSettings,
+            outboxJobs: Self.initialOutboxJobs()
         )
         lock.unlock()
     }
@@ -627,6 +672,182 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                 )
             )
 
+        case ("GET", "/api/users"):
+            return encodeJSON(url: url, status: 200, value: UsersListResponse(users: state.users))
+
+        case ("POST", "/api/users"):
+            let obj = (try? JSONSerialization.jsonObject(with: Data(readBody(from: request).utf8)) as? [String: Any]) ?? [:]
+            let username = (obj["username"] as? String) ?? "newuser"
+            let roleRaw = (obj["role"] as? String) ?? "user"
+            let role = UserRole(rawValue: roleRaw) ?? .user
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let created = UserDTO(
+                id: state.nextUserID,
+                username: username,
+                role: role,
+                createdAt: nowMs,
+                updatedAt: nowMs,
+                credits: CreditSummaryDTO(
+                    enabled: true,
+                    unlimited: role == .admin,
+                    balance: role == .admin ? nil : 5,
+                    dailyAllowance: role == .admin ? nil : 5,
+                    dailyAllowanceOverride: nil,
+                    defaultDailyCredits: 5,
+                    serverTimezone: "UTC",
+                    lastRefillDay: role == .admin ? nil : "2026-12-25",
+                    nextRefillAt: nil
+                )
+            )
+            state.nextUserID += 1
+            state.users.append(created)
+            return encodeJSON(url: url, status: 201, value: UserResponse(user: created))
+
+        case ("GET", let path) where path.hasPrefix("/api/users/") && path.hasSuffix("/credits"):
+            let idStr = path.replacingOccurrences(of: "/api/users/", with: "").replacingOccurrences(of: "/credits", with: "")
+            let id = Int(idStr) ?? 2
+            let target = state.users.first(where: { $0.id == id }) ?? state.users.last!
+            let summary = target.credits ?? CreditSummaryDTO(
+                enabled: true, unlimited: target.role == .admin, balance: target.role == .admin ? nil : 4,
+                dailyAllowance: target.role == .admin ? nil : 5, dailyAllowanceOverride: nil,
+                defaultDailyCredits: 5, serverTimezone: "UTC", lastRefillDay: "2026-12-25", nextRefillAt: nil
+            )
+            let response = UserCreditsResponse(
+                enabled: summary.enabled,
+                unlimited: summary.unlimited,
+                balance: summary.balance,
+                dailyAllowance: summary.dailyAllowance,
+                dailyAllowanceOverride: summary.dailyAllowanceOverride,
+                defaultDailyCredits: summary.defaultDailyCredits,
+                serverTimezone: summary.serverTimezone,
+                lastRefillDay: summary.lastRefillDay,
+                nextRefillAt: summary.nextRefillAt,
+                user: AuthUser(id: target.id, username: target.username, role: target.role),
+                entries: [
+                    CreditLedgerEntryDTO(
+                        id: 1, userId: target.id, delta: 5, balanceAfter: summary.balance ?? 5,
+                        reason: .initialGrant, requestId: nil, actorUserId: nil, actorUsername: nil,
+                        note: nil, createdAt: 1_700_000_000_000
+                    )
+                ],
+                pagination: PaginationMeta(page: 1, pageSize: 20, total: 1, totalPages: 1)
+            )
+            return encodeJSON(url: url, status: 200, value: response)
+
+        case ("POST", let path) where path.hasPrefix("/api/users/") && path.hasSuffix("/credits/adjust"):
+            let idStr = path.replacingOccurrences(of: "/api/users/", with: "").replacingOccurrences(of: "/credits/adjust", with: "")
+            let id = Int(idStr) ?? 2
+            let obj = (try? JSONSerialization.jsonObject(with: Data(readBody(from: request).utf8)) as? [String: Any]) ?? [:]
+            let delta = (obj["delta"] as? Int) ?? 1
+            let note = obj["note"] as? String
+            if let idx = state.users.firstIndex(where: { $0.id == id }) {
+                let current = state.users[idx].credits?.balance ?? 4
+                let nextBal = max(0, current + delta)
+                let updatedSummary = CreditSummaryDTO(
+                    enabled: true, unlimited: false, balance: nextBal,
+                    dailyAllowance: state.users[idx].credits?.dailyAllowance ?? 5,
+                    dailyAllowanceOverride: state.users[idx].credits?.dailyAllowanceOverride,
+                    defaultDailyCredits: 5, serverTimezone: "UTC", lastRefillDay: "2026-12-25", nextRefillAt: nil
+                )
+                state.users[idx] = state.users[idx].withCredits(updatedSummary)
+                let entry = CreditLedgerEntryDTO(
+                    id: 99, userId: id, delta: delta, balanceAfter: nextBal,
+                    reason: .adminAdjust, requestId: nil, actorUserId: 1, actorUsername: "admin",
+                    note: note, createdAt: Int64(Date().timeIntervalSince1970 * 1000)
+                )
+                return encodeJSON(url: url, status: 200, value: AdjustUserCreditsResponse(creditSummary: updatedSummary, entry: entry))
+            }
+            return json(url: url, status: 404, body: #"{"error":"User not found"}"#)
+
+        case ("PATCH", let path) where path.hasPrefix("/api/users/") && path.hasSuffix("/credits"):
+            let idStr = path.replacingOccurrences(of: "/api/users/", with: "").replacingOccurrences(of: "/credits", with: "")
+            let id = Int(idStr) ?? 2
+            let obj = (try? JSONSerialization.jsonObject(with: Data(readBody(from: request).utf8)) as? [String: Any]) ?? [:]
+            let overrideVal = obj["dailyAllowanceOverride"] as? Int
+            if let idx = state.users.firstIndex(where: { $0.id == id }) {
+                let updatedSummary = CreditSummaryDTO(
+                    enabled: true, unlimited: false, balance: state.users[idx].credits?.balance ?? 4,
+                    dailyAllowance: overrideVal ?? 5, dailyAllowanceOverride: overrideVal,
+                    defaultDailyCredits: 5, serverTimezone: "UTC", lastRefillDay: "2026-12-25", nextRefillAt: nil
+                )
+                state.users[idx] = state.users[idx].withCredits(updatedSummary)
+                return encodeJSON(url: url, status: 200, value: UpdateUserCreditsResponse(creditSummary: updatedSummary))
+            }
+            return json(url: url, status: 404, body: #"{"error":"User not found"}"#)
+
+        case ("DELETE", let path) where path.hasPrefix("/api/users/"):
+            let id = Int(path.replacingOccurrences(of: "/api/users/", with: "")) ?? -1
+            state.users.removeAll { $0.id == id }
+            return json(url: url, status: 200, body: #"{"ok":true}"#)
+
+        case ("GET", "/api/settings"):
+            return encodeJSON(url: url, status: 200, value: SettingsResponse(settings: state.settings))
+
+        case ("PUT", "/api/settings"):
+            return encodeJSON(url: url, status: 200, value: SettingsResponse(settings: state.settings))
+
+        case ("POST", "/api/settings/test-aiostreams"):
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: ManifestTestResult(
+                    ok: true,
+                    addonName: "AIOStreams Mock",
+                    version: "2.4.0",
+                    hostHint: "addon.example.com",
+                    resources: ["stream"],
+                    error: nil
+                )
+            )
+
+        case ("POST", "/api/settings/test-jellyfin"):
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: JellyfinTestResult(ok: true, serverName: "Home Jellyfin", version: "10.10.3", error: nil)
+            )
+
+        case ("POST", "/api/settings/test-email"):
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: EmailTestResult(ok: true, provider: state.settings.emailProvider, error: nil)
+            )
+
+        case ("GET", "/api/jellyfin/libraries"), ("POST", "/api/jellyfin/libraries"):
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: JellyfinLibrariesResponse(libraries: [
+                    JellyfinLibraryDTO(id: "lib-movies", name: "Movies", collectionType: "movies", locations: ["/data/movies"]),
+                    JellyfinLibraryDTO(id: "lib-private", name: "Archive", collectionType: "movies", locations: ["/data/archive"]),
+                ])
+            )
+
+        case ("GET", "/api/outbox"):
+            let statusParam = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "status" })?.value
+            let allowed: Set<String> = statusParam.map { Set($0.split(separator: ",").map(String.init)) }
+                ?? Set(["pending", "failed", "dead"])
+            let filtered = state.outboxJobs.filter { allowed.contains($0.status.rawValue) }
+            return encodeJSON(url: url, status: 200, value: OutboxListResponse(jobs: filtered))
+
+        case ("POST", let path) where path.hasPrefix("/api/outbox/") && path.hasSuffix("/retry"):
+            let idStr = path.replacingOccurrences(of: "/api/outbox/", with: "").replacingOccurrences(of: "/retry", with: "")
+            let id = Int(idStr) ?? -1
+            if let idx = state.outboxJobs.firstIndex(where: { $0.id == id }) {
+                let old = state.outboxJobs[idx]
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                let updated = OutboxJobDTO(
+                    id: old.id, eventType: old.eventType, dedupeKey: old.dedupeKey, payload: old.payload,
+                    status: .pending, attempts: 0, maxAttempts: old.maxAttempts, nextRunAt: nowMs,
+                    lockedAt: nil, lastError: nil, createdAt: old.createdAt, updatedAt: nowMs
+                )
+                state.outboxJobs[idx] = updated
+                return encodeJSON(url: url, status: 200, value: OutboxRetryResponse(job: updated))
+            }
+            return json(url: url, status: 404, body: #"{"error":"Outbox job not found"}"#)
+
         default:
             return json(url: url, status: 404, body: #"{"error":"Not found"}"#)
         }
@@ -903,6 +1124,68 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             hasOverlap: req.hasOverlap,
             overlappingRequests: req.overlappingRequests
         )
+    }
+
+    private static func initialUsers() -> [UserDTO] {
+        [
+            UserDTO(
+                id: 1,
+                username: "admin",
+                role: .admin,
+                createdAt: 1_700_000_000_000,
+                updatedAt: 1_700_000_000_000,
+                credits: CreditSummaryDTO(
+                    enabled: true, unlimited: true, balance: nil, dailyAllowance: nil,
+                    dailyAllowanceOverride: nil, defaultDailyCredits: 5, serverTimezone: "UTC",
+                    lastRefillDay: nil, nextRefillAt: nil
+                )
+            ),
+            UserDTO(
+                id: 2,
+                username: "alex",
+                role: .user,
+                createdAt: 1_700_000_100_000,
+                updatedAt: 1_700_000_100_000,
+                credits: CreditSummaryDTO(
+                    enabled: true, unlimited: false, balance: 4, dailyAllowance: 5,
+                    dailyAllowanceOverride: nil, defaultDailyCredits: 5, serverTimezone: "UTC",
+                    lastRefillDay: "2026-12-25", nextRefillAt: nil
+                )
+            ),
+        ]
+    }
+
+    private static func initialOutboxJobs() -> [OutboxJobDTO] {
+        [
+            OutboxJobDTO(
+                id: 201,
+                eventType: "notification.email",
+                dedupeKey: "digest:admin:1",
+                payload: .object(["recipient": .string("ops@example.com")]),
+                status: .dead,
+                attempts: 5,
+                maxAttempts: 5,
+                nextRunAt: 1_700_000_500_000,
+                lockedAt: nil,
+                lastError: "SMTP connection timed out",
+                createdAt: 1_700_000_000_000,
+                updatedAt: 1_700_000_400_000
+            ),
+            OutboxJobDTO(
+                id: 202,
+                eventType: "jellyfin.refresh",
+                dedupeKey: nil,
+                payload: nil,
+                status: .completed,
+                attempts: 1,
+                maxAttempts: 5,
+                nextRunAt: 1_700_000_300_000,
+                lockedAt: nil,
+                lastError: nil,
+                createdAt: 1_700_000_200_000,
+                updatedAt: 1_700_000_300_000
+            ),
+        ]
     }
 
     private static func json(url: URL, status: Int, body: String) -> (HTTPURLResponse, Data) {

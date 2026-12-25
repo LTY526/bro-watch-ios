@@ -350,4 +350,87 @@ final class BroWatchUITests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["discover.searchResult.tt15239678"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testAdminHubUsersCreditsSettingsAndOutbox() {
+        let app = launchApp(appearance: "dark", scenario: "admin")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("admin")
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        // Navigate to Admin Hub
+        XCTAssertTrue(app.tabBars.buttons["Admin"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Admin"].tap()
+
+        // 1. Users & Credits: create a user and inspect per-user credits
+        let usersLink = app.buttons["admin.hub.usersLink"]
+        XCTAssertTrue(usersLink.waitForExistence(timeout: 5))
+        usersLink.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["admin.users.row.2"].waitForExistence(timeout: 5))
+        app.buttons["admin.users.addButton"].tap()
+
+        let newUsername = app.textFields["admin.users.create.usernameField"]
+        XCTAssertTrue(newUsername.waitForExistence(timeout: 5))
+        newUsername.tap()
+        newUsername.typeText("maya")
+        let newPassword = app.secureTextFields["admin.users.create.passwordField"]
+        newPassword.tap()
+        newPassword.typeText("secretpass99")
+        app.buttons["admin.users.create.submitButton"].tap()
+        XCTAssertTrue(app.staticTexts["maya"].waitForExistence(timeout: 5))
+
+        // Open Credits sheet for alex (#2)
+        app.buttons["admin.users.credits.2"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.userCredits.summaryCard"].waitForExistence(timeout: 5))
+        app.buttons["admin.userCredits.doneButton"].tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // 2. Server Settings: open Stream Addon & run Test Manifest, open Notifications & Email
+        let settingsLink = app.buttons["admin.hub.settingsLink"]
+        XCTAssertTrue(settingsLink.waitForExistence(timeout: 5))
+        settingsLink.tap()
+
+        let addonLink = app.buttons["admin.settings.streamAddonLink"]
+        XCTAssertTrue(addonLink.waitForExistence(timeout: 5))
+        addonLink.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.addon.hostHintBadge"].waitForExistence(timeout: 5))
+        app.buttons["admin.settings.addon.testButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.addon.testResult"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        let notificationsLink = app.buttons["admin.settings.notificationsLink"]
+        XCTAssertTrue(notificationsLink.waitForExistence(timeout: 5))
+        notificationsLink.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.notifications.fromAddressField"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // 3. Outbox Jobs: filter Dead and retry job #201
+        let outboxLink = app.buttons["admin.hub.outboxLink"]
+        XCTAssertTrue(outboxLink.waitForExistence(timeout: 5))
+        outboxLink.tap()
+
+        let deadFilter = app.buttons["admin.outbox.filter.dead"]
+        XCTAssertTrue(deadFilter.waitForExistence(timeout: 5))
+        deadFilter.tap()
+
+        let retryButton = app.buttons["admin.outbox.retry.201"]
+        XCTAssertTrue(retryButton.waitForExistence(timeout: 5))
+        retryButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.outbox.feedbackBanner"].waitForExistence(timeout: 5))
+    }
 }
