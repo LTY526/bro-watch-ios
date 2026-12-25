@@ -58,7 +58,6 @@ struct BroWatchApp: App {
                 .environment(liveStore)
                 .preferredColorScheme(appearance.mode.colorScheme)
                 .registryTheme(.watch)
-                .tint(Color.watchAccent)
                 .task {
                     await session.bootstrap()
                 }

@@ -3,6 +3,27 @@ import Foundation
 import SwiftUI
 import UIKit
 
+private final class ThreadSafeImageMemoryCache: @unchecked Sendable {
+    private let cache = NSCache<NSString, UIImage>()
+
+    init(countLimit: Int, totalCostLimit: Int) {
+        cache.countLimit = countLimit
+        cache.totalCostLimit = totalCostLimit
+    }
+
+    func object(forKey key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func setObject(_ image: UIImage, forKey key: String, cost: Int) {
+        cache.setObject(image, forKey: key as NSString, cost: cost)
+    }
+
+    func removeAllObjects() {
+        cache.removeAllObjects()
+    }
+}
+
 actor ArtworkImageCache {
     static let shared: ArtworkImageCache = {
         #if DEBUG
@@ -23,7 +44,7 @@ actor ArtworkImageCache {
     static let defaultMemoryCostLimit = 50 * 1024 * 1024
     static let defaultDiskByteLimit = 100 * 1024 * 1024
 
-    private let memoryCache: NSCache<NSString, UIImage>
+    private let memoryCache: ThreadSafeImageMemoryCache
     private let diskDirectory: URL
     private let maxDiskBytes: Int
     private let session: URLSession
@@ -51,10 +72,10 @@ actor ArtworkImageCache {
         maxDiskBytes: Int = defaultDiskByteLimit,
         protocolClasses: [AnyClass]? = nil
     ) {
-        let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = memoryCountLimit
-        cache.totalCostLimit = memoryCostLimit
-        self.memoryCache = cache
+        self.memoryCache = ThreadSafeImageMemoryCache(
+            countLimit: memoryCountLimit,
+            totalCostLimit: memoryCostLimit
+        )
 
         if let diskDirectory {
             self.diskDirectory = diskDirectory
@@ -69,13 +90,20 @@ actor ArtworkImageCache {
         try? FileManager.default.createDirectory(at: self.diskDirectory, withIntermediateDirectories: true)
     }
 
+    nonisolated func cachedMemoryImage(for rawURLString: String?) -> UIImage? {
+        guard let url = Self.validatedHTTPURL(rawURLString) else {
+            return nil
+        }
+        return memoryCache.object(forKey: url.absoluteString)
+    }
+
     func image(for rawURLString: String?) async -> UIImage? {
         guard let url = Self.validatedHTTPURL(rawURLString) else {
             return nil
         }
         let key = url.absoluteString
 
-        if let cached = memoryCache.object(forKey: key as NSString) {
+        if let cached = memoryCache.object(forKey: key) {
             return cached
         }
 
@@ -150,7 +178,7 @@ actor ArtworkImageCache {
         let pixelWidth = Int(image.size.width * image.scale)
         let pixelHeight = Int(image.size.height * image.scale)
         let estimatedCost = max(1, pixelWidth * pixelHeight * 4)
-        memoryCache.setObject(image, forKey: key as NSString, cost: estimatedCost)
+        memoryCache.setObject(image, forKey: key, cost: estimatedCost)
     }
 
     private func diskFileURL(forKey key: String) -> URL {
@@ -233,6 +261,7 @@ struct ArtworkImageView: View {
         self.cornerRadius = cornerRadius
         self.contentMode = contentMode
         self.cache = cache
+        _loadedImage = State(initialValue: cache.cachedMemoryImage(for: urlString))
     }
 
     var body: some View {
@@ -244,20 +273,26 @@ struct ArtworkImageView: View {
                     Image(uiImage: loadedImage)
                         .resizable()
                         .aspectRatio(contentMode: contentMode)
-                        .transition(.opacity.animation(.easeOut(duration: 0.18)))
+                        .transition(.opacity)
                 }
             }
             .clipped()
             .clipShape(shape)
             .task(id: urlString) {
-            loadedImage = nil
-            guard let urlString, !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return
+                if let cached = cache.cachedMemoryImage(for: urlString) {
+                    loadedImage = cached
+                    return
+                }
+                loadedImage = nil
+                guard let urlString, !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return
+                }
+                let image = await cache.image(for: urlString)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.18)) {
+                    loadedImage = image
+                }
             }
-            let image = await cache.image(for: urlString)
-            guard !Task.isCancelled else { return }
-            loadedImage = image
-        }
     }
 
     private var placeholderView: some View {
@@ -265,7 +300,7 @@ struct ArtworkImageView: View {
             LinearGradient(
                 colors: [
                     Color.watchHeroSurface,
-                    Color(red: 11.0 / 255.0, green: 17.0 / 255.0, blue: 32.0 / 255.0),
+                    Color.watchArtworkPlaceholderEnd,
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -274,6 +309,7 @@ struct ArtworkImageView: View {
             Image(systemName: mediaType.systemImage)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Color.watchHeroHighlight.opacity(0.65))
+                .accessibilityHidden(true)
         }
     }
 }

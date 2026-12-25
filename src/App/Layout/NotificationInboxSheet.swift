@@ -45,7 +45,13 @@ struct NotificationInboxSheet: View {
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        errorBanner(errorMessage)
+                        InlineStatusBanner(
+                            message: errorMessage,
+                            style: .warning,
+                            actionTitle: "Retry"
+                        ) {
+                            Task { await loadPage(1, replace: true) }
+                        }
                     }
 
                     if isLoading && items.isEmpty {
@@ -82,22 +88,27 @@ struct NotificationInboxSheet: View {
                         Button {
                             Task { await markAllRead() }
                         } label: {
-                            Text(isMarkingAll ? "Marking…" : "Mark All Read")
-                                .font(.subheadline.weight(.semibold))
+                            if isMarkingAll {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Label("Mark All Read", systemImage: "checkmark.circle")
+                            }
                         }
                         .disabled(isMarkingAll)
+                        .accessibilityLabel("Mark All Read")
                         .accessibilityIdentifier("notifications.markAllReadButton")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         dismiss()
                     }
-                    .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("notifications.doneButton")
                 }
             }
         }
+        .tint(Color.watchAccent)
         .accessibilityIdentifier("notifications.sheet")
         .task {
             items = liveStore.notifications
@@ -120,57 +131,46 @@ struct NotificationInboxSheet: View {
             ? "Live updates active"
             : liveStore.connectionState.statusLabel
 
-        return HStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 7, height: 7)
-                Text(statusText)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-            .accessibilityIdentifier("notifications.footerStatus")
-
-            Spacer()
-
-            if let onSelectRequestsTab {
-                Button {
-                    AppHaptics.selection()
-                    dismiss()
-                    onSelectRequestsTab()
-                } label: {
-                    Text("View Requests")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.watchAccent)
+        return EditorialStickyFooterBar {
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                    Text(statusText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("notifications.viewRequestsButton")
+                .accessibilityIdentifier("notifications.footerStatus")
+
+                Spacer()
+
+                if let onSelectRequestsTab {
+                    Button {
+                        AppHaptics.selection()
+                        dismiss()
+                        onSelectRequestsTab()
+                    } label: {
+                        Text("View Requests")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.watchAccent)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("notifications.viewRequestsButton")
+                }
             }
-        }
-        .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-        .padding(.vertical, 10)
-        .background(Color.watchCard)
-        .overlay(alignment: .top) {
-            Divider()
         }
     }
 
     private var emptyStateCard: some View {
-        EditorialCardContainer(title: "Inbox") {
-            VStack(spacing: 10) {
-                Image(systemName: "bell.slash.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color.watchAccent)
-                Text("You're all caught up")
-                    .font(.headline.weight(.semibold))
-                Text("Request updates and alerts will appear here in real time.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
-        }
+        EditorialEmptyStateCard(
+            systemImage: "bell.slash.fill",
+            title: "You're all caught up",
+            subtitle: "Request updates and alerts will appear here in real time."
+        )
         .accessibilityIdentifier("notifications.emptyState")
     }
 
@@ -273,6 +273,9 @@ struct NotificationInboxSheet: View {
                         Text(isBusy ? "Marking…" : "Mark Read")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.watchAccent)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(isBusy)
@@ -282,24 +285,6 @@ struct NotificationInboxSheet: View {
         }
         .padding(12)
         .editorialInsetSubCard(highlighted: isUnread)
-    }
-
-    private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Retry") {
-                Task { await loadPage(1, replace: true) }
-            }
-            .font(.caption.weight(.bold))
-            .foregroundStyle(Color.watchAccent)
-        }
-        .padding(12)
-        .editorialInsetSubCard()
     }
 
     private func iconColor(for category: NotificationCategory) -> Color {

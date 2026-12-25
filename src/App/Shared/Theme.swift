@@ -14,6 +14,9 @@ extension Color {
 
     static var watchHeroSurface: Color { Color("OceanHero") }
     static var watchHeroHighlight: Color { Color("OceanHighlight") }
+    static var watchArtworkPlaceholderEnd: Color {
+        Color(red: 11.0 / 255.0, green: 17.0 / 255.0, blue: 32.0 / 255.0)
+    }
     static var watchPaper: Color { Color("Paper") }
     static var watchCard: Color { Color("Card") }
 }

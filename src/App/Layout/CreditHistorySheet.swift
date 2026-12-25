@@ -14,7 +14,6 @@ struct CreditHistorySheet: View {
     @State private var totalPages: Int = 1
     @State private var loadGeneration: Int = 0
     @State private var isLoading: Bool = false
-    @State private var isRefreshing: Bool = false
     @State private var isLoadingMore: Bool = false
     @State private var errorMessage: String?
 
@@ -27,7 +26,13 @@ struct CreditHistorySheet: View {
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        errorBanner(errorMessage)
+                        InlineStatusBanner(
+                            message: errorMessage,
+                            style: .warning,
+                            actionTitle: "Retry"
+                        ) {
+                            Task { await loadPage(1, replace: true) }
+                        }
                     }
 
                     if let displaySummary {
@@ -50,15 +55,15 @@ struct CreditHistorySheet: View {
             .navigationTitle("Request Credits")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         dismiss()
                     }
-                    .font(.subheadline.weight(.semibold))
                     .accessibilityIdentifier("credits.doneButton")
                 }
             }
         }
+        .tint(Color.watchAccent)
         .accessibilityIdentifier("credits.sheet")
         .task {
             summary = liveStore.creditSummary
@@ -110,7 +115,8 @@ struct CreditHistorySheet: View {
                         let daily = summary.dailyAllowance ?? summary.defaultDailyCredits
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Text("\(balance)")
-                                .font(.system(size: 34, weight: .bold, design: .rounded))
+                                .font(.largeTitle.weight(.bold))
+                                .monospacedDigit()
                                 .foregroundStyle(.white)
                             Text("/ \(daily) daily")
                                 .font(.subheadline.weight(.semibold))
@@ -133,8 +139,9 @@ struct CreditHistorySheet: View {
                 Image(systemName: summary.unlimited ? "infinity.circle.fill" : "sparkles")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(Color.watchHeroHighlight)
-                    .frame(width: 44, height: 44)
-                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(width: 48, height: 48)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityHidden(true)
             }
 
             if summary.unlimited {
@@ -184,16 +191,21 @@ struct CreditHistorySheet: View {
                 }
                 .padding(.vertical, 20)
             } else if entries.isEmpty {
-                Text("No credit transactions yet.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 16)
-                    .accessibilityIdentifier("credits.emptyLedger")
+                EditorialEmptyStateCard(
+                    systemImage: "sparkles",
+                    title: "No Credit Activity Yet",
+                    subtitle: "Credit grants, daily refills, and request spends will appear here.",
+                    inSurface: false
+                )
+                .accessibilityIdentifier("credits.emptyLedger")
             } else {
                 VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
                     ForEach(entries) { entry in
-                        ledgerRow(entry)
+                        CreditLedgerRow(
+                            entry: entry,
+                            serverTimezone: displaySummary?.serverTimezone,
+                            identifierPrefix: "credits.ledgerRow"
+                        )
                     }
 
                     if currentPage < totalPages {
@@ -219,85 +231,6 @@ struct CreditHistorySheet: View {
         }
     }
 
-    private func ledgerRow(_ entry: CreditLedgerEntryDTO) -> some View {
-        let isPositive = entry.delta > 0
-
-        return HStack(alignment: .top, spacing: 12) {
-            Text(CreditUtils.formatDelta(entry.delta))
-                .font(.subheadline.weight(.bold))
-                .monospacedDigit()
-                .foregroundStyle(isPositive ? Color.watchAccent : Color.red)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    (isPositive ? Color.watchAccent : Color.red).opacity(0.12),
-                    in: Capsule()
-                )
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(entry.reason.displayLabel)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                    if let requestId = entry.requestId {
-                        Text("Request #\(requestId)")
-                            .font(.caption2.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.07), in: Capsule())
-                            .accessibilityIdentifier("credits.ledgerRow.\(entry.id).requestBadge")
-                    }
-                    Spacer(minLength: 4)
-                    Text("Bal: \(entry.balanceAfter)")
-                        .font(.caption.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-
-                if let note = entry.note, !note.isEmpty {
-                    Text(note)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                HStack(spacing: 6) {
-                    Text(CreditUtils.formatLedgerTimestamp(
-                        epochMs: entry.createdAt,
-                        serverTimezone: displaySummary?.serverTimezone
-                    ))
-                    if entry.reason == .adminAdjust, let actor = entry.actorUsername, !actor.isEmpty {
-                        Text("· by \(actor)")
-                    }
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            }
-        }
-        .padding(12)
-        .editorialInsetSubCard()
-        .accessibilityIdentifier("credits.ledgerRow.\(entry.id)")
-    }
-
-    private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Retry") {
-                Task { await loadPage(1, replace: true) }
-            }
-            .font(.caption.weight(.bold))
-            .foregroundStyle(Color.watchAccent)
-        }
-        .padding(12)
-        .editorialInsetSubCard()
-    }
-
     private func loadPage(_ page: Int, replace: Bool, silent: Bool = false) async {
         guard let token = session.activeToken else { return }
         if !replace && page > 1 && isLoadingMore { return }
@@ -310,18 +243,14 @@ struct CreditHistorySheet: View {
 
         if replace {
             isLoading = true
-            isRefreshing = false
             isLoadingMore = false
         } else if page > 1 {
             isLoadingMore = true
-        } else {
-            isRefreshing = true
         }
 
         defer {
             if gen == loadGeneration {
                 isLoading = false
-                isRefreshing = false
                 isLoadingMore = false
             }
         }

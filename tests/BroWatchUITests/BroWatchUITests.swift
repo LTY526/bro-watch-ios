@@ -189,10 +189,13 @@ final class BroWatchUITests: XCTestCase {
         app.buttons["account.newTarget.saveButton"].tap()
         XCTAssertTrue(app.staticTexts["user-alerts@example.com"].waitForExistence(timeout: 5))
 
-        // Delete the newly added email target (ID 500 from mock)
+        // Delete the newly added email target (ID 500 from mock) and confirm alert
         let deleteNewTargetButton = app.buttons["account.target.delete.500"]
         XCTAssertTrue(deleteNewTargetButton.waitForExistence(timeout: 3))
         deleteNewTargetButton.tap()
+        let confirmDeleteButton = app.alerts.buttons["Delete"]
+        XCTAssertTrue(confirmDeleteButton.waitForExistence(timeout: 3))
+        confirmDeleteButton.tap()
         XCTAssertFalse(app.staticTexts["user-alerts@example.com"].waitForExistence(timeout: 2))
 
         // Switch Appearance and Sign Out

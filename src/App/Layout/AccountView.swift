@@ -8,6 +8,13 @@ struct AccountView: View {
 
     let user: AuthUser
     let server: ServerProfile
+    let isRootTab: Bool
+
+    init(user: AuthUser, server: ServerProfile, isRootTab: Bool = false) {
+        self.user = user
+        self.server = server
+        self.isRootTab = isRootTab
+    }
 
     @State private var targets: [NotificationTargetDTO] = []
     @State private var maxPerChannel: Int = NotificationUtils.defaultMaxPerChannel
@@ -19,6 +26,7 @@ struct AccountView: View {
 
     @State private var showingAddTargetSheet: Bool = false
     @State private var editingTarget: NotificationTargetDTO?
+    @State private var deletingTarget: NotificationTargetDTO?
 
     private var isAdmin: Bool { user.role == .admin }
     private var canAddMoreTargets: Bool { targets.count < maxPerChannel }
@@ -30,9 +38,16 @@ struct AccountView: View {
                 emailTargetsCard
                 appearanceCard
                 actionsCard
+                versionFooter
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.top, EditorialLayoutMetrics.sectionSpacing)
+            .padding(
+                .bottom,
+                isRootTab
+                    ? EditorialLayoutMetrics.tabBarScrollClearance
+                    : EditorialLayoutMetrics.sectionSpacing
+            )
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .refreshable {
@@ -65,47 +80,43 @@ struct AccountView: View {
                 )
             }
         }
+        .alert(
+            "Delete Email Address?",
+            isPresented: Binding(
+                get: { deletingTarget != nil },
+                set: { if !$0 { deletingTarget = nil } }
+            ),
+            presenting: deletingTarget
+        ) { target in
+            Button("Delete", role: .destructive) {
+                deletingTarget = nil
+                Task { await deleteTarget(target.id) }
+            }
+            Button("Cancel", role: .cancel) {
+                deletingTarget = nil
+            }
+        } message: { target in
+            Text("Remove \(target.target) from your saved notification addresses?")
+        }
     }
 
     // MARK: - Sections
 
     private var sessionCard: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.metrics.cardRadius, style: .continuous)
-
-        return HStack(spacing: 14) {
-            Image(systemName: isAdmin ? "shield.lefthalf.filled" : "person.crop.circle.fill")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(Color.watchHeroHighlight)
-                .frame(width: 48, height: 48)
-                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(user.username)
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.white)
-                    Text(user.role.displayName)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(Color.watchHeroSurface)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(Color.watchHeroHighlight, in: Capsule())
-                    liveStatusPill
-                }
-                Text("\(server.name) · \(server.baseURL)")
-                    .font(.caption)
-                    .foregroundStyle(Color.watchHeroHighlight.opacity(0.92))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
+        EditorialHeroBanner(
+            systemImage: isAdmin ? "shield.lefthalf.filled" : "person.crop.circle.fill",
+            title: user.username,
+            subtitle: "\(server.name) · \(server.baseURL)",
+            subtitleLineLimit: 1
+        ) {
+            Text(user.role.displayName)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(Color.watchHeroSurface)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Color.watchHeroHighlight, in: Capsule())
+            liveStatusPill
         }
-        .padding(16)
-        .background(Color.watchHeroSurface, in: shape)
-        .overlay {
-            shape.stroke(Color.watchHeroHighlight.opacity(0.22), lineWidth: 1)
-        }
-        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("shell.sessionHero")
     }
 
@@ -167,24 +178,16 @@ struct AccountView: View {
                 }
 
                 if let targetError {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Text(targetError)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Button("Retry") {
-                            AppHaptics.selection()
-                            Task { await loadTargets() }
-                        }
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.watchAccent)
-                        .disabled(isLoadingTargets)
-                        .accessibilityIdentifier("account.targetsRetryButton")
+                    InlineStatusBanner(
+                        message: targetError,
+                        style: .warning,
+                        actionTitle: "Retry",
+                        actionAccessibilityIdentifier: "account.targetsRetryButton",
+                        actionDisabled: isLoadingTargets
+                    ) {
+                        AppHaptics.selection()
+                        Task { await loadTargets() }
                     }
-                    .padding(10)
-                    .editorialInsetSubCard()
                     .accessibilityIdentifier("account.targetsErrorBanner")
                 }
 
@@ -222,6 +225,7 @@ struct AccountView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registryOutline)
+                .controlSize(.large)
                 .disabled(!canAddMoreTargets)
                 .accessibilityIdentifier("account.addTargetButton")
             }
@@ -234,7 +238,7 @@ struct AccountView: View {
         let isBusy = busyTargetIDs.contains(target.id)
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .center, spacing: 4) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(target.target)
                         .font(.subheadline.weight(.semibold))
@@ -248,15 +252,17 @@ struct AccountView: View {
                     }
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
 
                 Button {
+                    AppHaptics.selection()
                     editingTarget = target
                 } label: {
                     Image(systemName: "pencil")
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
@@ -264,12 +270,14 @@ struct AccountView: View {
                 .accessibilityIdentifier("account.target.edit.\(target.id)")
 
                 Button(role: .destructive) {
-                    Task { await deleteTarget(target.id) }
+                    AppHaptics.warning()
+                    deletingTarget = target
                 } label: {
                     Image(systemName: "trash")
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.red)
-                        .frame(width: 28, height: 28)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
@@ -329,28 +337,16 @@ struct AccountView: View {
             trailing: appearance.mode.displayName,
             footer: "Switches between System, Light, and Dark palettes."
         ) {
-            HStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+            HStack(spacing: 10) {
                 ForEach(AppearanceMode.allCases) { mode in
-                    let isSelected = appearance.mode == mode
-                    Button {
+                    AppearanceModeTile(
+                        mode: mode,
+                        isSelected: appearance.mode == mode
+                    ) {
+                        guard appearance.mode != mode else { return }
                         AppHaptics.selection()
                         appearance.mode = mode
-                    } label: {
-                        VStack(spacing: 6) {
-                            Image(systemName: mode.systemImage)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(isSelected ? Color.watchAccent : Color.secondary)
-                            Text(mode.displayName)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .editorialInsetSubCard(highlighted: isSelected)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("shell.appearance.\(mode.rawValue)")
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
         }
@@ -367,6 +363,7 @@ struct AccountView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registryOutline)
+                .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("shell.switchServerButton")
 
@@ -380,10 +377,21 @@ struct AccountView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registryDestructive)
+                .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("shell.signOutButton")
             }
         }
+    }
+
+    private var versionFooter: some View {
+        Text(AppVersionInfo.formattedFooter())
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .multilineTextAlignment(.center)
+            .padding(.top, 4)
+            .accessibilityIdentifier("account.versionFooter")
     }
 
     // MARK: - API Operations
@@ -473,6 +481,50 @@ struct AccountView: View {
     }
 }
 
+// MARK: - Appearance Tile
+
+private struct AppearanceModeTile: View {
+    let mode: AppearanceMode
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: mode.systemImage)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                    .frame(height: 24)
+                Text(mode.displayName)
+                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 8)
+            .background(
+                isSelected ? Color.watchAccent.opacity(0.12) : Color.watchPaper,
+                in: shape
+            )
+            .overlay {
+                shape.stroke(
+                    isSelected ? Color.watchAccent : Color.primary.opacity(0.08),
+                    lineWidth: isSelected ? 2 : 1
+                )
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(mode.displayName)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("shell.appearance.\(mode.rawValue)")
+    }
+}
+
 // MARK: - Add & Edit Target Sheets
 
 private struct AddNotificationTargetSheet: View {
@@ -490,71 +542,86 @@ private struct AddNotificationTargetSheet: View {
     @State private var isSaving: Bool = false
     @State private var errorMessage: String?
 
+    private var canSave: Bool {
+        !isSaving && !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                    EditorialSheetHeader(
-                        title: "Add Email",
-                        confirmTitle: isSaving ? "Saving…" : "Save",
-                        confirmEnabled: !isSaving && !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                        onCancel: { dismiss() },
-                        onConfirm: { Task { await save() } }
-                    )
-
                     if let errorMessage {
-                        Text(errorMessage)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .editorialInsetSubCard()
+                        InlineStatusBanner(message: errorMessage, style: .error)
                             .accessibilityIdentifier("account.newTarget.error")
                     }
 
                     EditorialCardContainer(title: "Destination") {
-                        VStack(spacing: 12) {
-                            TextField("you@example.com", text: $email)
-                                .textInputAutocapitalization(.never)
-                                .keyboardType(.emailAddress)
-                                .autocorrectionDisabled()
-                                .padding(12)
-                                .editorialInsetSubCard()
-                                .accessibilityIdentifier("account.newTarget.emailField")
-
-                            TextField("Optional label (e.g. Personal)", text: $label)
-                                .padding(12)
-                                .editorialInsetSubCard()
-                                .accessibilityIdentifier("account.newTarget.labelField")
-
-                            Toggle("Default for new requests", isOn: $isDefault)
-                                .tint(Color.watchAccent)
-                                .padding(.horizontal, 4)
-
-                            if isAdmin {
-                                Toggle("Receive admin alerts", isOn: $receiveAdminAlerts)
-                                    .tint(Color.watchAccent)
-                                    .padding(.horizontal, 4)
-                                    .accessibilityIdentifier("account.newTarget.adminAlertsToggle")
+                        VStack(alignment: .leading, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Email Address")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("you@example.com", text: $email)
+                                    .textInputAutocapitalization(.never)
+                                    .keyboardType(.emailAddress)
+                                    .textContentType(.emailAddress)
+                                    .autocorrectionDisabled()
+                                    .padding(12)
+                                    .editorialInsetSubCard()
+                                    .accessibilityIdentifier("account.newTarget.emailField")
                             }
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Label (Optional)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("e.g. Personal", text: $label)
+                                    .padding(12)
+                                    .editorialInsetSubCard()
+                                    .accessibilityIdentifier("account.newTarget.labelField")
+                            }
+
+                            VStack(spacing: 10) {
+                                Toggle("Default for new requests", isOn: $isDefault)
+                                    .font(.subheadline.weight(.medium))
+                                    .tint(Color.watchAccent)
+
+                                if isAdmin {
+                                    Divider()
+                                    Toggle("Receive admin alerts", isOn: $receiveAdminAlerts)
+                                        .font(.subheadline.weight(.medium))
+                                        .tint(Color.watchAccent)
+                                        .accessibilityIdentifier("account.newTarget.adminAlertsToggle")
+                                }
+                            }
+                            .padding(12)
+                            .editorialInsetSubCard()
                         }
                     }
-
-                    Button {
-                        Task { await save() }
-                    } label: {
-                        Text(isSaving ? "Saving…" : "Save Email Address")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.registry)
-                    .disabled(isSaving || email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("account.newTarget.saveButton")
                 }
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle("Add Email")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "Saving…" : "Save") {
+                        Task { await save() }
+                    }
+                    .disabled(!canSave)
+                    .accessibilityIdentifier("account.newTarget.saveButton")
+                }
+            }
         }
+        .tint(Color.watchAccent)
+        .interactiveDismissDisabled(isSaving)
     }
 
     private func save() async {
@@ -612,33 +679,31 @@ private struct EditNotificationTargetLabelSheet: View {
         _label = State(initialValue: target.label ?? "")
     }
 
+    private var hasLabelChanged: Bool {
+        let trimmedCurrent = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedOriginal = (target.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedCurrent != trimmedOriginal
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                    EditorialSheetHeader(
-                        title: "Edit Label",
-                        confirmTitle: isSaving ? "Saving…" : "Save",
-                        confirmEnabled: !isSaving,
-                        onCancel: { dismiss() },
-                        onConfirm: { Task { await saveLabel() } }
-                    )
-
                     if let errorMessage {
-                        Text(errorMessage)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .editorialInsetSubCard()
+                        InlineStatusBanner(message: errorMessage, style: .error)
                     }
 
                     EditorialCardContainer(title: target.target) {
-                        VStack(spacing: 12) {
-                            TextField("Label (optional)", text: $label)
-                                .padding(12)
-                                .editorialInsetSubCard()
-                                .accessibilityIdentifier("account.editTarget.labelField")
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Label (Optional)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("Label (optional)", text: $label)
+                                    .padding(12)
+                                    .editorialInsetSubCard()
+                                    .accessibilityIdentifier("account.editTarget.labelField")
+                            }
 
                             if target.label != nil {
                                 Button(role: .destructive) {
@@ -648,6 +713,7 @@ private struct EditNotificationTargetLabelSheet: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.registryOutline)
+                                .controlSize(.large)
                                 .disabled(isSaving)
                                 .accessibilityIdentifier("account.editTarget.clearButton")
                             }
@@ -657,8 +723,25 @@ private struct EditNotificationTargetLabelSheet: View {
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle("Edit Label")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "Saving…" : "Save") {
+                        Task { await saveLabel() }
+                    }
+                    .disabled(isSaving || !hasLabelChanged)
+                }
+            }
         }
+        .tint(Color.watchAccent)
+        .interactiveDismissDisabled(isSaving)
     }
 
     private func saveLabel() async {

@@ -21,6 +21,7 @@ struct SetupView: View {
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
             .navigationTitle("Initial Setup")
             .navigationBarTitleDisplayMode(.large)
@@ -28,34 +29,12 @@ struct SetupView: View {
     }
 
     private var serverHero: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.metrics.cardRadius, style: .continuous)
-
-        return HStack(spacing: 14) {
-            Image(systemName: "person.badge.shield.checkmark.fill")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(Color.watchHeroHighlight)
-                .frame(width: 48, height: 48)
-                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(server.name)
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(server.baseURL)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Color.watchHeroHighlight.opacity(0.92))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .background(Color.watchHeroSurface, in: shape)
-        .overlay {
-            shape.stroke(Color.watchHeroHighlight.opacity(0.22), lineWidth: 1)
-        }
-        .accessibilityElement(children: .combine)
+        EditorialHeroBanner(
+            systemImage: "person.badge.shield.checkmark.fill",
+            title: server.name,
+            subtitle: server.baseURL,
+            subtitleLineLimit: 1
+        )
         .accessibilityIdentifier("setup.hero")
     }
 
@@ -126,13 +105,15 @@ struct SetupView: View {
                     HStack(spacing: 8) {
                         if session.isWorking {
                             ProgressView()
+                                .controlSize(.small)
                                 .tint(theme.onAccent)
                         }
                         Text(session.isWorking ? "Creating Account…" : "Create Admin Account")
-                            .frame(maxWidth: .infinity)
                     }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registry)
+                .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("setup.submitButton")
 
@@ -140,10 +121,11 @@ struct SetupView: View {
                     AppHaptics.selection()
                     session.changeServer()
                 } label: {
-                    Text("Change Server")
+                    Text("Switch Server")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registryOutline)
+                .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("setup.changeServerButton")
             }

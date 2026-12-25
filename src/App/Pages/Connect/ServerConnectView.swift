@@ -6,6 +6,7 @@ struct ServerConnectView: View {
 
     @State private var urlInput: String = ""
     @State private var displayNameInput: String = ""
+    @State private var removingServer: ServerProfile?
 
     var body: some View {
         NavigationStack {
@@ -20,40 +21,38 @@ struct ServerConnectView: View {
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
             .navigationTitle("bro-watch")
             .navigationBarTitleDisplayMode(.large)
+            .alert(
+                "Remove Saved Server?",
+                isPresented: Binding(
+                    get: { removingServer != nil },
+                    set: { if !$0 { removingServer = nil } }
+                ),
+                presenting: removingServer
+            ) { server in
+                Button("Remove", role: .destructive) {
+                    removingServer = nil
+                    AppHaptics.warning()
+                    session.removeServer(server)
+                }
+                Button("Cancel", role: .cancel) {
+                    removingServer = nil
+                }
+            } message: { server in
+                Text("Remove \(server.name) (\(server.baseURL)) and its saved session from this device?")
+            }
         }
     }
 
     private var heroBanner: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.metrics.cardRadius, style: .continuous)
-
-        return HStack(spacing: 14) {
-            Image(systemName: "play.tv.fill")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(Color.watchHeroHighlight)
-                .frame(width: 48, height: 48)
-                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Connect to Server")
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.white)
-                Text("Enter your self-hosted bro-watch URL over HTTPS, LAN, or Tailscale.")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.watchHeroHighlight.opacity(0.92))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .background(Color.watchHeroSurface, in: shape)
-        .overlay {
-            shape.stroke(Color.watchHeroHighlight.opacity(0.22), lineWidth: 1)
-        }
-        .accessibilityElement(children: .combine)
+        EditorialHeroBanner(
+            systemImage: "play.tv.fill",
+            title: "Connect to Server",
+            subtitle: "Enter your self-hosted bro-watch URL over HTTPS, LAN, or Tailscale."
+        )
         .accessibilityIdentifier("connect.hero")
     }
 
@@ -110,13 +109,15 @@ struct ServerConnectView: View {
                     HStack(spacing: 8) {
                         if session.isWorking {
                             ProgressView()
+                                .controlSize(.small)
                                 .tint(theme.onAccent)
                         }
                         Text(session.isWorking ? "Checking Server…" : "Connect")
-                            .frame(maxWidth: .infinity)
                     }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registry)
+                .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("connect.submitButton")
             }
@@ -172,12 +173,13 @@ struct ServerConnectView: View {
 
                         Button(role: .destructive) {
                             AppHaptics.warning()
-                            session.removeServer(server)
+                            removingServer = server
                         } label: {
                             Image(systemName: "trash")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(theme.negative)
-                                .frame(width: 36, height: 36)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(session.isWorking)
@@ -195,65 +197,6 @@ struct ServerConnectView: View {
         AppHaptics.selection()
         Task {
             await session.connectServer(rawURL: urlInput, displayName: displayNameInput)
-        }
-    }
-}
-
-struct InlineStatusBanner: View {
-    enum Style {
-        case error
-        case warning
-        case notice
-    }
-
-    @Environment(\.registryTheme) private var theme
-
-    let title: String?
-    let message: String
-    let style: Style
-
-    init(title: String? = nil, message: String, style: Style) {
-        self.title = title
-        self.message = message
-        self.style = style
-    }
-
-    var body: some View {
-        let tintColor: Color = switch style {
-        case .error: theme.negative
-        case .warning: .orange
-        case .notice: Color.watchAccent
-        }
-        let iconName = switch style {
-        case .error: "exclamationmark.triangle.fill"
-        case .warning: "clock.fill"
-        case .notice: "info.circle.fill"
-        }
-
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: iconName)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(tintColor)
-                .padding(.top, 1)
-
-            VStack(alignment: .leading, spacing: 2) {
-                if let title, !title.isEmpty {
-                    Text(title)
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(.primary)
-                }
-                Text(message)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .background(tintColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(tintColor.opacity(0.28), lineWidth: 1)
         }
     }
 }

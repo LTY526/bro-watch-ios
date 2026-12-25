@@ -29,94 +29,84 @@ struct AppShell: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            NavigationStack {
-                DiscoverView(
-                    user: user,
-                    server: server,
-                    apiClient: session.apiClient,
-                    token: session.activeToken ?? ""
-                )
-                .globalShellToolbar(
-                    onOpenNotifications: { showingNotifications = true },
-                    onOpenCredits: { showingCredits = true }
-                )
-            }
-            .tag(AppShellTab.discover)
-            .tabItem {
-                Label("Discover", systemImage: "safari")
-            }
-
-            NavigationStack(path: $requestsNavigationPath) {
-                RequestsView(
-                    user: user,
-                    server: server,
-                    store: requestsStore,
-                    navigationPath: $requestsNavigationPath,
-                    deepLinkRequestID: $pendingDeepLinkRequestID
-                )
-                .globalShellToolbar(
-                    onOpenNotifications: { showingNotifications = true },
-                    onOpenCredits: { showingCredits = true }
-                )
-            }
-            .tag(AppShellTab.requests)
-            .badge(liveStore.pendingRequestCount)
-            .tabItem {
-                Label("Requests", systemImage: "tray.full")
-            }
-
-            if user.role == .admin {
+            Tab("Discover", systemImage: "safari", value: AppShellTab.discover) {
                 NavigationStack {
-                    if let downloadsStore {
-                        DownloadsView(
-                            user: user,
-                            server: server,
-                            store: downloadsStore
-                        )
-                        .globalShellToolbar(
-                            onOpenNotifications: { showingNotifications = true },
-                            onOpenCredits: { showingCredits = true }
-                        )
-                    } else {
-                        ProgressView()
-                            .tint(Color.watchAccent)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color.watchPaper.ignoresSafeArea())
-                    }
-                }
-                .tag(AppShellTab.downloads)
-                .badge(liveStore.activeDownloadCount)
-                .tabItem {
-                    Label("Downloads", systemImage: "arrow.down.circle")
-                }
-
-                NavigationStack {
-                    AdminHubView(
+                    DiscoverView(
                         user: user,
                         server: server,
-                        onOpenNotifications: { showingNotifications = true },
-                        onOpenCredits: { showingCredits = true }
+                        apiClient: session.apiClient,
+                        token: session.activeToken ?? ""
                     )
                     .globalShellToolbar(
                         onOpenNotifications: { showingNotifications = true },
                         onOpenCredits: { showingCredits = true }
                     )
                 }
-                .tag(AppShellTab.admin)
-                .tabItem {
-                    Label("Admin", systemImage: "shield.lefthalf.filled")
+            }
+
+            Tab("Requests", systemImage: "tray.full", value: AppShellTab.requests) {
+                NavigationStack(path: $requestsNavigationPath) {
+                    RequestsView(
+                        user: user,
+                        server: server,
+                        store: requestsStore,
+                        navigationPath: $requestsNavigationPath,
+                        deepLinkRequestID: $pendingDeepLinkRequestID
+                    )
+                    .globalShellToolbar(
+                        onOpenNotifications: { showingNotifications = true },
+                        onOpenCredits: { showingCredits = true }
+                    )
                 }
-            } else {
-                NavigationStack {
-                    AccountView(user: user, server: server)
+            }
+            .badge(liveStore.pendingRequestCount)
+
+            if user.role == .admin {
+                Tab("Downloads", systemImage: "arrow.down.circle", value: AppShellTab.downloads) {
+                    NavigationStack {
+                        if let downloadsStore {
+                            DownloadsView(
+                                user: user,
+                                server: server,
+                                store: downloadsStore
+                            )
+                            .globalShellToolbar(
+                                onOpenNotifications: { showingNotifications = true },
+                                onOpenCredits: { showingCredits = true }
+                            )
+                        } else {
+                            ProgressView()
+                                .tint(Color.watchAccent)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color.watchPaper.ignoresSafeArea())
+                        }
+                    }
+                }
+                .badge(liveStore.activeDownloadCount)
+
+                Tab("Admin", systemImage: "shield.lefthalf.filled", value: AppShellTab.admin) {
+                    NavigationStack {
+                        AdminHubView(
+                            user: user,
+                            server: server,
+                            onOpenNotifications: { showingNotifications = true },
+                            onOpenCredits: { showingCredits = true }
+                        )
                         .globalShellToolbar(
                             onOpenNotifications: { showingNotifications = true },
                             onOpenCredits: { showingCredits = true }
                         )
+                    }
                 }
-                .tag(AppShellTab.account)
-                .tabItem {
-                    Label("Account", systemImage: "person.crop.circle")
+            } else {
+                Tab("Account", systemImage: "person.crop.circle", value: AppShellTab.account) {
+                    NavigationStack {
+                        AccountView(user: user, server: server, isRootTab: true)
+                            .globalShellToolbar(
+                                onOpenNotifications: { showingNotifications = true },
+                                onOpenCredits: { showingCredits = true }
+                            )
+                    }
                 }
             }
         }
@@ -211,28 +201,15 @@ struct CreditPillButton: View {
     }
 
     var body: some View {
-        let tintColor: Color = isDepleted ? .red : Color.watchAccent
-
         Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: summary.unlimited ? "infinity" : "sparkles")
-                    .font(.caption.weight(.bold))
+                Image(systemName: "sparkles")
                 Text(CreditUtils.formatBalancePill(summary))
-                    .font(.caption.weight(.bold))
                     .monospacedDigit()
             }
-            .foregroundStyle(tintColor)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(tintColor.opacity(0.14), in: Capsule())
-            .overlay {
-                if isDepleted {
-                    Capsule()
-                        .strokeBorder(Color.red.opacity(0.35), lineWidth: 1)
-                }
-            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(isDepleted ? .red : Color.watchAccent)
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(summary.unlimited ? "Unlimited request credits" : "Request credits \(CreditUtils.formatBalancePill(summary))")
         .accessibilityIdentifier("toolbar.creditsButton")
     }
@@ -248,25 +225,23 @@ struct NotificationBellButton: View {
 
     var body: some View {
         Button(action: action) {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: unreadCount > 0 ? "bell.badge.fill" : "bell")
-                    .font(.body.weight(.semibold))
+            HStack(spacing: 4) {
+                Image(systemName: unreadCount > 0 ? "bell.fill" : "bell")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(unreadCount > 0 ? Color.watchAccent : Color.primary)
-                    .padding(4)
 
                 if !badgeText.isEmpty {
                     Text(badgeText)
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
                         .foregroundStyle(Color.watchOnAccent)
                         .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
+                        .padding(.vertical, 1.5)
                         .background(Color.watchAccent, in: Capsule())
-                        .offset(x: 6, y: -4)
                         .accessibilityIdentifier("toolbar.notificationsBadge")
                 }
             }
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(unreadCount > 0 ? "Notifications, \(unreadCount) unread" : "Notifications")
         .accessibilityIdentifier("toolbar.notificationsButton")
     }
@@ -306,45 +281,5 @@ extension View {
             onOpenNotifications: onOpenNotifications,
             onOpenCredits: onOpenCredits
         ))
-    }
-}
-
-// MARK: - Tab Stub Views
-
-private struct ShellStubTabView: View {
-    let title: String
-    let subtitle: String
-    let milestone: String
-    let systemImage: String
-    let identifier: String
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                EditorialCardContainer(title: title, trailing: milestone) {
-                    HStack(spacing: 14) {
-                        Image(systemName: systemImage)
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(Color.watchAccent)
-                            .frame(width: 44, height: 44)
-                            .background(Color.watchAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                        Text(subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .editorialInsetSubCard()
-                }
-                .accessibilityIdentifier(identifier)
-            }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
-        }
-        .background(Color.watchPaper.ignoresSafeArea())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
     }
 }
