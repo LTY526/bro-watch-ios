@@ -1,0 +1,89 @@
+name: bro-watch
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+  minimumXcodeGenVersion: "2.44.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    GENERATE_INFOPLIST_FILE: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: 1
+    CODE_SIGN_STYLE: Automatic
+targets:
+  bro-watch:
+    type: application
+    platform: iOS
+    sources:
+      - path: src/App
+        excludes:
+          - "**/*.md"
+          - "Info.plist"
+    info:
+      path: src/App/Info.plist
+      properties:
+        CFBundleDisplayName: "$(APP_DISPLAY_NAME)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSApplicationCategoryType: public.app-category.entertainment
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "Connect to your self-hosted bro-watch server on your local network."
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        APP_DISPLAY_NAME: bro-watch
+        PRODUCT_BUNDLE_IDENTIFIER: local.bro-watch.ios
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_MODULE_NAME: BroWatch
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+      configs:
+        Debug:
+          APP_DISPLAY_NAME: "bro-watch Debug"
+          PRODUCT_BUNDLE_IDENTIFIER: local.bro-watch.ios.debug
+  BroWatchTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - tests/BroWatchTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.bro-watch.ios.tests
+        TARGETED_DEVICE_FAMILY: "1"
+    dependencies:
+      - target: bro-watch
+  BroWatchUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - tests/BroWatchUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.bro-watch.ios.uitests
+        TARGETED_DEVICE_FAMILY: "1"
+        TEST_TARGET_NAME: bro-watch
+    dependencies:
+      - target: bro-watch
+schemes:
+  bro-watch:
+    build:
+      targets:
+        bro-watch: all
+    test:
+      environmentVariables:
+        BRO_WATCH_TEST_STORE: temporary
+      targets:
+        - name: BroWatchTests
+          parallelizable: false
+        - name: BroWatchUITests
+          parallelizable: false
+      gatherCoverageData: false

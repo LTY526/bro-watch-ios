@@ -1,0 +1,587 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		11241615491988FB1A835F3E /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC1DDD0FA21E1D1AB4FA1B31 /* Formatting.swift */; };
+		1D17217B2C2445F9D0E71885 /* FormattingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CD0E97501F76D70C14F0E02 /* FormattingTests.swift */; };
+		29434C9BA615E7379D39B657 /* AppearanceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 677C1E5C0DE07E8E31DB8B8B /* AppearanceStore.swift */; };
+		54D12DA1FC29FFBB693A9695 /* BroWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367074129DDCB9F4E5BE0131 /* BroWatchApp.swift */; };
+		59191441408AB68DB1B4D73A /* RegistryTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26EFF1B58677637ED7FA4DFD /* RegistryTheme.swift */; };
+		6D0962FA252315E68B52C28A /* ThemeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 005743ED5057FDC61099F885 /* ThemeTests.swift */; };
+		8566489957C7F54923199053 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C7CEAEA70494AEAC949CA33 /* Theme.swift */; };
+		A0AC0B56BD1252669D03AC31 /* AppearanceStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BF1DCA2D63CAA72459367AE /* AppearanceStoreTests.swift */; };
+		B426F4C630851F2E102EB9DC /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D5E23F9BF19EB5C3DA46698 /* Haptics.swift */; };
+		CC6A51F91D82929406C5F2B5 /* EditorialComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A51F21F1A092B2EB7D572221 /* EditorialComponents.swift */; };
+		DA315820A09464135D2A3C87 /* BroWatchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A81F900EF4AF51631F65447B /* BroWatchUITests.swift */; };
+		E68D935C272E98A5DC5143F0 /* RegistryButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C8DF55944309E57144F7FCA /* RegistryButtonStyle.swift */; };
+		FBD1FCF291F92F1D4DEFF453 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F8D67C45CF5271F203E94578 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		6B37AB6B103DF0575D57E900 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C366F23E5807C57D121F2881 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = FDF650AAD0827013209DB275;
+			remoteInfo = "bro-watch";
+		};
+		8CB4701BB3EF5A8B5AAFBAE0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C366F23E5807C57D121F2881 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = FDF650AAD0827013209DB275;
+			remoteInfo = "bro-watch";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		005743ED5057FDC61099F885 /* ThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeTests.swift; sourceTree = "<group>"; };
+		1BF1DCA2D63CAA72459367AE /* AppearanceStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceStoreTests.swift; sourceTree = "<group>"; };
+		1C8DF55944309E57144F7FCA /* RegistryButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegistryButtonStyle.swift; sourceTree = "<group>"; };
+		26EFF1B58677637ED7FA4DFD /* RegistryTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegistryTheme.swift; sourceTree = "<group>"; };
+		2E1F9251016F16EA0067C3FF /* BroWatchUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BroWatchUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		367074129DDCB9F4E5BE0131 /* BroWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BroWatchApp.swift; sourceTree = "<group>"; };
+		3C7CEAEA70494AEAC949CA33 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		4F53CC41673908FB4DE78DE0 /* bro-watch.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "bro-watch.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		677C1E5C0DE07E8E31DB8B8B /* AppearanceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceStore.swift; sourceTree = "<group>"; };
+		6D5E23F9BF19EB5C3DA46698 /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
+		7CD0E97501F76D70C14F0E02 /* FormattingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormattingTests.swift; sourceTree = "<group>"; };
+		A51F21F1A092B2EB7D572221 /* EditorialComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorialComponents.swift; sourceTree = "<group>"; };
+		A81F900EF4AF51631F65447B /* BroWatchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BroWatchUITests.swift; sourceTree = "<group>"; };
+		BBFD820C4140DFA86487BF96 /* BroWatchTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BroWatchTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DC1DDD0FA21E1D1AB4FA1B31 /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
+		F8D67C45CF5271F203E94578 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		009AECFA7A8416D334FFE2E9 /* BroWatchTests */ = {
+			isa = PBXGroup;
+			children = (
+				1BF1DCA2D63CAA72459367AE /* AppearanceStoreTests.swift */,
+				7CD0E97501F76D70C14F0E02 /* FormattingTests.swift */,
+				005743ED5057FDC61099F885 /* ThemeTests.swift */,
+			);
+			path = BroWatchTests;
+			sourceTree = "<group>";
+		};
+		25C56E7E0E38AB75C65CFD3F /* src */ = {
+			isa = PBXGroup;
+			children = (
+				8E6B0D0631CF3653A1BD1033 /* App */,
+			);
+			path = src;
+			sourceTree = "<group>";
+		};
+		36AA34538E018B842540A21F /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				F8D67C45CF5271F203E94578 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		38813BC4B6F8358A4C99A7F5 = {
+			isa = PBXGroup;
+			children = (
+				25C56E7E0E38AB75C65CFD3F /* src */,
+				56A1350E160FE01A212DD556 /* tests */,
+				6750EF2F611C257AF0DD2D90 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		56A1350E160FE01A212DD556 /* tests */ = {
+			isa = PBXGroup;
+			children = (
+				009AECFA7A8416D334FFE2E9 /* BroWatchTests */,
+				9270EFCE4C4CFE4A6E96B723 /* BroWatchUITests */,
+			);
+			path = tests;
+			sourceTree = "<group>";
+		};
+		6750EF2F611C257AF0DD2D90 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4F53CC41673908FB4DE78DE0 /* bro-watch.app */,
+				BBFD820C4140DFA86487BF96 /* BroWatchTests.xctest */,
+				2E1F9251016F16EA0067C3FF /* BroWatchUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		8E6B0D0631CF3653A1BD1033 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				36AA34538E018B842540A21F /* Resources */,
+				EF90EFD8A5A5A8EE92D89DAA /* Shared */,
+				367074129DDCB9F4E5BE0131 /* BroWatchApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		9270EFCE4C4CFE4A6E96B723 /* BroWatchUITests */ = {
+			isa = PBXGroup;
+			children = (
+				A81F900EF4AF51631F65447B /* BroWatchUITests.swift */,
+			);
+			path = BroWatchUITests;
+			sourceTree = "<group>";
+		};
+		EF90EFD8A5A5A8EE92D89DAA /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				677C1E5C0DE07E8E31DB8B8B /* AppearanceStore.swift */,
+				A51F21F1A092B2EB7D572221 /* EditorialComponents.swift */,
+				DC1DDD0FA21E1D1AB4FA1B31 /* Formatting.swift */,
+				6D5E23F9BF19EB5C3DA46698 /* Haptics.swift */,
+				1C8DF55944309E57144F7FCA /* RegistryButtonStyle.swift */,
+				26EFF1B58677637ED7FA4DFD /* RegistryTheme.swift */,
+				3C7CEAEA70494AEAC949CA33 /* Theme.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		29ACA397E15671E16AC92BCC /* BroWatchUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 38DE6F9590535A6F361A6C46 /* Build configuration list for PBXNativeTarget "BroWatchUITests" */;
+			buildPhases = (
+				F5CA9DA2D223569EAD12DAF9 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4BA4241372156342C1FD9E98 /* PBXTargetDependency */,
+			);
+			name = BroWatchUITests;
+			packageProductDependencies = (
+			);
+			productName = BroWatchUITests;
+			productReference = 2E1F9251016F16EA0067C3FF /* BroWatchUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		735F6B81B97B33E4E00E825E /* BroWatchTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B76E8641748E0B35D4110D25 /* Build configuration list for PBXNativeTarget "BroWatchTests" */;
+			buildPhases = (
+				5F08D41E59AE78310F1AA179 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BD94A4744AE3B994A0AB00B2 /* PBXTargetDependency */,
+			);
+			name = BroWatchTests;
+			packageProductDependencies = (
+			);
+			productName = BroWatchTests;
+			productReference = BBFD820C4140DFA86487BF96 /* BroWatchTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		FDF650AAD0827013209DB275 /* bro-watch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7ED1789F6FD3F72F6B416BFA /* Build configuration list for PBXNativeTarget "bro-watch" */;
+			buildPhases = (
+				9A0CD77EDEAB3246FC5B5998 /* Sources */,
+				AAFD2B3FE39C7FB94956B286 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "bro-watch";
+			packageProductDependencies = (
+			);
+			productName = "bro-watch";
+			productReference = 4F53CC41673908FB4DE78DE0 /* bro-watch.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C366F23E5807C57D121F2881 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					29ACA397E15671E16AC92BCC = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = FDF650AAD0827013209DB275;
+					};
+					735F6B81B97B33E4E00E825E = {
+						ProvisioningStyle = Automatic;
+					};
+					FDF650AAD0827013209DB275 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 5BE2C9A859AE0E85BCBAC7C7 /* Build configuration list for PBXProject "bro-watch" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 38813BC4B6F8358A4C99A7F5;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 6750EF2F611C257AF0DD2D90 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FDF650AAD0827013209DB275 /* bro-watch */,
+				735F6B81B97B33E4E00E825E /* BroWatchTests */,
+				29ACA397E15671E16AC92BCC /* BroWatchUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AAFD2B3FE39C7FB94956B286 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FBD1FCF291F92F1D4DEFF453 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5F08D41E59AE78310F1AA179 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A0AC0B56BD1252669D03AC31 /* AppearanceStoreTests.swift in Sources */,
+				1D17217B2C2445F9D0E71885 /* FormattingTests.swift in Sources */,
+				6D0962FA252315E68B52C28A /* ThemeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9A0CD77EDEAB3246FC5B5998 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				29434C9BA615E7379D39B657 /* AppearanceStore.swift in Sources */,
+				54D12DA1FC29FFBB693A9695 /* BroWatchApp.swift in Sources */,
+				CC6A51F91D82929406C5F2B5 /* EditorialComponents.swift in Sources */,
+				11241615491988FB1A835F3E /* Formatting.swift in Sources */,
+				B426F4C630851F2E102EB9DC /* Haptics.swift in Sources */,
+				E68D935C272E98A5DC5143F0 /* RegistryButtonStyle.swift in Sources */,
+				59191441408AB68DB1B4D73A /* RegistryTheme.swift in Sources */,
+				8566489957C7F54923199053 /* Theme.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F5CA9DA2D223569EAD12DAF9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DA315820A09464135D2A3C87 /* BroWatchUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4BA4241372156342C1FD9E98 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = FDF650AAD0827013209DB275 /* bro-watch */;
+			targetProxy = 6B37AB6B103DF0575D57E900 /* PBXContainerItemProxy */;
+		};
+		BD94A4744AE3B994A0AB00B2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = FDF650AAD0827013209DB275 /* bro-watch */;
+			targetProxy = 8CB4701BB3EF5A8B5AAFBAE0 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		107E2F5A4AE33B04315DBCA7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.bro-watch.ios.uitests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = "bro-watch";
+			};
+			name = Release;
+		};
+		1340D06182DF80E09F48079E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.bro-watch.ios.tests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/bro-watch.app/bro-watch";
+			};
+			name = Release;
+		};
+		24849FC02F6DEC0E95DF34D1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APP_DISPLAY_NAME = "bro-watch";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = src/App/Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.bro-watch.ios";
+				PRODUCT_MODULE_NAME = BroWatch;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		3134402424AAB927952394C9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		593C1A5030627C84E439CFDD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.bro-watch.ios.tests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/bro-watch.app/bro-watch";
+			};
+			name = Debug;
+		};
+		84CFC5471B4AE3F89AA23152 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APP_DISPLAY_NAME = "bro-watch Debug";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = src/App/Info.plist;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.bro-watch.ios.debug";
+				PRODUCT_MODULE_NAME = BroWatch;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		B93D283B886B1878E08D425F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.bro-watch.ios.uitests";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = "bro-watch";
+			};
+			name = Debug;
+		};
+		EE0F6C6830FAB90B73015CF2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		38DE6F9590535A6F361A6C46 /* Build configuration list for PBXNativeTarget "BroWatchUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B93D283B886B1878E08D425F /* Debug */,
+				107E2F5A4AE33B04315DBCA7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5BE2C9A859AE0E85BCBAC7C7 /* Build configuration list for PBXProject "bro-watch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3134402424AAB927952394C9 /* Debug */,
+				EE0F6C6830FAB90B73015CF2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7ED1789F6FD3F72F6B416BFA /* Build configuration list for PBXNativeTarget "bro-watch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				84CFC5471B4AE3F89AA23152 /* Debug */,
+				24849FC02F6DEC0E95DF34D1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B76E8641748E0B35D4110D25 /* Build configuration list for PBXNativeTarget "BroWatchTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				593C1A5030627C84E439CFDD /* Debug */,
+				1340D06182DF80E09F48079E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = C366F23E5807C57D121F2881 /* Project object */;
+}
