@@ -234,6 +234,24 @@ extension BroWatchAPIClient {
         )
     }
 
+    func testOpenSubtitles(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: TestOpenSubtitlesPayload = TestOpenSubtitlesPayload()
+    ) async throws -> OpenSubtitlesTestResult {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/settings/test-opensubtitles",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 25
+        )
+    }
+
     func fetchJellyfinLibraries(
         baseURL: String,
         token: String,

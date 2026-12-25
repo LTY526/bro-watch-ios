@@ -334,6 +334,102 @@ extension BroWatchAPIClient {
         )
     }
 
+    // MARK: - Subtitles (Admin)
+
+    func fetchSubtitleTargets(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        mediaType: CatalogMediaType,
+        imdbId: String
+    ) async throws -> SubtitleTargetsResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/subtitles/targets",
+            method: "GET",
+            queryItems: [
+                URLQueryItem(name: "mediaType", value: mediaType.rawValue),
+                URLQueryItem(name: "imdbId", value: imdbId),
+            ],
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 20
+        )
+    }
+
+    func searchSubtitles(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: SubtitleSearchRequestPayload
+    ) async throws -> SubtitleSearchResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/subtitles/search",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 30
+        )
+    }
+
+    func batchMatchSubtitles(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: BatchSubtitleMatchRequestPayload
+    ) async throws -> BatchSubtitleMatchResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/subtitles/batch-match",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 60
+        )
+    }
+
+    func downloadSubtitleSingle(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: DownloadSubtitleItemPayload
+    ) async throws -> DownloadSubtitleSingleResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/subtitles/download",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 30
+        )
+    }
+
+    func downloadSubtitlesBatch(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        items: [DownloadSubtitleItemPayload]
+    ) async throws -> DownloadSubtitleBatchResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/subtitles/download",
+            method: "POST",
+            body: DownloadSubtitlesBatchPayload(items: items),
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 60
+        )
+    }
+
     // MARK: - Path Segment Helper
 
     private static func encodePathSegment(_ raw: String) -> String {

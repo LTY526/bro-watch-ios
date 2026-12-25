@@ -294,6 +294,12 @@ final class DownloadsStore {
     /// Because the backend has no server-side idempotency for `/api/downloads`, this locks while in flight and never auto-retries.
     @discardableResult
     func enqueueDirectSingle(_ payload: EnqueueDownloadPayload) async throws -> DownloadDTO {
+        let response = try await enqueueDirectSingleResponse(payload)
+        return response.download
+    }
+
+    @discardableResult
+    func enqueueDirectSingleResponse(_ payload: EnqueueDownloadPayload) async throws -> DownloadResponse {
         guard !isSubmittingEnqueue else {
             throw DownloadsSubmissionError.alreadySubmitting
         }
@@ -314,13 +320,19 @@ final class DownloadsStore {
         if response.download.requestId != nil {
             liveStore?.bumpRequestsRevision()
         }
-        return response.download
+        return response
     }
 
     /// Enqueues a batch of direct downloads via `POST /api/downloads` (`{ items } -> { downloads }`).
     /// Because the backend has no server-side idempotency for `/api/downloads`, this locks while in flight and never auto-retries.
     @discardableResult
     func enqueueDirectBatch(_ items: [EnqueueDownloadPayload]) async throws -> [DownloadDTO] {
+        let response = try await enqueueDirectBatchResponse(items)
+        return response.downloads
+    }
+
+    @discardableResult
+    func enqueueDirectBatchResponse(_ items: [EnqueueDownloadPayload]) async throws -> BatchDownloadResponse {
         guard !isSubmittingEnqueue else {
             throw DownloadsSubmissionError.alreadySubmitting
         }
@@ -343,7 +355,7 @@ final class DownloadsStore {
         if response.downloads.contains(where: { $0.requestId != nil }) {
             liveStore?.bumpRequestsRevision()
         }
-        return response.downloads
+        return response
     }
 
     func recordQueuedDownloads(_ downloads: [DownloadDTO]) {

@@ -856,6 +856,216 @@ final class BroWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testAdminOpenSubtitlesSettingsAndSubtitlePickerFlows() {
+        let app = launchApp(appearance: "dark", scenario: "admin")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("admin")
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        // 1. Admin -> Server Settings -> Subtitles (OpenSubtitles): Test Connection & Save
+        app.tabBars.buttons["Admin"].tap()
+        let settingsLink = app.buttons["admin.hub.settingsLink"]
+        XCTAssertTrue(settingsLink.waitForExistence(timeout: 5))
+        settingsLink.tap()
+
+        let subtitlesLink = app.buttons["admin.settings.subtitlesLink"]
+        if !subtitlesLink.isHittable { app.swipeUp() }
+        XCTAssertTrue(subtitlesLink.waitForExistence(timeout: 5))
+        subtitlesLink.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.subtitles.root"].waitForExistence(timeout: 5))
+        let testBtn = app.buttons["admin.settings.subtitles.testButton"]
+        if !testBtn.isHittable { app.swipeUp() }
+        XCTAssertTrue(testBtn.waitForExistence(timeout: 5))
+        testBtn.tap()
+        let testResult = app.descendants(matching: .any)["admin.settings.subtitles.testResult"]
+        if !testResult.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(testResult.waitForExistence(timeout: 5))
+
+        let saveBtn = app.buttons["admin.settings.subtitles.saveButton"]
+        XCTAssertTrue(saveBtn.waitForExistence(timeout: 5))
+        saveBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.subtitles.successBanner"].waitForExistence(timeout: 5))
+
+        // 2. Discover -> Dune: Part Two -> Find Subtitles starts disabled -> Queue download with optional subtitle -> Find Subtitles enabled!
+        app.tabBars.buttons["Discover"].tap()
+        let duneCard = app.buttons["discover.card.tt15239678"]
+        XCTAssertTrue(duneCard.waitForExistence(timeout: 5))
+        duneCard.tap()
+
+        let findSubtitlesBtn = app.buttons["title.findSubtitlesButton"]
+        XCTAssertTrue(findSubtitlesBtn.waitForExistence(timeout: 5))
+        XCTAssertFalse(findSubtitlesBtn.isEnabled, "Find Subtitles must be disabled before movie is in Jellyfin or downloading")
+
+        app.buttons["title.adminDownloadButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.root"].waitForExistence(timeout: 5))
+
+        // Scroll to optional subtitles section in SourcePickerSheet, search, select candidate, and submit
+        func scrollAboveFooter(_ element: XCUIElement, footer: XCUIElement) {
+            for _ in 0..<8 {
+                if element.exists && element.isHittable && element.frame.maxY < footer.frame.minY - 8 {
+                    break
+                }
+                app.swipeUp()
+            }
+        }
+
+        let submitBtn = app.buttons["sourcePicker.submitButton"]
+        XCTAssertTrue(submitBtn.waitForExistence(timeout: 5))
+
+        let subToggle = app.buttons["sourcePicker.subtitles.toggleButton"]
+        scrollAboveFooter(subToggle, footer: submitBtn)
+        XCTAssertTrue(subToggle.waitForExistence(timeout: 5))
+        subToggle.tap()
+
+        let subSearchBtn = app.buttons["sourcePicker.subtitles.searchButton"]
+        scrollAboveFooter(subSearchBtn, footer: submitBtn)
+        XCTAssertTrue(subSearchBtn.waitForExistence(timeout: 5))
+        subSearchBtn.tap()
+
+        let subCandidate = app.buttons["sourcePicker.subtitles.candidate.55101"]
+        XCTAssertTrue(subCandidate.waitForExistence(timeout: 5))
+        scrollAboveFooter(subCandidate, footer: submitBtn)
+        subCandidate.tap()
+
+        XCTAssertTrue(submitBtn.waitForExistence(timeout: 5))
+        submitBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["title.downloadFeedbackBanner"].waitForExistence(timeout: 5))
+
+        // Find Subtitles should now be enabled after SourcePickerSheet refreshes targets!
+        let enabledPred = NSPredicate(format: "isEnabled == true")
+        expectation(for: enabledPred, evaluatedWith: findSubtitlesBtn)
+        waitForExpectations(timeout: 5)
+        findSubtitlesBtn.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["subtitlePicker.root"].waitForExistence(timeout: 5))
+        let downloadSubsBtn = app.buttons["subtitlePicker.downloadButton"]
+        XCTAssertTrue(downloadSubsBtn.waitForExistence(timeout: 5))
+        let pickerCandidate = app.buttons["subtitlePicker.candidate.55101"]
+        XCTAssertTrue(pickerCandidate.waitForExistence(timeout: 5))
+        scrollAboveFooter(pickerCandidate, footer: downloadSubsBtn)
+        pickerCandidate.tap()
+
+        XCTAssertTrue(downloadSubsBtn.isEnabled)
+        downloadSubsBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["subtitlePicker.feedbackBanner"].waitForExistence(timeout: 5))
+        app.buttons["subtitlePicker.closeButton"].tap()
+        app.terminate()
+
+        // 3. Non-admin user never sees Find Subtitles button
+        let userApp = launchApp(appearance: "light", scenario: "user")
+        let uUrl = userApp.textFields["connect.urlField"]
+        XCTAssertTrue(uUrl.waitForExistence(timeout: 5))
+        uUrl.tap()
+        uUrl.typeText("https://watch.example.com")
+        userApp.buttons["connect.submitButton"].tap()
+        let uName = userApp.textFields["login.usernameField"]
+        XCTAssertTrue(uName.waitForExistence(timeout: 5))
+        uName.tap()
+        uName.typeText("alex")
+        let uPass = userApp.secureTextFields["login.passwordField"]
+        uPass.tap()
+        uPass.typeText("password123")
+        userApp.buttons["login.submitButton"].tap()
+
+        let matrixCard = userApp.buttons["discover.card.tt0133093"]
+        XCTAssertTrue(matrixCard.waitForExistence(timeout: 5))
+        matrixCard.tap()
+        XCTAssertTrue(userApp.descendants(matching: .any)["title.heroCard"].waitForExistence(timeout: 5))
+        XCTAssertFalse(userApp.buttons["title.findSubtitlesButton"].exists)
+        userApp.terminate()
+    }
+
+    @MainActor
+    func testCaptureT06VisualVerificationScreenshots() throws {
+        guard let outputDirPath = ProcessInfo.processInfo.environment["BRO_WATCH_T06_SCREENSHOT_DIR"],
+              !outputDirPath.isEmpty else {
+            throw XCTSkip("Set TEST_RUNNER_BRO_WATCH_T06_SCREENSHOT_DIR to capture T06 screenshots.")
+        }
+
+        let outputDir = URL(fileURLWithPath: outputDirPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        func saveScreenshot(_ filename: String) throws {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            let data = XCUIScreen.main.screenshot().pngRepresentation
+            try data.write(to: outputDir.appendingPathComponent(filename), options: .atomic)
+        }
+
+        for mode in ["dark", "light"] {
+            let app = launchApp(appearance: mode, scenario: "admin")
+            let urlField = app.textFields["connect.urlField"]
+            XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+            urlField.tap()
+            urlField.typeText("https://watch.example.com")
+            app.buttons["connect.submitButton"].tap()
+            let usernameField = app.textFields["login.usernameField"]
+            XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+            usernameField.tap()
+            usernameField.typeText("admin")
+            let passwordField = app.secureTextFields["login.passwordField"]
+            passwordField.tap()
+            passwordField.typeText("password123")
+            app.buttons["login.submitButton"].tap()
+
+            // 1. Server Settings + Subtitles Settings
+            app.tabBars.buttons["Admin"].tap()
+            let settingsLink = app.buttons["admin.hub.settingsLink"]
+            XCTAssertTrue(settingsLink.waitForExistence(timeout: 5))
+            settingsLink.tap()
+            let subtitlesLink = app.buttons["admin.settings.subtitlesLink"]
+            if !subtitlesLink.isHittable { app.swipeUp() }
+            XCTAssertTrue(subtitlesLink.waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-settings-list.png")
+            subtitlesLink.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["admin.settings.subtitles.root"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-subtitles-settings.png")
+
+            // 2. Title Detail (The Matrix - in Jellyfin so Find Subtitles enabled) + Standalone SubtitlePickerSheet
+            app.tabBars.buttons["Discover"].tap()
+            let matrixCard = app.buttons["discover.card.tt0133093"]
+            XCTAssertTrue(matrixCard.waitForExistence(timeout: 5))
+            matrixCard.tap()
+            let findSubBtn = app.buttons["title.findSubtitlesButton"]
+            XCTAssertTrue(findSubBtn.waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-title-detail-subtitles.png")
+            findSubBtn.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["subtitlePicker.root"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-subtitle-picker-movie.png")
+            app.buttons["subtitlePicker.closeButton"].tap()
+
+            // 3. SourcePickerSheet with optional subtitles expanded
+            app.buttons["title.adminDownloadButton"].tap()
+            XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.root"].waitForExistence(timeout: 5))
+            let subToggle = app.buttons["sourcePicker.subtitles.toggleButton"]
+            for _ in 0..<5 where !subToggle.isHittable { app.swipeUp() }
+            if subToggle.waitForExistence(timeout: 3) {
+                subToggle.tap()
+            }
+            let subSearchBtn = app.buttons["sourcePicker.subtitles.searchButton"]
+            for _ in 0..<2 where !subSearchBtn.isHittable { app.swipeUp() }
+            if subSearchBtn.waitForExistence(timeout: 3) {
+                subSearchBtn.tap()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            }
+            try saveScreenshot("\(mode)-source-picker-subtitles.png")
+            app.terminate()
+        }
+    }
+
+    @MainActor
     func testCaptureT05VisualVerificationScreenshots() throws {
         guard let outputDirPath = ProcessInfo.processInfo.environment["BRO_WATCH_T05_SCREENSHOT_DIR"],
               !outputDirPath.isEmpty else {

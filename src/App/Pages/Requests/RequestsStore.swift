@@ -60,6 +60,7 @@ final class RequestsStore {
     private(set) var conflictBanner: String?
     private(set) var lastConflictKind: RequestConflictKind?
     private(set) var feedbackBanner: String?
+    private(set) var warningBanner: String?
     private(set) var undoAction: RequestUndoAction?
     private(set) var isMutating: Bool = false
 
@@ -337,6 +338,7 @@ final class RequestsStore {
         conflictBanner = nil
         lastConflictKind = nil
         feedbackBanner = nil
+        warningBanner = nil
         undoAction = nil
     }
 
@@ -657,6 +659,7 @@ final class RequestsStore {
         feedbackBanner = queuedCount > 0
             ? "Fulfilled request and queued \(queuedCount) download\(queuedCount == 1 ? "" : "s")."
             : "Applied request fulfillment."
+        warningBanner = SubtitlePickerUtils.formatWarningsSummary(response.subtitleWarnings)
         Task { [weak self] in
             await self?.refreshPageOne(silent: true)
         }

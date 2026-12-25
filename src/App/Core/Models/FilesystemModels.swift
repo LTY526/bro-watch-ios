@@ -234,21 +234,28 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
     let jellyfinNamingEnabled: Bool
     let jellyfinEnabled: Bool
     let libraryRoots: [DownloadLibraryRootPreset]
+    let hasOpensubtitlesApiKey: Bool
+    let subtitlePreferredLanguages: [String]
 
     init(
         cachedOnlyDefault: Bool = true,
         jellyfinNamingEnabled: Bool = true,
         jellyfinEnabled: Bool = false,
-        libraryRoots: [DownloadLibraryRootPreset] = []
+        libraryRoots: [DownloadLibraryRootPreset] = [],
+        hasOpensubtitlesApiKey: Bool = false,
+        subtitlePreferredLanguages: [String] = SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
     ) {
         self.cachedOnlyDefault = cachedOnlyDefault
         self.jellyfinNamingEnabled = jellyfinNamingEnabled
         self.jellyfinEnabled = jellyfinEnabled
         self.libraryRoots = libraryRoots
+        self.hasOpensubtitlesApiKey = hasOpensubtitlesApiKey
+        self.subtitlePreferredLanguages = subtitlePreferredLanguages
     }
 
     private enum CodingKeys: String, CodingKey {
         case cachedOnlyDefault, jellyfinNamingEnabled, jellyfinEnabled, libraryRoots
+        case hasOpensubtitlesApiKey, subtitlePreferredLanguages
     }
 
     init(from decoder: Decoder) throws {
@@ -257,6 +264,9 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
         jellyfinNamingEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .jellyfinNamingEnabled)) ?? true
         jellyfinEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .jellyfinEnabled)) ?? false
         libraryRoots = (try? container.decodeIfPresent([DownloadLibraryRootPreset].self, forKey: .libraryRoots)) ?? []
+        hasOpensubtitlesApiKey = (try? container.decodeIfPresent(Bool.self, forKey: .hasOpensubtitlesApiKey)) ?? false
+        subtitlePreferredLanguages = (try? container.decodeIfPresent([String].self, forKey: .subtitlePreferredLanguages))
+            ?? SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
     }
 }
 

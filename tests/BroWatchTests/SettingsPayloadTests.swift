@@ -413,4 +413,72 @@ final class SettingsPayloadTests: XCTestCase {
         XCTAssertNil(smtpJson["resendApiKey"])
         XCTAssertNil(smtpJson["clearResendApiKey"])
     }
+
+    // MARK: - OpenSubtitles Settings & Test Payloads
+
+    func testOpenSubtitlesLanguageValidationAndParsing() {
+        XCTAssertTrue(SettingsPayloadBuilder.isValidSubtitleLanguageCode("en"))
+        XCTAssertTrue(SettingsPayloadBuilder.isValidSubtitleLanguageCode("zh-cn"))
+        XCTAssertTrue(SettingsPayloadBuilder.isValidSubtitleLanguageCode("ZH-TW"))
+        XCTAssertTrue(SettingsPayloadBuilder.isValidSubtitleLanguageCode("pt-br"))
+        XCTAssertFalse(SettingsPayloadBuilder.isValidSubtitleLanguageCode("e"))
+        XCTAssertFalse(SettingsPayloadBuilder.isValidSubtitleLanguageCode("en/us"))
+        XCTAssertFalse(SettingsPayloadBuilder.isValidSubtitleLanguageCode("english_long_code"))
+
+        let parsed = SettingsPayloadBuilder.parseSubtitleLanguagesInput(" EN, zh-cn ; zh-tw , bad/code , en ")
+        XCTAssertEqual(parsed.valid, ["en", "zh-cn", "zh-tw"])
+        XCTAssertEqual(parsed.invalid, ["bad/code"])
+    }
+
+    func testOpenSubtitlesPayloadWriteOnlySecretsAndClearFlags() throws {
+        // Blank secrets are omitted so existing server secrets are preserved
+        let keepDraft = OpenSubtitlesDraft(
+            apiKeyInput: "   ",
+            clearApiKey: false,
+            username: "  subuser  ",
+            passwordInput: "   ",
+            clearPassword: false,
+            preferredLanguages: ["EN", "zh-cn", "en", "zh-tw"]
+        )
+        XCTAssertNil(SettingsPayloadBuilder.validateOpenSubtitlesDraft(keepDraft))
+        let keepJson = try encodeToDictionary(SettingsPayloadBuilder.buildOpenSubtitlesUpdatePayload(keepDraft))
+        XCTAssertEqual(keepJson["opensubtitlesUsername"] as? String, "subuser")
+        XCTAssertEqual(keepJson["subtitlePreferredLanguages"] as? [String], ["en", "zh-cn", "zh-tw"])
+        XCTAssertNil(keepJson["opensubtitlesApiKey"])
+        XCTAssertNil(keepJson["clearOpensubtitlesApiKey"])
+        XCTAssertNil(keepJson["opensubtitlesPassword"])
+        XCTAssertNil(keepJson["clearOpensubtitlesPassword"])
+
+        // Clear flags are mutually exclusive with raw secret values
+        let clearDraft = OpenSubtitlesDraft(
+            apiKeyInput: "ignored-key",
+            clearApiKey: true,
+            username: "   ",
+            passwordInput: "ignored-pass",
+            clearPassword: true,
+            preferredLanguages: ["en"]
+        )
+        XCTAssertNil(SettingsPayloadBuilder.validateOpenSubtitlesDraft(clearDraft))
+        let clearJson = try encodeToDictionary(SettingsPayloadBuilder.buildOpenSubtitlesUpdatePayload(clearDraft))
+        XCTAssertTrue(clearJson["opensubtitlesUsername"] is NSNull)
+        XCTAssertEqual(clearJson["clearOpensubtitlesApiKey"] as? Bool, true)
+        XCTAssertNil(clearJson["opensubtitlesApiKey"])
+        XCTAssertEqual(clearJson["clearOpensubtitlesPassword"] as? Bool, true)
+        XCTAssertNil(clearJson["opensubtitlesPassword"])
+
+        // Test payload strictly encodes candidate credentials
+        let testDraft = TestOpenSubtitlesDraft(
+            apiKeyInput: "  os_key_123  ",
+            clearApiKey: false,
+            username: "  admin  ",
+            passwordInput: "  secret  ",
+            clearPassword: false
+        )
+        let testJson = try encodeToDictionary(SettingsPayloadBuilder.buildTestOpenSubtitlesPayload(testDraft))
+        XCTAssertEqual(testJson["opensubtitlesApiKey"] as? String, "os_key_123")
+        XCTAssertEqual(testJson["opensubtitlesUsername"] as? String, "admin")
+        XCTAssertEqual(testJson["opensubtitlesPassword"] as? String, "secret")
+        XCTAssertNil(testJson["clearOpensubtitlesApiKey"])
+        XCTAssertNil(testJson["clearOpensubtitlesPassword"])
+    }
 }
