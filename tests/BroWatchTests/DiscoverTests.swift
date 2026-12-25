@@ -564,4 +564,314 @@ final class DiscoverTests: XCTestCase {
         XCTAssertTrue(calls[4].query.contains("genre=Sci-Fi"))
         XCTAssertTrue(calls[4].query.contains("skip=20"))
     }
+
+    // MARK: - Parity Fixes (H4, H5, H6, M2, M4, M6, M7, L2, L13)
+
+    func testFormatReleaseDateUsesUTCWithoutTimezoneShift() {
+        let usLocale = Locale(identifier: "en_US")
+        XCTAssertEqual(TitleCatalogUtils.formatReleaseDate("2022-02-18", locale: usLocale), "Feb 18, 2022")
+        XCTAssertEqual(TitleCatalogUtils.formatReleaseDate("2022-02-18T00:00:00.000Z", locale: usLocale), "Feb 18, 2022")
+        XCTAssertEqual(TitleCatalogUtils.formatReleaseDate("2022-02-18T00:00:00Z", locale: usLocale), "Feb 18, 2022")
+        XCTAssertEqual(TitleCatalogUtils.formatReleaseDate(nil, locale: usLocale), "TBA")
+        XCTAssertEqual(TitleCatalogUtils.formatReleaseDate("   ", locale: usLocale), "TBA")
+    }
+
+    func testImdbURLValidationAndConstruction() {
+        XCTAssertEqual(
+            TitleCatalogUtils.imdbURL(for: "tt15239678")?.absoluteString,
+            "https://www.imdb.com/title/tt15239678/"
+        )
+        XCTAssertEqual(
+            TitleCatalogUtils.imdbURL(for: "  TT0133093  ")?.absoluteString,
+            "https://www.imdb.com/title/TT0133093/"
+        )
+        XCTAssertNil(TitleCatalogUtils.imdbURL(for: "12345"))
+        XCTAssertNil(TitleCatalogUtils.imdbURL(for: "tt123abc"))
+        XCTAssertNil(TitleCatalogUtils.imdbURL(for: ""))
+    }
+
+    func testShelfEqualityDirtyCheckAndSubtitleFormatting() {
+        let a = [
+            UserCatalogShelf(id: "default-movie-top", mediaType: .movie, catalogId: .top, genre: nil, label: nil, enabled: true),
+            UserCatalogShelf(id: "default-movie-year", mediaType: .movie, catalogId: .year, genre: "current", label: "", enabled: false),
+        ]
+        let sameNormalized = [
+            UserCatalogShelf(id: "default-movie-top", mediaType: .movie, catalogId: .top, genre: " ", label: nil, enabled: true),
+            UserCatalogShelf(id: "default-movie-year", mediaType: .movie, catalogId: .year, genre: "current", label: nil, enabled: false),
+        ]
+        let toggled = CatalogShelfUtils.toggleShelfEnabled(a, id: "default-movie-year", enabled: true)
+
+        XCTAssertTrue(CatalogShelfUtils.areShelvesEqual(a, sameNormalized))
+        XCTAssertFalse(CatalogShelfUtils.areShelvesEqual(a, toggled))
+        XCTAssertFalse(CatalogShelfUtils.areShelvesEqual(a, Array(a.reversed())))
+
+        XCTAssertEqual(CatalogShelfUtils.shelfSubtitle(for: a[0]), "Popular · All Genres")
+        XCTAssertEqual(CatalogShelfUtils.shelfSubtitle(for: a[1]), "New / By Year · Current Year")
+        XCTAssertEqual(
+            CatalogShelfUtils.shelfSubtitle(
+                for: UserCatalogShelf(id: "custom-1", mediaType: .movie, catalogId: .year, genre: "2025", label: nil, enabled: true)
+            ),
+            "New / By Year · 2025"
+        )
+        XCTAssertEqual(
+            CatalogShelfUtils.shelfSubtitle(
+                for: UserCatalogShelf(id: "custom-2", mediaType: .series, catalogId: .imdbRating, genre: "Sci-Fi", label: nil, enabled: true)
+            ),
+            "Featured / Top Rated · Sci-Fi"
+        )
+    }
+
+    func testCatalogAPIClientDoesNotDoublePercentEncodePathSegments() async throws {
+        let client = makeClient()
+        let seenURLs = CatalogLockedBox<[String]>([])
+
+        CatalogStubURLProtocol.setHandler { request in
+            let url = request.url!
+            seenURLs.value.append(url.absoluteString)
+            if url.path.hasPrefix("/api/catalog/meta/") {
+                return CatalogStubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"meta":{"imdbId":"tt15239678","mediaType":"movie","title":"Test","year":"2024","posterUrl":null,"backgroundUrl":null,"overview":null,"genres":[],"imdbRating":null,"runtime":null,"status":null,"country":null,"awards":null,"cast":[],"directors":[],"writers":[]}}"#
+                )
+            }
+            return CatalogStubURLProtocol.jsonResponse(
+                url: url,
+                status: 200,
+                body: #"{"imdbId":"tt15239678","inLibrary":false,"movieAvailable":false,"episodes":[],"source":"jellyfin"}"#
+            )
+        }
+
+        _ = try await client.fetchTitleMeta(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: UUID(),
+            mediaType: .movie,
+            imdbId: "tt 123/45"
+        )
+        _ = try await client.fetchLibraryAvailability(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: UUID(),
+            imdbId: "tt 123/45"
+        )
+
+        XCTAssertEqual(seenURLs.value.count, 2)
+        XCTAssertTrue(seenURLs.value[0].hasSuffix("/api/catalog/meta/movie/tt%20123%2F45"))
+        XCTAssertFalse(seenURLs.value[0].contains("%25"))
+        XCTAssertTrue(seenURLs.value[1].hasSuffix("/api/library/availability/tt%20123%2F45"))
+        XCTAssertFalse(seenURLs.value[1].contains("%25"))
+    }
+
+    @MainActor
+    func testApplyUpdatedPreferencesReloadsPreviouslyLoadingShelvesAndResetDefaultsWorks() async throws {
+        let client = makeClient()
+        let server = ServerProfile(id: UUID(), name: "Home", baseURL: "https://watch.example.com")
+        let store = DiscoverStore(apiClient: client, server: server, token: "tok")
+
+        let shelfA = UserCatalogShelf(id: "default-movie-top", mediaType: .movie, catalogId: .top, genre: nil, label: nil, enabled: true)
+        let shelfB = UserCatalogShelf(id: "default-series-top", mediaType: .series, catalogId: .top, genre: nil, label: nil, enabled: true)
+        let firstBrowseStarted = expectation(description: "first browse started")
+        let browseCount = CatalogLockedBox<Int>(0)
+        let resetCalled = CatalogLockedBox<Bool>(false)
+
+        CatalogStubURLProtocol.setHandler { request in
+            let url = request.url!
+            let method = request.httpMethod ?? "GET"
+            if method == "GET" && url.path == "/api/catalog/preferences" {
+                return CatalogStubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"preferences":{"shelves":[{"id":"default-movie-top","mediaType":"movie","catalogId":"top","genre":null,"label":null,"enabled":true}],"isDefault":true,"updatedAt":null}}"#
+                )
+            }
+            if method == "DELETE" && url.path == "/api/catalog/preferences" {
+                resetCalled.value = true
+                return CatalogStubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"preferences":{"shelves":[{"id":"default-movie-top","mediaType":"movie","catalogId":"top","genre":null,"label":null,"enabled":true}],"isDefault":true,"updatedAt":null}}"#
+                )
+            }
+            if method == "GET" && url.path == "/api/catalog/discover/browse" {
+                browseCount.value += 1
+                let current = browseCount.value
+                if current == 1 {
+                    firstBrowseStarted.fulfill()
+                    Thread.sleep(forTimeInterval: 0.25)
+                }
+                return CatalogStubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"type":"movie","catalogId":"top","genre":null,"skip":0,"items":[{"imdbId":"tt1","mediaType":"movie","title":"Movie 1","year":"2024","posterUrl":null}],"hasMore":false}"#
+                )
+            }
+            return CatalogStubURLProtocol.jsonResponse(
+                url: url,
+                status: 200,
+                body: #"{"imdbId":"tt1","inLibrary":false,"movieAvailable":false,"episodes":[],"source":"jellyfin"}"#
+            )
+        }
+
+        let initialLoadTask = Task { await store.reloadDiscover(clearAvailabilityCache: true) }
+        await fulfillment(of: [firstBrowseStarted], timeout: 2)
+        // shelfA is currently .loading in generation 1; applying updated preferences bumps generation
+        await store.applyUpdatedPreferences(
+            UserCatalogPreferences(shelves: [shelfA, shelfB], isDefault: false, updatedAt: 100)
+        )
+        await initialLoadTask.value
+
+        XCTAssertEqual(store.shelfStates[shelfA.id]?.status, .loaded, "Previously-loading shelf must not stay stuck in .loading")
+        XCTAssertEqual(store.shelfStates[shelfB.id]?.status, .loaded)
+
+        await store.resetPreferencesToDefaults()
+        XCTAssertTrue(resetCalled.value)
+        XCTAssertEqual(store.preferences?.isDefault, true)
+    }
+
+    @MainActor
+    func testAvailabilityQueueIsBoundedTo4WorkersFIFOAndIgnoresStaleGenerations() async throws {
+        let client = makeClient()
+        let server = ServerProfile(id: UUID(), name: "Home", baseURL: "https://watch.example.com")
+        let store = DiscoverStore(apiClient: client, server: server, token: "tok")
+
+        let activeCount = CatalogLockedBox<Int>(0)
+        let peakConcurrent = CatalogLockedBox<Int>(0)
+        let startedOrder = CatalogLockedBox<[String]>([])
+
+        CatalogStubURLProtocol.setHandler { request in
+            let url = request.url!
+            if url.path.hasPrefix("/api/library/availability/") {
+                let id = url.lastPathComponent
+                startedOrder.value.append(id)
+                activeCount.value += 1
+                let current = activeCount.value
+                if current > peakConcurrent.value {
+                    peakConcurrent.value = current
+                }
+                Thread.sleep(forTimeInterval: 0.04)
+                activeCount.value -= 1
+                return CatalogStubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"imdbId":"\#(id)","inLibrary":true,"movieAvailable":true,"episodes":[],"source":"jellyfin"}"#
+                )
+            }
+            if url.path == "/api/catalog/preferences" {
+                return CatalogStubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"preferences":{"shelves":[],"isDefault":true,"updatedAt":null}}"#
+                )
+            }
+            return CatalogStubURLProtocol.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
+        }
+
+        let batch1 = (1...6).map {
+            CatalogSearchCard(imdbId: "tt000\($0)", mediaType: .movie, title: "M\($0)", year: "2024", posterUrl: nil)
+        }
+        let batch2 = (7...10).map {
+            CatalogSearchCard(imdbId: "tt000\($0)", mediaType: .movie, title: "M\($0)", year: "2024", posterUrl: nil)
+        }
+
+        // Two overlapping calls share the single 4-worker queue (never 4 * 2 = 8 concurrent)
+        store.enqueueAvailabilityHydration(for: batch1)
+        store.enqueueAvailabilityHydration(for: batch2)
+
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline && store.availabilityByImdbID.count < 10 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        XCTAssertEqual(store.availabilityByImdbID.count, 10)
+        XCTAssertLessThanOrEqual(peakConcurrent.value, DiscoverStore.maxConcurrentAvailabilityChecks)
+        XCTAssertEqual(Array(startedOrder.value.prefix(4)), ["tt0001", "tt0002", "tt0003", "tt0004"])
+
+        // Enqueue fresh items then immediately reloadDiscover(clearAvailabilityCache: true) -> stale results must be ignored
+        let staleBatch = (11...15).map {
+            CatalogSearchCard(imdbId: "tt00\($0)", mediaType: .movie, title: "Stale \($0)", year: "2024", posterUrl: nil)
+        }
+        store.enqueueAvailabilityHydration(for: staleBatch)
+        try await Task.sleep(for: .milliseconds(10))
+        await store.reloadDiscover(clearAvailabilityCache: true)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertTrue(store.availabilityByImdbID.isEmpty, "Stale availability completions must not pollute cleared generation")
+    }
+
+    @MainActor
+    func testLoadMoreForShelfCapturesErrorAndLastExecutedQueryTracksCompletedSearch() async throws {
+        let client = makeClient()
+        let server = ServerProfile(id: UUID(), name: "Home", baseURL: "https://watch.example.com")
+        let store = DiscoverStore(apiClient: client, server: server, token: "tok", searchDebounceNanoseconds: 50_000_000)
+
+        let shelf = UserCatalogShelf(id: "default-movie-top", mediaType: .movie, catalogId: .top, genre: nil, label: nil, enabled: true)
+        let loadMoreAttempts = CatalogLockedBox<Int>(0)
+
+        CatalogStubURLProtocol.setHandler { request in
+            let url = request.url!
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+            if url.path == "/api/catalog/preferences" {
+                return CatalogStubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"preferences":{"shelves":[{"id":"default-movie-top","mediaType":"movie","catalogId":"top","genre":null,"label":null,"enabled":true}],"isDefault":true,"updatedAt":null}}"#
+                )
+            }
+            if url.path == "/api/catalog/discover/browse" {
+                let skip = components.queryItems?.first(where: { $0.name == "skip" })?.value
+                if skip == nil {
+                    return CatalogStubURLProtocol.jsonResponse(
+                        url: url,
+                        status: 200,
+                        body: #"{"type":"movie","catalogId":"top","genre":null,"skip":0,"items":[{"imdbId":"tt1","mediaType":"movie","title":"First","year":"2024","posterUrl":null}],"hasMore":true}"#
+                    )
+                }
+                loadMoreAttempts.value += 1
+                if loadMoreAttempts.value == 1 {
+                    return CatalogStubURLProtocol.jsonResponse(url: url, status: 503, body: #"{"error":"Catalog temporarily unavailable"}"#)
+                }
+                return CatalogStubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"type":"movie","catalogId":"top","genre":null,"skip":1,"items":[{"imdbId":"tt2","mediaType":"movie","title":"Second","year":"2025","posterUrl":null}],"hasMore":false}"#
+                )
+            }
+            if url.path == "/api/catalog/search" {
+                return CatalogStubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"query":"emptyquery","type":"all","results":[]}"#
+                )
+            }
+            return CatalogStubURLProtocol.jsonResponse(
+                url: url,
+                status: 200,
+                body: #"{"imdbId":"tt1","inLibrary":false,"movieAvailable":false,"episodes":[],"source":"jellyfin"}"#
+            )
+        }
+
+        await store.reloadDiscover(clearAvailabilityCache: true)
+        XCTAssertEqual(store.shelfStates[shelf.id]?.items.count, 1)
+        XCTAssertEqual(store.shelfStates[shelf.id]?.hasMore, true)
+
+        // First load-more fails -> surfaces loadMoreError without clearing hasMore
+        await store.loadMoreForShelf(shelf)
+        XCTAssertEqual(store.shelfStates[shelf.id]?.loadMoreError, "Catalog temporarily unavailable")
+        XCTAssertEqual(store.shelfStates[shelf.id]?.hasMore, true)
+        XCTAssertEqual(store.shelfStates[shelf.id]?.isLoadingMore, false)
+
+        // Explicit retry succeeds -> clears loadMoreError and appends item
+        await store.loadMoreForShelf(shelf)
+        XCTAssertNil(store.shelfStates[shelf.id]?.loadMoreError)
+        XCTAssertEqual(store.shelfStates[shelf.id]?.items.map(\.imdbId), ["tt1", "tt2"])
+        XCTAssertEqual(store.shelfStates[shelf.id]?.hasMore, false)
+
+        // M7: lastExecutedQuery stays fixed even if live searchQuery edits to 1 char without executing
+        store.searchQuery = "emptyquery"
+        await store.submitSearchNow()
+        XCTAssertEqual(store.lastExecutedQuery, "emptyquery")
+        store.updateSearchQuery("e")
+        XCTAssertEqual(store.trimmedSearchQuery, "e")
+        XCTAssertEqual(store.lastExecutedQuery, "emptyquery")
+    }
 }

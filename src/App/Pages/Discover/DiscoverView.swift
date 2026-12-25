@@ -7,8 +7,13 @@ struct TitleRouteTarget: Hashable, Sendable {
     let posterUrl: String?
 }
 
+struct DiscoverShelfRoute: Hashable, Sendable {
+    let shelf: UserCatalogShelf
+}
+
 struct DiscoverView: View {
     @Environment(AuthSessionStore.self) private var session
+    @Environment(LiveSessionStore.self) private var liveStore
     @Environment(\.registryTheme) private var theme
 
     let user: AuthUser
@@ -74,8 +79,15 @@ struct DiscoverView: View {
                 } label: {
                     Label("Customize", systemImage: "slider.horizontal.3")
                 }
+                .disabled(store.isLoadingPreferences || store.preferences == nil)
                 .accessibilityIdentifier("discover.customizeButton")
             }
+        }
+        .navigationDestination(for: DiscoverShelfRoute.self) { route in
+            DiscoverShelfGridView(
+                shelf: route.shelf,
+                store: store
+            )
         }
         .navigationDestination(for: TitleRouteTarget.self) { target in
             TitleDetailView(
@@ -190,15 +202,32 @@ struct DiscoverView: View {
         } else if store.enabledShelves.isEmpty {
             EditorialCardContainer(title: "No Shelves Enabled") {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Enable one or more catalog shelves to browse movies and TV series here.")
+                    Text("Enable one or more catalog shelves to browse movies and TV series here, or restore the default shelves.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    Button {
-                        showingCustomizeSheet = true
-                    } label: {
-                        Label("Customize Shelves", systemImage: "slider.horizontal.3")
+                    HStack(spacing: 10) {
+                        Button {
+                            showingCustomizeSheet = true
+                        } label: {
+                            Label("Customize Shelves", systemImage: "slider.horizontal.3")
+                        }
+                        .buttonStyle(.registry)
+                        .disabled(store.isLoadingPreferences || store.preferences == nil || store.isResettingPreferences)
+
+                        Button {
+                            Task { await store.resetPreferencesToDefaults() }
+                        } label: {
+                            if store.isResettingPreferences {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Label("Restore Default Shelves", systemImage: "arrow.counterclockwise")
+                            }
+                        }
+                        .buttonStyle(.registryOutline)
+                        .disabled(store.isResettingPreferences)
+                        .accessibilityIdentifier("discover.restoreDefaultsButton")
                     }
-                    .buttonStyle(.registry)
                 }
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
@@ -236,8 +265,6 @@ struct DiscoverView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
-                Spacer()
-
                 Text(shelf.mediaType.pluralDisplayName)
                     .font(.caption2.weight(.bold))
                     .textCase(.uppercase)
@@ -245,6 +272,22 @@ struct DiscoverView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(Color.watchAccent.opacity(0.12), in: Capsule())
+
+                Spacer()
+
+                NavigationLink(value: DiscoverShelfRoute(shelf: shelf)) {
+                    HStack(spacing: 3) {
+                        Text("See all")
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.watchAccent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("discover.seeAll.\(shelf.id)")
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
 
@@ -299,6 +342,7 @@ struct DiscoverView: View {
                                     DiscoverPosterCardView(
                                         card: card,
                                         inLibrary: store.isCardInLibrary(card),
+                                        isRequested: liveStore.isImdbRequested(card.imdbId),
                                         width: 126
                                     )
                                 }
@@ -307,7 +351,7 @@ struct DiscoverView: View {
                             }
 
                             if state.hasMore {
-                                loadMoreCard(for: shelf, isLoading: state.isLoadingMore)
+                                loadMoreCard(for: shelf, state: state)
                             }
                         }
                         .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
@@ -315,17 +359,33 @@ struct DiscoverView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("discover.shelf.\(shelf.id)")
     }
 
-    private func loadMoreCard(for shelf: UserCatalogShelf, isLoading: Bool) -> some View {
+    private func loadMoreCard(for shelf: UserCatalogShelf, state: ShelfRuntimeState) -> some View {
         Button {
             Task { await store.loadMoreForShelf(shelf) }
         } label: {
             VStack(spacing: 8) {
-                if isLoading {
+                if state.isLoadingMore {
                     ProgressView()
                         .tint(Color.watchAccent)
+                } else if let error = state.loadMoreError {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.orange)
+                    Text("Failed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(error)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                    Text("Tap to Retry")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Color.watchAccent)
                 } else {
                     Image(systemName: "plus.circle.fill")
                         .font(.title2)
@@ -335,21 +395,27 @@ struct DiscoverView: View {
                         .foregroundStyle(.primary)
                 }
             }
+            .padding(8)
             .frame(width: 112, height: 189)
             .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                    .stroke(
+                        state.loadMoreError != nil ? Color.orange.opacity(0.45) : Color.primary.opacity(0.08),
+                        lineWidth: 1
+                    )
             )
         }
         .buttonStyle(.plain)
-        .disabled(isLoading)
+        .disabled(state.isLoadingMore)
         .onAppear {
-            if !isLoading {
+            if !state.isLoadingMore && state.loadMoreError == nil {
                 Task { await store.loadMoreForShelf(shelf) }
             }
         }
-        .accessibilityIdentifier("discover.loadMore.\(shelf.id)")
+        .accessibilityIdentifier(
+            state.loadMoreError != nil ? "discover.loadMoreRetry.\(shelf.id)" : "discover.loadMore.\(shelf.id)"
+        )
     }
 
     private var shelfLoadingSkeleton: some View {
@@ -401,8 +467,9 @@ struct DiscoverView: View {
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .accessibilityIdentifier("discover.searchError")
         } else if store.hasExecutedSearch && store.searchResults.isEmpty {
+            let queryText = store.lastExecutedQuery.isEmpty ? store.trimmedSearchQuery : store.lastExecutedQuery
             EditorialCardContainer(title: "No Results") {
-                Text("No \(store.typeFilter == .all ? "movies or series" : store.typeFilter.displayLabel.lowercased()) matched \"\(store.trimmedSearchQuery)\".")
+                Text("No \(store.typeFilter == .all ? "movies or series" : store.typeFilter.displayLabel.lowercased()) matched \"\(queryText)\".")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -433,6 +500,7 @@ struct DiscoverView: View {
                             DiscoverPosterCardView(
                                 card: card,
                                 inLibrary: store.isCardInLibrary(card),
+                                isRequested: liveStore.isImdbRequested(card.imdbId),
                                 width: nil
                             )
                         }
@@ -452,12 +520,175 @@ struct DiscoverView: View {
     }
 }
 
+// MARK: - Expanded "See All" Shelf Grid View
+
+struct DiscoverShelfGridView: View {
+    @Environment(LiveSessionStore.self) private var liveStore
+
+    let shelf: UserCatalogShelf
+    let store: DiscoverStore
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 110, maximum: 140), spacing: 12, alignment: .top),
+    ]
+
+    private var state: ShelfRuntimeState {
+        store.shelfStates[shelf.id] ?? ShelfRuntimeState()
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                HStack(spacing: 8) {
+                    Text(shelf.mediaType.pluralDisplayName)
+                        .font(.caption2.weight(.bold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(Color.watchAccent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.watchAccent.opacity(0.12), in: Capsule())
+
+                    if !state.items.isEmpty {
+                        Text("Showing \(state.items.count) title\(state.items.count == 1 ? "" : "s")")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                }
+
+                switch state.status {
+                case .idle, .loading:
+                    LazyVGrid(columns: columns, spacing: 16) {
+                        ForEach(0..<9, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.watchCard)
+                                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                                .redacted(reason: .placeholder)
+                        }
+                    }
+
+                case .error(let message):
+                    EditorialCardContainer(title: "Unable to Load Catalog") {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(message)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Button("Retry") {
+                                Task { await store.retryShelf(shelf) }
+                            }
+                            .buttonStyle(.registry)
+                        }
+                    }
+
+                case .loaded:
+                    if state.items.isEmpty {
+                        EditorialCardContainer(title: "No Titles Found") {
+                            Text("No titles returned for this catalog right now.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        LazyVGrid(columns: columns, spacing: 16) {
+                            ForEach(state.items) { card in
+                                NavigationLink(value: TitleRouteTarget(
+                                    mediaType: card.mediaType,
+                                    imdbId: card.imdbId,
+                                    title: card.title,
+                                    posterUrl: card.posterUrl
+                                )) {
+                                    DiscoverPosterCardView(
+                                        card: card,
+                                        inLibrary: store.isCardInLibrary(card),
+                                        isRequested: liveStore.isImdbRequested(card.imdbId),
+                                        width: nil
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("discover.seeAll.card.\(card.imdbId)")
+                            }
+                        }
+
+                        if let loadMoreError = state.loadMoreError {
+                            HStack(spacing: 12) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                Text(loadMoreError)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                Spacer()
+                                Button("Retry") {
+                                    Task { await store.loadMoreForShelf(shelf) }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(.registryOutline)
+                                .controlSize(.small)
+                            }
+                            .padding(12)
+                            .registrySurface()
+                            .accessibilityIdentifier("discover.seeAll.loadMoreError")
+                        }
+
+                        if state.hasMore {
+                            Button {
+                                Task { await store.loadMoreForShelf(shelf) }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if state.isLoadingMore {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    }
+                                    Text(state.isLoadingMore ? "Loading more…" : "Load more titles")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.registryOutline)
+                            .disabled(state.isLoadingMore)
+                            .accessibilityIdentifier("discover.seeAll.loadMoreButton")
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+        }
+        .background(Color.watchPaper.ignoresSafeArea())
+        .navigationTitle(store.shelfTitle(for: shelf))
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable {
+            await store.retryShelf(shelf)
+        }
+        .task(id: shelf.id) {
+            if state.status == .idle {
+                await store.retryShelf(shelf)
+            } else if state.status == .loaded && !state.items.isEmpty {
+                store.enqueueAvailabilityHydration(for: state.items)
+            }
+        }
+        .accessibilityIdentifier("discover.seeAll.view")
+    }
+}
+
 // MARK: - Reusable Poster Card
 
 struct DiscoverPosterCardView: View {
     let card: CatalogSearchCard
     let inLibrary: Bool
+    let isRequested: Bool
     let width: CGFloat?
+
+    init(
+        card: CatalogSearchCard,
+        inLibrary: Bool,
+        isRequested: Bool = false,
+        width: CGFloat?
+    ) {
+        self.card = card
+        self.inLibrary = inLibrary
+        self.isRequested = isRequested
+        self.width = width
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -482,6 +713,15 @@ struct DiscoverPosterCardView: View {
                         .background(Color.green.opacity(0.88), in: Capsule())
                         .padding(6)
                         .accessibilityIdentifier("discover.inLibraryBadge.\(card.imdbId)")
+                } else if isRequested {
+                    Text("Requested")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.watchOnAccent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.watchAccent.opacity(0.92), in: Capsule())
+                        .padding(6)
+                        .accessibilityIdentifier("discover.requestedBadge.\(card.imdbId)")
                 }
             }
 

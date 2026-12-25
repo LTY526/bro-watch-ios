@@ -15,6 +15,7 @@ struct ShelfRuntimeState: Equatable, Sendable {
     var nextSkip: Int = 0
     var hasMore: Bool = false
     var isLoadingMore: Bool = false
+    var loadMoreError: String? = nil
 }
 
 @MainActor
@@ -32,15 +33,21 @@ final class DiscoverStore {
     // Preferences & Discover Shelves
     private(set) var preferences: UserCatalogPreferences?
     private(set) var isLoadingPreferences: Bool = false
+    private(set) var isResettingPreferences: Bool = false
     private(set) var preferencesError: String?
     private(set) var shelfStates: [String: ShelfRuntimeState] = [:]
 
-    // Session-scoped Jellyfin Availability cache keyed by lowercased IMDb ID
+    // Session-scoped Jellyfin Availability cache & bounded 4-worker FIFO queue keyed by lowercased IMDb ID
     private(set) var availabilityByImdbID: [String: LibraryAvailabilityResult] = [:]
-    @ObservationIgnored private var inFlightAvailabilityIDs: Set<String> = []
+    @ObservationIgnored private var availabilityGeneration: Int = 0
+    @ObservationIgnored private var availabilityQueue: [String] = []
+    @ObservationIgnored private var queuedAvailabilityKeys: Set<String> = []
+    @ObservationIgnored private var inFlightAvailabilityKeys: Set<String> = []
+    @ObservationIgnored private var availabilityWorkerTasks: [UUID: Task<Void, Never>] = [:]
 
     // Persistent Search State
     var searchQuery: String = ""
+    private(set) var lastExecutedQuery: String = ""
     private(set) var typeFilter: CatalogSearchType = .all
     private(set) var activePerson: String?
     private(set) var searchResults: [CatalogSearchCard] = []
@@ -52,7 +59,6 @@ final class DiscoverStore {
     @ObservationIgnored private var searchGeneration: Int = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var discoverGeneration: Int = 0
-    @ObservationIgnored private var availabilityTask: Task<Void, Never>?
 
     init(
         apiClient: BroWatchAPIClient,
@@ -111,8 +117,7 @@ final class DiscoverStore {
         isLoadingPreferences = true
         preferencesError = nil
         if clearAvailabilityCache {
-            availabilityByImdbID.removeAll()
-            inFlightAvailabilityIDs.removeAll()
+            cancelAndClearAvailabilityChecks(clearCache: true)
         }
 
         do {
@@ -132,14 +137,56 @@ final class DiscoverStore {
         }
     }
 
+    func resetPreferencesToDefaults() async {
+        guard !isResettingPreferences else { return }
+        isResettingPreferences = true
+        preferencesError = nil
+        defer { isResettingPreferences = false }
+
+        do {
+            let response = try await apiClient.resetCatalogPreferences(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id
+            )
+            await applyUpdatedPreferences(response.preferences)
+        } catch {
+            preferencesError = error.localizedDescription
+        }
+    }
+
     func applyUpdatedPreferences(_ updated: UserCatalogPreferences) async {
+        let previousByID = Dictionary(
+            uniqueKeysWithValues: (preferences?.shelves ?? []).map { ($0.id, $0) }
+        )
         discoverGeneration += 1
         let gen = discoverGeneration
         preferences = updated
         preferencesError = nil
 
         let validIDs = Set(updated.shelves.map(\.id))
-        shelfStates = shelfStates.filter { validIDs.contains($0.key) }
+        var nextStates = shelfStates.filter { validIDs.contains($0.key) }
+        for shelf in updated.shelves {
+            if let prior = previousByID[shelf.id] {
+                let priorKey = CatalogShelfUtils.shelfQueryKey(
+                    mediaType: prior.mediaType,
+                    catalogId: prior.catalogId,
+                    genre: prior.genre
+                )
+                let nextKey = CatalogShelfUtils.shelfQueryKey(
+                    mediaType: shelf.mediaType,
+                    catalogId: shelf.catalogId,
+                    genre: shelf.genre
+                )
+                if priorKey != nextKey {
+                    nextStates.removeValue(forKey: shelf.id)
+                }
+            }
+            if nextStates[shelf.id]?.status == .loading {
+                nextStates[shelf.id] = ShelfRuntimeState(status: .idle)
+            }
+        }
+        shelfStates = nextStates
         await loadEnabledShelves(generation: gen, forceReload: false)
     }
 
@@ -150,7 +197,7 @@ final class DiscoverStore {
         var toFetch: [UserCatalogShelf] = []
         for shelf in targets {
             let existing = shelfStates[shelf.id]
-            if forceReload || existing == nil || existing?.status == .idle {
+            if forceReload || existing == nil || existing?.status == .idle || existing?.status == .loading {
                 shelfStates[shelf.id] = ShelfRuntimeState(status: .loading)
                 toFetch.append(shelf)
             } else if case .error = existing?.status {
@@ -204,9 +251,12 @@ final class DiscoverStore {
                         resolvedGenre: response.genre,
                         nextSkip: response.skip + response.items.count,
                         hasMore: response.hasMore && !response.items.isEmpty,
-                        isLoadingMore: false
+                        isLoadingMore: false,
+                        loadMoreError: nil
                     )
-                    scheduleAvailabilityCheck(for: merged.items)
+                    enqueueAvailabilityHydration(
+                        for: Array(merged.items.prefix(CatalogShelfUtils.discoverShelfPreviewLimit))
+                    )
                 case .failure(let error):
                     shelfStates[shelfID] = ShelfRuntimeState(
                         status: .error(error.localizedDescription),
@@ -214,7 +264,8 @@ final class DiscoverStore {
                         resolvedGenre: nil,
                         nextSkip: 0,
                         hasMore: false,
-                        isLoadingMore: false
+                        isLoadingMore: false,
+                        loadMoreError: nil
                     )
                 }
 
@@ -263,9 +314,12 @@ final class DiscoverStore {
                 resolvedGenre: response.genre,
                 nextSkip: response.skip + response.items.count,
                 hasMore: response.hasMore && !response.items.isEmpty,
-                isLoadingMore: false
+                isLoadingMore: false,
+                loadMoreError: nil
             )
-            scheduleAvailabilityCheck(for: merged.items)
+            enqueueAvailabilityHydration(
+                for: Array(merged.items.prefix(CatalogShelfUtils.discoverShelfPreviewLimit))
+            )
         } catch {
             guard gen == discoverGeneration else { return }
             shelfStates[shelf.id] = ShelfRuntimeState(status: .error(error.localizedDescription))
@@ -281,6 +335,7 @@ final class DiscoverStore {
         }
         let gen = discoverGeneration
         current.isLoadingMore = true
+        current.loadMoreError = nil
         shelfStates[shelf.id] = current
 
         let skip = max(current.nextSkip, current.items.count)
@@ -295,17 +350,22 @@ final class DiscoverStore {
                 skip: skip
             )
             guard gen == discoverGeneration, var latest = shelfStates[shelf.id] else { return }
+            let previousCount = latest.items.count
             let merged = CatalogShelfUtils.mergeBrowseItems(existing: latest.items, incoming: response.items)
             latest.items = merged.items
             latest.resolvedGenre = response.genre ?? latest.resolvedGenre
             latest.nextSkip = skip + response.items.count
             latest.hasMore = response.hasMore && merged.addedCount > 0
             latest.isLoadingMore = false
+            latest.loadMoreError = nil
             shelfStates[shelf.id] = latest
-            scheduleAvailabilityCheck(for: response.items)
+            if merged.items.count > previousCount {
+                enqueueAvailabilityHydration(for: Array(merged.items[previousCount...]))
+            }
         } catch {
             guard gen == discoverGeneration, var latest = shelfStates[shelf.id] else { return }
             latest.isLoadingMore = false
+            latest.loadMoreError = error.localizedDescription
             shelfStates[shelf.id] = latest
         }
     }
@@ -386,6 +446,7 @@ final class DiscoverStore {
         searchTask?.cancel()
         searchTask = nil
         searchGeneration += 1
+        lastExecutedQuery = ""
         searchResults = []
         isSearching = false
         hasExecutedSearch = false
@@ -423,89 +484,117 @@ final class DiscoverStore {
                 type: type
             )
             guard !Task.isCancelled, gen == searchGeneration else { return }
+            lastExecutedQuery = query
             searchResults = response.results
             hasExecutedSearch = true
             isSearching = false
             searchError = nil
-            scheduleAvailabilityCheck(for: response.results)
+            enqueueAvailabilityHydration(for: response.results)
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled, gen == searchGeneration else { return }
+            lastExecutedQuery = query
             isSearching = false
             hasExecutedSearch = true
             searchError = error.localizedDescription
         }
     }
 
-    // MARK: - Bounded Session-Cached Jellyfin Availability Checks
+    // MARK: - Bounded 4-Worker FIFO Jellyfin Availability Queue
 
-    private func scheduleAvailabilityCheck(for cards: [CatalogSearchCard]) {
-        var missingIDs: [String] = []
-        var seen = Set<String>()
+    func enqueueAvailabilityHydration(for cards: [CatalogSearchCard]) {
         for card in cards {
-            let key = card.imdbId.lowercased()
+            let trimmed = card.imdbId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = trimmed.lowercased()
             guard !key.isEmpty,
-                  seen.insert(key).inserted,
                   availabilityByImdbID[key] == nil,
-                  !inFlightAvailabilityIDs.contains(key) else {
+                  !queuedAvailabilityKeys.contains(key),
+                  !inFlightAvailabilityKeys.contains(key) else {
                 continue
             }
-            inFlightAvailabilityIDs.insert(key)
-            missingIDs.append(card.imdbId)
+            queuedAvailabilityKeys.insert(key)
+            availabilityQueue.append(trimmed)
         }
+        pumpAvailabilityQueue()
+    }
 
-        guard !missingIDs.isEmpty else { return }
+    private func cancelAndClearAvailabilityChecks(clearCache: Bool) {
+        availabilityGeneration += 1
+        for task in availabilityWorkerTasks.values {
+            task.cancel()
+        }
+        availabilityWorkerTasks.removeAll()
+        availabilityQueue.removeAll()
+        queuedAvailabilityKeys.removeAll()
+        inFlightAvailabilityKeys.removeAll()
+        if clearCache {
+            availabilityByImdbID.removeAll()
+        }
+    }
 
-        let apiClient = self.apiClient
-        let baseURL = self.server.baseURL
-        let serverID = self.server.id
-        let token = self.token
-        let gen = self.discoverGeneration
+    private func pumpAvailabilityQueue() {
+        while availabilityWorkerTasks.count < Self.maxConcurrentAvailabilityChecks,
+              !availabilityQueue.isEmpty {
+            let workerID = UUID()
+            let workerGen = availabilityGeneration
+            let task = Task<Void, Never> { [weak self] in
+                guard let self else { return }
+                await self.runAvailabilityWorker(workerID: workerID, generation: workerGen)
+            }
+            availabilityWorkerTasks[workerID] = task
+        }
+    }
 
-        Task { [weak self] in
-            var nextIdx = 0
-            await withTaskGroup(of: (String, LibraryAvailabilityResult?).self) { group in
-                let initial = min(Self.maxConcurrentAvailabilityChecks, missingIDs.count)
-                for _ in 0..<initial {
-                    let imdbId = missingIDs[nextIdx]
-                    nextIdx += 1
-                    group.addTask {
-                        let result = try? await apiClient.fetchLibraryAvailability(
-                            baseURL: baseURL,
-                            token: token,
-                            serverID: serverID,
-                            imdbId: imdbId
-                        )
-                        return (imdbId, result)
-                    }
-                }
-
-                while let (imdbId, result) = await group.next() {
-                    await MainActor.run {
-                        guard let self else { return }
-                        let key = imdbId.lowercased()
-                        self.inFlightAvailabilityIDs.remove(key)
-                        if gen == self.discoverGeneration, let result {
-                            self.availabilityByImdbID[key] = result
-                        }
-                    }
-
-                    if nextIdx < missingIDs.count {
-                        let imdbId = missingIDs[nextIdx]
-                        nextIdx += 1
-                        group.addTask {
-                            let result = try? await apiClient.fetchLibraryAvailability(
-                                baseURL: baseURL,
-                                token: token,
-                                serverID: serverID,
-                                imdbId: imdbId
-                            )
-                            return (imdbId, result)
-                        }
-                    }
+    private func runAvailabilityWorker(workerID: UUID, generation workerGen: Int) async {
+        defer {
+            if workerGen == availabilityGeneration {
+                availabilityWorkerTasks.removeValue(forKey: workerID)
+                if !availabilityQueue.isEmpty {
+                    pumpAvailabilityQueue()
                 }
             }
         }
+
+        while !Task.isCancelled && workerGen == availabilityGeneration {
+            guard let imdbId = popNextAvailabilityID() else {
+                return
+            }
+            let key = imdbId.lowercased()
+            inFlightAvailabilityKeys.insert(key)
+
+            let apiClient = self.apiClient
+            let baseURL = self.server.baseURL
+            let serverID = self.server.id
+            let token = self.token
+
+            let result = try? await apiClient.fetchLibraryAvailability(
+                baseURL: baseURL,
+                token: token,
+                serverID: serverID,
+                imdbId: imdbId
+            )
+
+            guard !Task.isCancelled && workerGen == availabilityGeneration else {
+                return
+            }
+            inFlightAvailabilityKeys.remove(key)
+            if let result {
+                availabilityByImdbID[key] = result
+            }
+        }
+    }
+
+    private func popNextAvailabilityID() -> String? {
+        while !availabilityQueue.isEmpty {
+            let next = availabilityQueue.removeFirst()
+            let key = next.lowercased()
+            queuedAvailabilityKeys.remove(key)
+            if availabilityByImdbID[key] != nil || inFlightAvailabilityKeys.contains(key) {
+                continue
+            }
+            return next
+        }
+        return nil
     }
 }

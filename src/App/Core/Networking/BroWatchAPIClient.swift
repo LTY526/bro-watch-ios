@@ -466,7 +466,8 @@ actor BroWatchAPIClient {
         requiresAuth: Bool = true,
         notifySessionExpired: Bool = true,
         idempotencyKey: String? = nil,
-        timeout: TimeInterval = standardTimeout
+        timeout: TimeInterval = standardTimeout,
+        isPathPercentEncoded: Bool = false
     ) async throws -> Response {
         let urlRequest = try buildRequest(
             baseURL: baseURL,
@@ -476,7 +477,8 @@ actor BroWatchAPIClient {
             body: body,
             token: token,
             idempotencyKey: idempotencyKey,
-            timeout: timeout
+            timeout: timeout,
+            isPathPercentEncoded: isPathPercentEncoded
         )
 
         let (data, httpResponse) = try await performDataTask(urlRequest)
@@ -574,13 +576,18 @@ actor BroWatchAPIClient {
         body: (any Encodable & Sendable)?,
         token: String?,
         idempotencyKey: String?,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        isPathPercentEncoded: Bool = false
     ) throws -> URLRequest {
         let normalizedPath = path.hasPrefix("/") ? path : "/\(path)"
         guard var components = URLComponents(string: baseURL) else {
             throw APIError.invalidURL(URLNormalizationError.invalidURL.localizedDescription)
         }
-        components.path = normalizedPath
+        if isPathPercentEncoded {
+            components.percentEncodedPath = normalizedPath
+        } else {
+            components.path = normalizedPath
+        }
         if !queryItems.isEmpty {
             components.queryItems = queryItems
         }

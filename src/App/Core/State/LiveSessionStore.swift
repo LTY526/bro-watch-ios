@@ -84,6 +84,9 @@ final class LiveSessionStore {
     private(set) var recentReadEvents: [NotificationReadEventRecord] = []
 
     private(set) var pendingRequestCount: Int = 0
+    private(set) var trackedRequests: [RequestDTO] = []
+    private(set) var requestedImdbIDs: Set<String> = []
+    private(set) var activeMovieRequestImdbIDs: Set<String> = []
     private(set) var activeDownloadCount: Int = 0
     private(set) var requestsRevision: Int = 0
     private(set) var downloadsRevision: Int = 0
@@ -169,6 +172,9 @@ final class LiveSessionStore {
             notificationsError = nil
             recentReadEvents = []
             pendingRequestCount = 0
+            trackedRequests = []
+            requestedImdbIDs = []
+            activeMovieRequestImdbIDs = []
             activeDownloadCount = 0
             sliceHandlers.removeAll()
             reconnectRefreshers.removeAll()
@@ -247,6 +253,57 @@ final class LiveSessionStore {
         pendingRequestCount = max(0, count)
     }
 
+    func isImdbRequested(_ imdbId: String) -> Bool {
+        let key = imdbId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return false }
+        return requestedImdbIDs.contains(key)
+    }
+
+    func hasActiveMovieRequest(imdbId: String) -> Bool {
+        let key = imdbId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return false }
+        return activeMovieRequestImdbIDs.contains(key)
+    }
+
+    func upsertTrackedRequest(_ request: RequestDTO) {
+        if let idx = trackedRequests.firstIndex(where: { $0.id == request.id }) {
+            trackedRequests[idx] = request
+        } else {
+            trackedRequests.insert(request, at: 0)
+        }
+        recomputeTrackedRequestImdbSets()
+    }
+
+    func recordCreatedRequest(_ created: CreatedRequestSummaryDTO) {
+        let status = RequestStatus(rawValue: created.status)
+        let key = created.imdbId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return }
+        if status != .cancelled && status != .declined {
+            requestedImdbIDs.insert(key)
+        }
+        if created.mediaType == .movie && (status == .pending || status == .downloading || status == .partial) {
+            activeMovieRequestImdbIDs.insert(key)
+        }
+        schedulePendingRequestsRefresh()
+    }
+
+    private func recomputeTrackedRequestImdbSets() {
+        var requested = Set<String>()
+        var activeMovies = Set<String>()
+        for req in trackedRequests {
+            let key = req.imdbId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !key.isEmpty else { continue }
+            if req.status != .cancelled && req.status != .declined {
+                requested.insert(key)
+            }
+            if req.mediaType == .movie && (req.status == .pending || req.status == .downloading || req.status == .partial) {
+                activeMovies.insert(key)
+            }
+        }
+        requestedImdbIDs = requested
+        activeMovieRequestImdbIDs = activeMovies
+    }
+
     func setActiveDownloadCount(_ count: Int) {
         activeDownloadCount = max(0, count)
     }
@@ -300,12 +357,15 @@ final class LiveSessionStore {
                 baseURL: context.server.baseURL,
                 token: context.token,
                 serverID: context.server.id,
-                page: 1,
-                pageSize: 1
+                limit: 200
             )
             guard gen == generation else { return }
+            trackedRequests = response.requests
+            recomputeTrackedRequestImdbSets()
             if let pending = response.statusCounts?.pending {
                 pendingRequestCount = max(0, pending)
+            } else {
+                pendingRequestCount = response.requests.filter { $0.status == .pending }.count
             }
         } catch {
             // Retain last known count on transient failure.

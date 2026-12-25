@@ -47,12 +47,20 @@ final class RequestsStore {
     private(set) var feedbackBanner: String?
     private(set) var isMutating: Bool = false
 
+    private struct SessionIdentity: Equatable {
+        let userID: Int
+        let role: UserRole
+        let serverID: UUID
+    }
+
     @ObservationIgnored private var context: SessionContext?
+    @ObservationIgnored private var lastAttachedIdentity: SessionIdentity?
     @ObservationIgnored private weak var liveStore: LiveSessionStore?
     @ObservationIgnored private var sliceHandlerID: UUID?
     @ObservationIgnored private var reconnectRefresherID: UUID?
     @ObservationIgnored private var listGeneration: Int = 0
     @ObservationIgnored private var detailGeneration: Int = 0
+    @ObservationIgnored private var recentlyResolvedDeepLinkID: Int?
     @ObservationIgnored private var hasLoadedOnce: Bool = false
     @ObservationIgnored private var idempotencyTracker = RequestMutationIdempotencyTracker()
     @ObservationIgnored private var lifecycleRefreshTask: Task<Void, Never>?
@@ -92,18 +100,22 @@ final class RequestsStore {
             return
         }
 
+        let previousContext = context
+        let nextIdentity = SessionIdentity(userID: user.id, role: user.role, serverID: server.id)
+        let previousIdentity = previousContext.map {
+            SessionIdentity(userID: $0.user.id, role: $0.user.role, serverID: $0.server.id)
+        } ?? lastAttachedIdentity
+
         if let existingLive = self.liveStore {
             detach(from: existingLive)
         }
 
-        let switchedIdentity = context?.user.id != user.id
-            || context?.user.role != user.role
-            || context?.server.id != server.id
-
+        let switchedIdentity = previousIdentity != nil && previousIdentity != nextIdentity
         if switchedIdentity {
             resetState()
         }
 
+        lastAttachedIdentity = nextIdentity
         context = next
         self.liveStore = liveStore
         lastHandledRequestsRevision = liveStore.requestsRevision
@@ -158,9 +170,9 @@ final class RequestsStore {
         await fetchPage(1, replace: true, silent: false, expectedGeneration: listGeneration)
     }
 
-    func refreshPageOne(silent: Bool = false) async {
+    func refreshPageOne(replace: Bool = false, silent: Bool = false) async {
         listGeneration += 1
-        await fetchPage(1, replace: false, silent: silent, expectedGeneration: listGeneration)
+        await fetchPage(1, replace: replace, silent: silent, expectedGeneration: listGeneration)
     }
 
     func loadNextPage() async {
@@ -206,14 +218,22 @@ final class RequestsStore {
 
     // MARK: - Detail & Deep-Link
 
-    func openDetail(id: Int, initial: RequestDTO? = nil) async {
+    func openDetail(id: Int, initial: RequestDTO? = nil, forceRefresh: Bool = false) async {
+        if !forceRefresh, activeDetail?.id == id, recentlyResolvedDeepLinkID == id {
+            recentlyResolvedDeepLinkID = nil
+            return
+        }
+        let isSameActiveDetail = activeDetail?.id == id
+        recentlyResolvedDeepLinkID = nil
         detailGeneration += 1
         let gen = detailGeneration
-        clearBanners()
+        if !isSameActiveDetail || forceRefresh {
+            clearBanners()
+        }
         detailError = nil
-        if let initial {
+        if let initial, !isSameActiveDetail {
             activeDetail = initial
-        } else if let existing = requests.first(where: { $0.id == id }) {
+        } else if !isSameActiveDetail, let existing = requests.first(where: { $0.id == id }) {
             activeDetail = existing
         }
         await refreshDetail(id: id, silent: activeDetail != nil, expectedGeneration: gen)
@@ -221,6 +241,7 @@ final class RequestsStore {
 
     func closeDetail() {
         detailGeneration += 1
+        recentlyResolvedDeepLinkID = nil
         activeDetail = nil
         detailError = nil
         clearBanners()
@@ -251,10 +272,12 @@ final class RequestsStore {
             missingDeepLinkRequestID = nil
             loadError = nil
             activeDetail = response.request
+            recentlyResolvedDeepLinkID = response.request.id
             upsertInListIfMatching(response.request)
             return response.request
         } catch {
             guard gen == detailGeneration else { return nil }
+            recentlyResolvedDeepLinkID = nil
             if RequestUtils.isMissingRequestError(error) {
                 missingDeepLinkRequestID = requestID
                 loadError = nil
@@ -273,6 +296,13 @@ final class RequestsStore {
         conflictBanner = nil
         lastConflictKind = nil
         feedbackBanner = nil
+    }
+
+    func clearIdempotencyConflictBanner() {
+        if case .idempotencyConflict = lastConflictKind {
+            conflictBanner = nil
+            lastConflictKind = nil
+        }
     }
 
     func resetIdempotency() {
@@ -319,6 +349,9 @@ final class RequestsStore {
     ) async -> Result<RequestDTO, RequestMutationFailure> {
         guard let context else {
             return .failure(RequestMutationFailure(message: "Session unavailable.", conflictKind: nil))
+        }
+        guard !isMutating else {
+            return .failure(RequestMutationFailure(message: "Another request action is already in progress.", conflictKind: nil))
         }
         guard !itemIds.isEmpty else {
             return .failure(RequestMutationFailure(message: "Select at least one item.", conflictKind: nil))
@@ -380,6 +413,9 @@ final class RequestsStore {
         guard let context else {
             return .failure(RequestMutationFailure(message: "Session unavailable.", conflictKind: nil))
         }
+        guard !isMutating else {
+            return .failure(RequestMutationFailure(message: "Another request action is already in progress.", conflictKind: nil))
+        }
         guard !itemIds.isEmpty else {
             return .failure(RequestMutationFailure(message: "Select at least one item.", conflictKind: nil))
         }
@@ -438,6 +474,9 @@ final class RequestsStore {
     ) async -> Result<RequestDTO, RequestMutationFailure> {
         guard let context else {
             return .failure(RequestMutationFailure(message: "Session unavailable.", conflictKind: nil))
+        }
+        guard !isMutating else {
+            return .failure(RequestMutationFailure(message: "Another request action is already in progress.", conflictKind: nil))
         }
 
         let normalizedIDs: [Int]? = itemIds.flatMap { ids in
@@ -523,7 +562,8 @@ final class RequestsStore {
             hasLoadedOnce = true
             applyStatusCounts(response.statusCounts)
 
-            if replace {
+            let effectiveSinglePage = (response.pagination?.totalPages ?? 1) <= 1
+            if replace || effectiveSinglePage {
                 requests = RequestUtils.mergePaginated(existing: [], incoming: response.requests)
                 currentPage = response.pagination?.page ?? targetPage
             } else {
@@ -720,6 +760,7 @@ final class RequestsStore {
             activeDetail = updated
         }
         upsertInListIfMatching(updated)
+        liveStore?.upsertTrackedRequest(updated)
     }
 
     private func upsertInListIfMatching(_ updated: RequestDTO) {
@@ -734,6 +775,7 @@ final class RequestsStore {
         cancelPendingRefreshTasks()
         listGeneration += 1
         detailGeneration += 1
+        recentlyResolvedDeepLinkID = nil
         activeFilter = .all
         requests = []
         statusCounts = .zero

@@ -636,7 +636,7 @@ final class RequestsTests: XCTestCase {
                 .queryItems?.first(where: { $0.name == "pageSize" })?.value
 
             if path == "/api/requests" {
-                if pageSize != "1" {
+                if pageSize == "20" {
                     listFetchCount.mutate { $0 += 1 }
                 }
                 let req = Self.makeRequest(
@@ -818,6 +818,296 @@ final class RequestsTests: XCTestCase {
             overlappingItems: [RequestOverlapEpisode(season: 2, episode: 1)]
         )
         XCTAssertEqual(RequestUtils.formatOverlapSummary(overlap), "sam (#39, Pending) · S02E01")
+    }
+
+    // MARK: - Parity Fixes (H17, M1, M20, M21, L6, L7, L8)
+
+    func testMergePageOneRefreshDropsGhostItemsWithinPageOneWindowAndReplaceResetsPage() async {
+        let req4 = Self.makeRequest(id: 4, title: "Four", status: .pending, createdAt: 400)
+        let req3 = Self.makeRequest(id: 3, title: "Three Ghost", status: .pending, createdAt: 300)
+        let req2 = Self.makeRequest(id: 2, title: "Two", status: .pending, createdAt: 200)
+        let req1 = Self.makeRequest(id: 1, title: "One Page2", status: .pending, createdAt: 100)
+
+        // Existing list across pages 1 and 2 has [4, 3, 2, 1].
+        // Server's fresh page 1 for .pending is [4, 2] because #3 transitioned to available.
+        let merged = RequestUtils.mergePageOneRefresh(
+            existing: [req4, req3, req2, req1],
+            pageOne: [req4, req2],
+            currentPage: 2,
+            filter: .pending
+        )
+        XCTAssertEqual(merged.map(\.id), [4, 2, 1], "Ghost item #3 within page-1 window must be dropped while page-2 item #1 stays")
+
+        // Empty fresh page 1 drops all stale entries cleanly
+        let emptyMerged = RequestUtils.mergePageOneRefresh(
+            existing: [req4, req3],
+            pageOne: [],
+            currentPage: 2,
+            filter: .pending
+        )
+        XCTAssertTrue(emptyMerged.isEmpty)
+
+        // Explicit pull-to-refresh (replace: true) resets currentPage back to 1
+        RequestsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let page = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "page" })?.value ?? "1"
+            if page == "2" {
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: [req1],
+                        pagination: PaginationMeta(page: 2, pageSize: 2, total: 3, totalPages: 2),
+                        statusCounts: RequestStatusCounts(all: 3, pending: 3, active: 0, partialFailed: 0, completed: 0, declined: 0)
+                    )
+                )
+            }
+            return Self.encodeResponse(
+                url: url,
+                status: 200,
+                value: RequestsListResponse(
+                    requests: [req4, req2],
+                    pagination: PaginationMeta(page: 1, pageSize: 2, total: 3, totalPages: 2),
+                    statusCounts: RequestStatusCounts(all: 3, pending: 3, active: 0, partialFailed: 0, completed: 0, declined: 0)
+                )
+            )
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: RequestsMockSSE(), sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient, pageSize: 2)
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+
+        await store.refreshPageOne(replace: true)
+        await store.loadNextPage()
+        XCTAssertEqual(store.currentPage, 2)
+        XCTAssertEqual(store.requests.map(\.id), [4, 2, 1])
+
+        await store.refreshPageOne(replace: true)
+        XCTAssertEqual(store.currentPage, 1)
+        XCTAssertEqual(store.requests.map(\.id), [4, 2])
+        store.detach(from: liveStore)
+    }
+
+    func testLiveSessionStoreTracksRequestedAndActiveMovieImdbIDs() async {
+        let pendingMovie = Self.makeRequest(id: 1, title: "Dune", status: .pending, createdAt: 100)
+        let availableMovie = RequestDTO(
+            id: 2, userId: 2, username: "alex", mediaType: .movie, imdbId: "tt0133093",
+            title: "The Matrix", year: "1999", posterUrl: nil, note: nil, status: .available,
+            fulfillmentMode: .download, fulfillmentNote: nil, declineReason: nil, version: 2,
+            counts: RequestCounts(total: 1, available: 1, downloading: 0, pending: 0, failed: 0, declined: 0, cancelled: 0),
+            progress: 100, items: [], notifyTargets: nil, createdAt: 90, updatedAt: 95,
+            hasOverlap: false, overlappingRequests: nil
+        )
+        let cancelledMovie = RequestDTO(
+            id: 3, userId: 2, username: "alex", mediaType: .movie, imdbId: "tt9999999",
+            title: "Cancelled", year: "2020", posterUrl: nil, note: nil, status: .cancelled,
+            fulfillmentMode: nil, fulfillmentNote: nil, declineReason: nil, version: 1,
+            counts: RequestCounts(total: 1, available: 0, downloading: 0, pending: 0, failed: 0, declined: 0, cancelled: 1),
+            progress: 0, items: [], notifyTargets: nil, createdAt: 80, updatedAt: 85,
+            hasOverlap: false, overlappingRequests: nil
+        )
+
+        RequestsTestURLProtocol.handler = { request in
+            let url = request.url!
+            if url.path == "/api/requests" {
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: [pendingMovie, availableMovie, cancelledMovie],
+                        pagination: PaginationMeta(page: 1, pageSize: 200, total: 3, totalPages: 1),
+                        statusCounts: RequestStatusCounts(all: 3, pending: 1, active: 0, partialFailed: 0, completed: 1, declined: 1)
+                    )
+                )
+            }
+            if url.path == "/api/credits/me" {
+                return Self.encodeResponse(
+                    url: url, status: 200,
+                    value: MyCreditsResponse(
+                        enabled: false, unlimited: false, balance: nil, dailyAllowance: nil,
+                        dailyAllowanceOverride: nil, defaultDailyCredits: 5, serverTimezone: "UTC",
+                        lastRefillDay: nil, nextRefillAt: nil, entries: [],
+                        pagination: PaginationMeta(page: 1, pageSize: 1, total: 0, totalPages: 1)
+                    )
+                )
+            }
+            return Self.encodeResponse(
+                url: url, status: 200,
+                value: NotificationsListResponse(
+                    notifications: [], unreadCount: 0,
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: 0, totalPages: 1)
+                )
+            )
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: RequestsMockSSE(), sleep: { _ in })
+        liveStore.sync(user: standardUser, server: server, token: "user-tok")
+        await liveStore.refreshPendingRequestCount()
+
+        XCTAssertTrue(liveStore.isImdbRequested(pendingMovie.imdbId))
+        XCTAssertTrue(liveStore.hasActiveMovieRequest(imdbId: pendingMovie.imdbId))
+        XCTAssertTrue(liveStore.isImdbRequested("tt0133093"))
+        XCTAssertFalse(liveStore.hasActiveMovieRequest(imdbId: "tt0133093"))
+        XCTAssertFalse(liveStore.isImdbRequested("tt9999999"))
+        XCTAssertFalse(liveStore.hasActiveMovieRequest(imdbId: "tt9999999"))
+
+        liveStore.recordCreatedRequest(
+            CreatedRequestSummaryDTO(id: 99, mediaType: .movie, imdbId: "tt1234567", title: "Arrival", status: "pending", version: 1)
+        )
+        XCTAssertTrue(liveStore.isImdbRequested("tt1234567"))
+        XCTAssertTrue(liveStore.hasActiveMovieRequest(imdbId: "tt1234567"))
+
+        liveStore.disconnect(clearData: true)
+        XCTAssertFalse(liveStore.isImdbRequested(pendingMovie.imdbId))
+    }
+
+    func testSameIdentityReattachPreservesListInFlightGuardBlocksOverlapAndDeepLinkSkipsRedundantFetch() async {
+        let detailFetches = LockedBox(0)
+        let mutationStarted = expectation(description: "first mutation started")
+        let mutationGate = AsyncGate()
+
+        RequestsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let method = request.httpMethod ?? "GET"
+            if method == "GET" && url.path == "/api/requests" {
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: [Self.makeRequest(id: 80, title: "Kept Item", status: .pending, createdAt: 100)],
+                        pagination: PaginationMeta(page: 1, pageSize: 20, total: 1, totalPages: 1),
+                        statusCounts: RequestStatusCounts(all: 1, pending: 1, active: 0, partialFailed: 0, completed: 0, declined: 0)
+                    )
+                )
+            }
+            if method == "GET" && url.path == "/api/requests/80" {
+                detailFetches.mutate { $0 += 1 }
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestResponse(request: Self.makeRequest(id: 80, title: "Kept Item", status: .pending, createdAt: 100))
+                )
+            }
+            if method == "POST" && url.path == "/api/requests/80/decline" {
+                mutationStarted.fulfill()
+                mutationGate.waitBlocking(timeout: 3)
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestResponse(request: Self.makeRequest(id: 80, title: "Kept Item", status: .declined, createdAt: 100, version: 2))
+                )
+            }
+            return Self.encodeResponse(url: url, status: 404, value: OkResponse(ok: false))
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: RequestsMockSSE(), sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient)
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        await store.refreshPageOne(replace: true)
+        XCTAssertEqual(store.requests.map(\.id), [80])
+
+        // M20: liveStore.disconnect(clearData: true) clears handlers; same-identity re-attach preserves list state
+        liveStore.disconnect(clearData: true)
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        XCTAssertEqual(store.requests.map(\.id), [80], "Same-identity re-attach must preserve local list state")
+
+        // L6: resolveDeepLink followed by openDetail skips redundant second GET /api/requests/80
+        let resolved = await store.resolveDeepLink(requestID: 80)
+        XCTAssertNotNil(resolved)
+        XCTAssertEqual(detailFetches.value, 1)
+        await store.openDetail(id: 80, initial: resolved)
+        XCTAssertEqual(detailFetches.value, 1, "openDetail immediately after resolveDeepLink must not re-fetch")
+        await store.openDetail(id: 80, initial: resolved, forceRefresh: true)
+        XCTAssertEqual(detailFetches.value, 2, "Explicit forceRefresh must re-fetch")
+
+        // M20: in-flight !isMutating guard rejects overlapping mutations
+        let req = Self.makeRequest(id: 80, title: "Kept Item", status: .pending, createdAt: 100)
+        let firstTask = Task {
+            await store.declineRequest(request: req, itemIds: [801], reason: "First")
+        }
+        await fulfillment(of: [mutationStarted], timeout: 2)
+        let overlapping = await store.fulfillExternal(request: req, itemIds: [801], note: "Overlap", triggerJellyfinRefresh: false)
+        if case .failure(let failure) = overlapping {
+            XCTAssertTrue(failure.message.localizedCaseInsensitiveContains("already in progress"))
+        } else {
+            XCTFail("Expected in-flight mutation guard to reject concurrent fulfillExternal")
+        }
+        mutationGate.open()
+        _ = await firstTask.value
+
+        // Different identity re-attach resets state cleanly
+        store.attach(user: standardUser, server: server, token: "user-tok", liveStore: liveStore)
+        XCTAssertTrue(store.requests.isEmpty)
+        store.detach(from: liveStore)
+    }
+
+    func testInlineNotesSeriesFallbackClearIdempotencyBannerAndLocaleTimestamp() async {
+        // M21: Single-item series falls back to item note/reason; multi-item non-declined series returns nil
+        let singleItemSeries = RequestDTO(
+            id: 1, userId: 2, username: "alex", mediaType: .series, imdbId: "tt11280740",
+            title: "Severance", year: "2022", posterUrl: nil, note: "Prefer HDR", status: .available,
+            fulfillmentMode: .external, fulfillmentNote: nil, declineReason: nil, version: 2,
+            counts: RequestCounts(total: 1, available: 1, downloading: 0, pending: 0, failed: 0, declined: 0, cancelled: 0),
+            progress: 100,
+            items: [
+                RequestItemDTO(
+                    id: 10, requestId: 1, season: 2, episode: 1, episodeTitle: "Ep 1",
+                    status: .available, fulfillmentMethod: .external, fulfillmentNote: "Uploaded to Jellyfin",
+                    declineReason: nil, resolvedBy: 1, resolvedAt: 1_700_000_500_000,
+                    progress: 100, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_500_000, downloadId: nil
+                ),
+            ],
+            notifyTargets: nil, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_500_000,
+            hasOverlap: false, overlappingRequests: nil
+        )
+        let singleNotes = RequestUtils.inlineNotes(for: singleItemSeries)
+        XCTAssertEqual(singleNotes.fulfillmentNote, "Uploaded to Jellyfin")
+        XCTAssertNil(singleNotes.declineReason)
+
+        // L8: Locale-aware short timestamp formatting (12h en_US vs 24h en_GB)
+        let epochMs: Int64 = 1_735_144_200_000 // 2024-12-25 16:30:00 UTC
+        let sameYearNow = Date(timeIntervalSince1970: 1_735_100_000)
+        let nextYearNow = Date(timeIntervalSince1970: 1_766_600_000)
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let usSameYear = RequestUtils.formatShortTimestamp(epochMs, now: sameYearNow, locale: Locale(identifier: "en_US"), timeZone: utc)
+        let gbSameYear = RequestUtils.formatShortTimestamp(epochMs, now: sameYearNow, locale: Locale(identifier: "en_GB"), timeZone: utc)
+        let gbDiffYear = RequestUtils.formatShortTimestamp(epochMs, now: nextYearNow, locale: Locale(identifier: "en_GB"), timeZone: utc)
+        XCTAssertTrue(usSameYear.contains("4:30"))
+        XCTAssertTrue(gbSameYear.contains("16:30"))
+        XCTAssertTrue(gbDiffYear.contains("2024"))
+
+        // L7: clearIdempotencyConflictBanner clears IDEMPOTENCY_CONFLICT without clearing VERSION_CONFLICT
+        RequestsTestURLProtocol.handler = { request in
+            let url = request.url!
+            if url.path.hasSuffix("/fulfill-external") {
+                return Self.json(
+                    url: url,
+                    status: 409,
+                    body: #"{"error":"Key already used","code":"IDEMPOTENCY_CONFLICT"}"#
+                )
+            }
+            return Self.encodeResponse(url: url, status: 200, value: RequestResponse(request: singleItemSeries))
+        }
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: RequestsMockSSE(), sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient)
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+
+        _ = await store.fulfillExternal(request: singleItemSeries, itemIds: [10], note: nil, triggerJellyfinRefresh: false)
+        XCTAssertNotNil(store.conflictBanner)
+        store.clearIdempotencyConflictBanner()
+        XCTAssertNil(store.conflictBanner)
+        XCTAssertNil(store.lastConflictKind)
+
+        await store.handleExternalVersionConflict(requestID: 1, message: "Stale version")
+        XCTAssertNotNil(store.conflictBanner)
+        store.clearIdempotencyConflictBanner()
+        XCTAssertNotNil(store.conflictBanner, "clearIdempotencyConflictBanner must preserve non-idempotency conflict banners")
+        store.detach(from: liveStore)
     }
 
     // MARK: - Helpers

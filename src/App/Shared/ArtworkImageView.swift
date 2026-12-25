@@ -238,19 +238,18 @@ struct ArtworkImageView: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-        ZStack {
-            placeholderView
-
-            if let loadedImage {
-                Image(uiImage: loadedImage)
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
-                    .transition(.opacity.animation(.easeOut(duration: 0.18)))
+        placeholderView
+            .overlay {
+                if let loadedImage {
+                    Image(uiImage: loadedImage)
+                        .resizable()
+                        .aspectRatio(contentMode: contentMode)
+                        .transition(.opacity.animation(.easeOut(duration: 0.18)))
+                }
             }
-        }
-        .clipped()
-        .clipShape(shape)
-        .task(id: urlString) {
+            .clipped()
+            .clipShape(shape)
+            .task(id: urlString) {
             loadedImage = nil
             guard let urlString, !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return

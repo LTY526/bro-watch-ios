@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TitleDetailView: View {
     @Environment(AuthSessionStore.self) private var session
+    @Environment(LiveSessionStore.self) private var liveStore
     @Environment(DownloadsStore.self) private var downloadsStore: DownloadsStore?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.registryTheme) private var theme
@@ -60,6 +61,15 @@ struct TitleDetailView: View {
 
     private var isMovieInLibrary: Bool {
         mediaType == .movie && (availability?.movieAvailable == true)
+    }
+
+    private var hasActiveMovieRequest: Bool {
+        guard mediaType == .movie else { return false }
+        return liveStore.hasActiveMovieRequest(imdbId: meta?.imdbId ?? imdbId)
+    }
+
+    private var hasSeriesEpisodes: Bool {
+        meta?.hasEpisodes ?? false
     }
 
     var body: some View {
@@ -207,95 +217,134 @@ struct TitleDetailView: View {
     private func heroCard(_ title: CatalogMetaDTO) -> some View {
         let shape = RoundedRectangle(cornerRadius: theme.metrics.cardRadius, style: .continuous)
 
-        return ZStack(alignment: .bottomLeading) {
-            if let backdrop = title.backgroundUrl, !backdrop.isEmpty {
-                ArtworkImageView(urlString: backdrop, mediaType: title.mediaType, cornerRadius: theme.metrics.cardRadius)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
+                ArtworkImageView(
+                    urlString: title.posterUrl,
+                    mediaType: title.mediaType,
+                    cornerRadius: 14
+                )
+                .frame(width: 108, height: 162)
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title.title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("title.heading")
+
+                    FlowChipsLayout(spacing: 6) {
+                        if let year = title.year {
+                            metadataChip(year, icon: "calendar")
+                        }
+                        if let rating = title.imdbRating {
+                            metadataChip(rating, icon: "star.fill", iconColor: .yellow)
+                        }
+                        if let runtime = title.runtime {
+                            metadataChip(runtime, icon: "clock")
+                        }
+                        if let status = title.status {
+                            metadataChip(status, icon: "info.circle")
+                        }
+                        if let country = title.country {
+                            metadataChip(country, icon: "globe")
+                        }
+                        imdbChip(title.imdbId)
+                    }
+
+                    if !title.genres.isEmpty {
+                        FlowChipsLayout(spacing: 6) {
+                            ForEach(title.genres, id: \.self) { genre in
+                                Text(genre)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color.watchAccent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.watchAccent.opacity(0.14), in: Capsule())
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if let awards = title.awards, !awards.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "rosette")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Text(awards)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                if let backdrop = title.backgroundUrl, !backdrop.isEmpty {
+                    ArtworkImageView(
+                        urlString: backdrop,
+                        mediaType: title.mediaType,
+                        cornerRadius: theme.metrics.cardRadius
+                    )
                     .opacity(0.28)
                     .blur(radius: 12)
-                    .clipped()
-            }
-
-            LinearGradient(
-                colors: [
-                    Color.watchHeroSurface.opacity(0.92),
-                    Color.watchCard.opacity(0.96),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 14) {
-                    ArtworkImageView(
-                        urlString: title.posterUrl,
-                        mediaType: title.mediaType,
-                        cornerRadius: 14
-                    )
-                    .frame(width: 108, height: 162)
-                    .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(title.title)
-                            .font(.title3.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("title.heading")
-
-                        FlowChipsLayout(spacing: 6) {
-                            if let year = title.year {
-                                metadataChip(year, icon: "calendar")
-                            }
-                            if let rating = title.imdbRating {
-                                metadataChip(rating, icon: "star.fill", iconColor: .yellow)
-                            }
-                            if let runtime = title.runtime {
-                                metadataChip(runtime, icon: "clock")
-                            }
-                            if let status = title.status {
-                                metadataChip(status, icon: "info.circle")
-                            }
-                            if let country = title.country {
-                                metadataChip(country, icon: "globe")
-                            }
-                            metadataChip(title.imdbId, icon: nil)
-                        }
-
-                        if !title.genres.isEmpty {
-                            FlowChipsLayout(spacing: 6) {
-                                ForEach(title.genres, id: \.self) { genre in
-                                    Text(genre)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(Color.watchAccent)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(Color.watchAccent.opacity(0.14), in: Capsule())
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if let awards = title.awards, !awards.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "rosette")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
-                        Text(awards)
-                            .font(.caption)
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
+                LinearGradient(
+                    colors: [
+                        Color.watchHeroSurface.opacity(0.92),
+                        Color.watchCard.opacity(0.96),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
-            .padding(14)
+            .clipped()
         }
         .clipShape(shape)
         .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 1))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("title.heroCard")
+    }
+
+    @ViewBuilder
+    private func imdbChip(_ imdbId: String) -> some View {
+        if let url = TitleCatalogUtils.imdbURL(for: imdbId) {
+            Link(destination: url) {
+                HStack(spacing: 4) {
+                    Text("IMDb")
+                        .font(.system(size: 9, weight: .black, design: .rounded))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1.5)
+                        .background(Color(red: 245.0 / 255.0, green: 197.0 / 255.0, blue: 24.0 / 255.0), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    Text(imdbId)
+                        .font(.caption2.weight(.semibold).monospaced())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.watchPaper.opacity(0.85), in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(imdbId) on IMDb")
+            .accessibilityIdentifier("title.imdbLink")
+        } else {
+            metadataChip(imdbId, icon: nil)
+        }
     }
 
     private func metadataChip(_ text: String, icon: String?, iconColor: Color = .secondary) -> some View {
@@ -349,49 +398,94 @@ struct TitleDetailView: View {
     }
 
     private func actionButtons(for title: CatalogMetaDTO) -> some View {
-        VStack(spacing: 10) {
-            Button {
-                AppHaptics.selection()
-                showingRequestSheet = true
-            } label: {
-                Label(
-                    isMovieInLibrary ? "Already in Library" : (title.mediaType == .movie ? "Request Movie" : "Request Episodes"),
-                    systemImage: isMovieInLibrary ? "checkmark.circle.fill" : "plus.circle.fill"
-                )
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.registry)
-            .controlSize(.large)
-            .disabled(isMovieInLibrary)
-            .accessibilityIdentifier("title.requestButton")
-
+        VStack(alignment: .leading, spacing: 8) {
             if user.role == .admin {
-                Button {
-                    AppHaptics.selection()
-                    if let onAdminDownload {
-                        onAdminDownload(title, [])
-                    } else if title.mediaType == .movie {
-                        sourcePickerContext = SourcePickerContext(
-                            mediaType: .movie,
-                            imdbId: title.imdbId,
-                            title: title.title,
-                            year: title.year,
-                            posterUrl: title.posterUrl,
-                            episodes: [],
-                            requestId: nil,
-                            expectedVersion: nil
-                        )
-                    } else {
-                        showingEpisodePickerForDownload = true
+                if title.mediaType == .series && !title.hasEpisodes {
+                    noEpisodesActionButton
+                } else {
+                    Button {
+                        AppHaptics.selection()
+                        if let onAdminDownload {
+                            onAdminDownload(title, [])
+                        } else if title.mediaType == .movie {
+                            sourcePickerContext = SourcePickerContext(
+                                mediaType: .movie,
+                                imdbId: title.imdbId,
+                                title: title.title,
+                                year: title.year,
+                                posterUrl: title.posterUrl,
+                                episodes: [],
+                                requestId: nil,
+                                expectedVersion: nil
+                            )
+                        } else {
+                            showingEpisodePickerForDownload = true
+                        }
+                    } label: {
+                        Label("Find Sources & Download", systemImage: "arrow.down.circle.fill")
+                            .frame(maxWidth: .infinity)
                     }
-                } label: {
-                    Label("Find Sources & Download", systemImage: "arrow.down.circle")
-                        .frame(maxWidth: .infinity)
+                    .buttonStyle(.registry)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("title.adminDownloadButton")
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.large)
-                .accessibilityIdentifier("title.adminDownloadButton")
+            } else {
+                if title.mediaType == .series && !title.hasEpisodes {
+                    noEpisodesActionButton
+                } else if title.mediaType == .movie {
+                    let buttonLabel: String = if isMovieInLibrary {
+                        "Already in Jellyfin"
+                    } else if hasActiveMovieRequest {
+                        "Already Requested"
+                    } else {
+                        "Request Movie"
+                    }
+                    let buttonIcon: String = (isMovieInLibrary || hasActiveMovieRequest)
+                        ? "checkmark.circle.fill"
+                        : "plus.circle.fill"
+
+                    Button {
+                        AppHaptics.selection()
+                        showingRequestSheet = true
+                    } label: {
+                        Label(buttonLabel, systemImage: buttonIcon)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.registry)
+                    .controlSize(.large)
+                    .disabled(isMovieInLibrary)
+                    .accessibilityIdentifier("title.requestButton")
+                } else {
+                    Button {
+                        AppHaptics.selection()
+                        showingRequestSheet = true
+                    } label: {
+                        Label("Request Episodes", systemImage: "plus.circle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.registry)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("title.requestButton")
+                }
             }
+        }
+    }
+
+    private var noEpisodesActionButton: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {} label: {
+                Label("No Episodes Available", systemImage: "exclamationmark.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.registryOutline)
+            .controlSize(.large)
+            .disabled(true)
+            .accessibilityIdentifier("title.noEpisodesButton")
+
+            Text("This series does not currently have any episodes available to request or download.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("title.noEpisodesCaption")
         }
     }
 
@@ -474,10 +568,11 @@ struct TitleDetailView: View {
             title: "Seasons & Episodes",
             trailing: "\(sortedSeasons.count) season\(sortedSeasons.count == 1 ? "" : "s")"
         ) {
-            if sortedSeasons.isEmpty {
-                Text("No season metadata available.")
+            if sortedSeasons.isEmpty || !hasSeriesEpisodes {
+                Text("No episodes available for this series.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("title.seasons.emptyState")
             } else {
                 VStack(spacing: 10) {
                     ForEach(sortedSeasons) { season in
@@ -607,6 +702,13 @@ struct TitleDetailView: View {
 
     private func loadTitle() async {
         guard let token = session.activeToken else { return }
+        if meta?.imdbId != imdbId || meta?.mediaType != mediaType {
+            meta = nil
+            availability = nil
+            expandedSeasons = []
+            showAllCast = false
+            downloadFeedbackBanner = nil
+        }
         isLoading = true
         errorMessage = nil
 
@@ -719,7 +821,14 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
-                    ForEach(seasons) { season in
+                    if !title.hasEpisodes {
+                        EditorialCardContainer(title: "No Episodes Available") {
+                            Text("This series does not have any episodes available to download.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        ForEach(seasons) { season in
                         EditorialCardContainer(
                             title: season.isSpecials ? "Season 00 · Specials" : season.label,
                             trailing: "\(season.episodes.count) eps"
@@ -781,6 +890,7 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                                     .buttonStyle(.plain)
                                 }
                             }
+                        }
                         }
                     }
                 }

@@ -204,6 +204,14 @@ struct CatalogMetaDTO: Codable, Equatable, Sendable {
     let seasons: [CatalogSeasonDTO]?
     let warnings: [String]?
 
+    var totalEpisodeCount: Int {
+        TitleCatalogUtils.totalEpisodeCount(in: seasons)
+    }
+
+    var hasEpisodes: Bool {
+        totalEpisodeCount > 0
+    }
+
     private enum CodingKeys: String, CodingKey {
         case imdbId, mediaType, title, year, posterUrl, backgroundUrl, overview
         case genres, imdbRating, runtime, status, country, awards
@@ -517,6 +525,7 @@ struct ManifestGenreOption: Equatable, Hashable, Identifiable, Sendable {
 }
 
 enum CatalogShelfUtils: Sendable {
+    static let discoverShelfPreviewLimit = 15
     static let minShelves = 1
     static let maxShelves = 12
     static let maxShelfIDLength = 64
@@ -524,6 +533,42 @@ enum CatalogShelfUtils: Sendable {
     static let maxGenreLength = 100
     static let minCatalogYear = 1880
     static let maxCatalogYear = 2100
+
+    static func areShelvesEqual(_ lhs: [UserCatalogShelf], _ rhs: [UserCatalogShelf]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        for (left, right) in zip(lhs, rhs) {
+            let leftGenre = left.genre?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rightGenre = right.genre?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let leftLabel = left.label?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rightLabel = right.label?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normLeftGenre = (leftGenre?.isEmpty == false) ? leftGenre : nil
+            let normRightGenre = (rightGenre?.isEmpty == false) ? rightGenre : nil
+            let normLeftLabel = (leftLabel?.isEmpty == false) ? leftLabel : nil
+            let normRightLabel = (rightLabel?.isEmpty == false) ? rightLabel : nil
+
+            if left.id != right.id
+                || left.mediaType != right.mediaType
+                || left.catalogId != right.catalogId
+                || normLeftGenre != normRightGenre
+                || normLeftLabel != normRightLabel
+                || left.enabled != right.enabled {
+                return false
+            }
+        }
+        return true
+    }
+
+    static func shelfSubtitle(for shelf: UserCatalogShelf) -> String {
+        let catalogName = shelf.catalogId.displayLabel
+        let trimmedGenre = shelf.genre?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if shelf.catalogId == .year {
+            if trimmedGenre.isEmpty || trimmedGenre.lowercased() == "current" {
+                return "\(catalogName) · Current Year"
+            }
+            return "\(catalogName) · \(trimmedGenre)"
+        }
+        return trimmedGenre.isEmpty ? "\(catalogName) · All Genres" : "\(catalogName) · \(trimmedGenre)"
+    }
 
     static func resolveShelfTitle(_ shelf: UserCatalogShelf, resolvedYear: String? = nil) -> String {
         if let customLabel = shelf.label?.trimmingCharacters(in: .whitespacesAndNewlines), !customLabel.isEmpty {
@@ -841,22 +886,50 @@ enum TitleCatalogUtils: Sendable {
         }
     }
 
+    static func totalEpisodeCount(in seasons: [CatalogSeasonDTO]?) -> Int {
+        (seasons ?? []).reduce(0) { $0 + $1.episodes.count }
+    }
+
+    static func imdbURL(for imdbId: String) -> URL? {
+        let trimmed = imdbId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: #"^tt\d+$"#, options: [.regularExpression, .caseInsensitive]) != nil else {
+            return nil
+        }
+        return URL(string: "https://www.imdb.com/title/\(trimmed)/")
+    }
+
     static func availableEpisodeKeys(from availability: LibraryAvailabilityResult?) -> Set<EpisodeKey> {
         guard let availability else { return [] }
         return Set(availability.episodes.map(\.key))
     }
 
-    static func formatReleaseDate(_ raw: String?) -> String {
+    static func formatReleaseDate(_ raw: String?, locale: Locale = .current) -> String {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return "TBA"
         }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = iso.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let date: Date?
+        let isoFractional = ISO8601DateFormatter()
+        isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let parsed = isoFractional.date(from: raw) {
+            date = parsed
+        } else if let parsed = ISO8601DateFormatter().date(from: raw) {
+            date = parsed
+        } else {
+            let calendarParser = DateFormatter()
+            calendarParser.locale = Locale(identifier: "en_US_POSIX")
+            calendarParser.timeZone = utc
+            calendarParser.dateFormat = "yyyy-MM-dd"
+            date = calendarParser.date(from: String(raw.prefix(10)))
+        }
+
         guard let date else {
             return String(raw.prefix(10))
         }
         let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = utc
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter.string(from: date)
@@ -881,8 +954,41 @@ enum RequestScopeMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+struct EntireSeriesScopeSummary: Equatable, Sendable {
+    let totalCandidateEpisodes: Int
+    let missingCount: Int
+    let skippedInLibraryCount: Int
+    let usesSpecialsFallback: Bool
+}
+
 enum RequestScopeSelector: Sendable {
     static let maxEpisodesPerRequest = 500
+
+    static func entireSeriesSummary(
+        seasons: [CatalogSeasonDTO],
+        inLibrary: Set<EpisodeKey>
+    ) -> EntireSeriesScopeSummary {
+        let ordered = TitleCatalogUtils.sortedSeasons(seasons)
+        let regular = ordered.filter { $0.season > 0 }
+        let usesSpecialsFallback = regular.isEmpty && !ordered.isEmpty
+        let candidates = regular.isEmpty ? ordered : regular
+        var total = 0
+        var missing = 0
+        for season in candidates {
+            for ep in season.episodes {
+                total += 1
+                if !inLibrary.contains(ep.key) {
+                    missing += 1
+                }
+            }
+        }
+        return EntireSeriesScopeSummary(
+            totalCandidateEpisodes: total,
+            missingCount: missing,
+            skippedInLibraryCount: max(0, total - missing),
+            usesSpecialsFallback: usesSpecialsFallback
+        )
+    }
 
     static func defaultSelectedSeasons(
         seasons: [CatalogSeasonDTO],
@@ -940,7 +1046,14 @@ enum RequestScopeSelector: Sendable {
         }
     }
 
-    static func validationError(selectedCount: Int, mode: RequestScopeMode) -> String? {
+    static func validationError(
+        selectedCount: Int,
+        totalEpisodeCount: Int? = nil,
+        mode: RequestScopeMode
+    ) -> String? {
+        if let totalEpisodeCount, totalEpisodeCount <= 0 {
+            return "No episodes are available for this series."
+        }
         if selectedCount <= 0 {
             switch mode {
             case .entireSeries:

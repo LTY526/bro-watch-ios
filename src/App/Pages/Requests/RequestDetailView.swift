@@ -111,16 +111,13 @@ struct RequestDetailView: View {
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .refreshable {
-            await store.openDetail(id: requestID, initial: request)
+            await store.openDetail(id: requestID, initial: request, forceRefresh: true)
         }
         .navigationTitle(request?.title ?? "Request #\(requestID)")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("requests.detailView")
         .task(id: requestID) {
             await store.openDetail(id: requestID, initial: initialRequest)
-        }
-        .onDisappear {
-            store.closeDetail()
         }
         .confirmationDialog(
             "Cancel this request?",
@@ -131,6 +128,9 @@ struct RequestDetailView: View {
                 Task {
                     let ok = await store.cancelRequest(id: requestID)
                     if ok {
+                        if isAdmin {
+                            await downloadsStore?.refreshActive(silent: true)
+                        }
                         AppHaptics.success()
                     } else {
                         AppHaptics.error()
@@ -180,7 +180,7 @@ struct RequestDetailView: View {
 
     private func headerCard(_ req: RequestDTO) -> some View {
         let timeline = RequestUtils.buildTimeline(for: req)
-        let movieNotes = RequestUtils.movieInlineNotes(for: req)
+        let inlineNotes = RequestUtils.inlineNotes(for: req)
 
         return EditorialCardContainer(
             title: "Request #\(req.id)",
@@ -302,7 +302,7 @@ struct RequestDetailView: View {
                     .editorialInsetSubCard()
                 }
 
-                if let decline = movieNotes.declineReason {
+                if let decline = inlineNotes.declineReason {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Decline Reason")
                             .font(.caption2.weight(.bold))
@@ -317,7 +317,7 @@ struct RequestDetailView: View {
                     .editorialInsetSubCard()
                 }
 
-                if let fulfillNote = movieNotes.fulfillmentNote {
+                if let fulfillNote = inlineNotes.fulfillmentNote {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Fulfillment Note")
                             .font(.caption2.weight(.bold))
@@ -503,10 +503,11 @@ struct RequestDetailView: View {
                     .tint(Color.watchAccent)
             }
 
-            if let method = item.fulfillmentMethod {
+            if isAdmin, let method = item.fulfillmentMethod {
                 Text("Method: \(method.displayLabel)")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("requests.detail.itemMethod.\(item.id)")
             }
 
             if let note = item.fulfillmentNote, !note.isEmpty {

@@ -94,12 +94,27 @@ struct RequestCardView: View {
     let request: RequestDTO
     let isAdmin: Bool
 
-    private var createdDate: Date {
-        Date(timeIntervalSince1970: TimeInterval(request.createdAt) / 1000.0)
+    private var timeline: [RequestTimelineEvent] {
+        RequestUtils.buildTimeline(for: request)
     }
 
-    private var movieNotes: (fulfillmentNote: String?, declineReason: String?) {
-        RequestUtils.movieInlineNotes(for: request)
+    private var inlineNotes: (fulfillmentNote: String?, declineReason: String?) {
+        RequestUtils.inlineNotes(for: request)
+    }
+
+    private var requesterNote: String? {
+        guard let trimmed = request.note?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private func timelineToneColor(_ tone: RequestTimelineEventTone) -> Color {
+        switch tone {
+        case .neutral, .muted: .secondary
+        case .success: .green
+        case .destructive: .red
+        }
     }
 
     var body: some View {
@@ -166,26 +181,38 @@ struct RequestCardView: View {
                         }
                     }
 
-                    // Metadata row (requester + counts + relative time)
-                    HStack(spacing: 6) {
-                        if isAdmin, let username = request.username, !username.isEmpty {
-                            Label(username, systemImage: "person.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .labelStyle(.titleAndIcon)
-                                .lineLimit(1)
-                            Text("·")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Text(WatchFormatting.relativeTimestamp(createdDate))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    // Metadata row (requester + counts)
+                    if isAdmin, let username = request.username, !username.isEmpty {
+                        Label(username, systemImage: "person.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .labelStyle(.titleAndIcon)
+                            .lineLimit(1)
                     }
 
                     if request.mediaType == .series || request.counts.total > 1 {
                         Text(RequestUtils.formatSummaryCounts(request.counts, progress: request.progress))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+
+                    if !timeline.isEmpty {
+                        FlowChipsLayout(spacing: 8) {
+                            ForEach(timeline) { event in
+                                HStack(spacing: 3) {
+                                    Image(systemName: "clock")
+                                        .font(.system(size: 10))
+                                    Text("\(event.label) \(RequestUtils.formatShortTimestamp(event.epochMs))")
+                                        .font(.caption2)
+                                }
+                                .foregroundStyle(timelineToneColor(event.tone))
+                            }
+                        }
+                    }
+
+                    if let requesterNote {
+                        Text("Note: \"\(requesterNote)\"")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -203,13 +230,15 @@ struct RequestCardView: View {
                         .padding(.top, 2)
                     }
 
-                    if let decline = movieNotes.declineReason ?? (request.status == .declined ? request.declineReason : nil) {
+                    if let decline = inlineNotes.declineReason {
                         Text("Reason: \(decline)")
                             .font(.caption)
                             .foregroundStyle(.red)
                             .lineLimit(2)
-                    } else if let note = movieNotes.fulfillmentNote {
-                        Text("Note: \(note)")
+                    }
+
+                    if let fulfillNote = inlineNotes.fulfillmentNote {
+                        Text("Fulfillment note: \(fulfillNote)")
                             .font(.caption)
                             .foregroundStyle(.green)
                             .lineLimit(2)

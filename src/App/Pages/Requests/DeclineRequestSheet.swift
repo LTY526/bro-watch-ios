@@ -38,6 +38,7 @@ struct DeclineRequestSheet: View {
                 confirmEnabled: canSubmit,
                 onCancel: {
                     store.resetIdempotency()
+                    store.clearIdempotencyConflictBanner()
                     dismiss()
                 },
                 onConfirm: {
@@ -147,6 +148,9 @@ struct DeclineRequestSheet: View {
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .interactiveDismissDisabled(isSubmitting)
+        .onDisappear {
+            store.clearIdempotencyConflictBanner()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("requests.declineSheet")
     }
