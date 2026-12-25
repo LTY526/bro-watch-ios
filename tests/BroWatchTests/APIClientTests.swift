@@ -1,0 +1,372 @@
+import Foundation
+import XCTest
+@testable import BroWatch
+
+final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+    typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var handler: Handler?
+
+    static func setHandler(_ newHandler: Handler?) {
+        lock.lock()
+        handler = newHandler
+        lock.unlock()
+    }
+
+    static func jsonResponse(
+        url: URL,
+        status: Int,
+        headers: [String: String] = [:],
+        body: String
+    ) -> (HTTPURLResponse, Data) {
+        var merged = ["Content-Type": "application/json"]
+        for (k, v) in headers { merged[k] = v }
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: status,
+            httpVersion: "HTTP/1.1",
+            headerFields: merged
+        )!
+        return (response, Data(body.utf8))
+    }
+
+    static func readBody(from request: URLRequest) -> String {
+        if let body = request.httpBody, let text = String(data: body, encoding: .utf8) {
+            return text
+        }
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                data.append(buffer, count: count)
+            }
+            return String(data: data, encoding: .utf8) ?? ""
+        }
+        return ""
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock()
+        let currentHandler = Self.handler
+        Self.lock.unlock()
+
+        guard let currentHandler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+
+        do {
+            let (response, data) = try currentHandler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+private final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: T
+    init(_ value: T) { _value = value }
+    var value: T {
+        get { lock.lock(); defer { lock.unlock() }; return _value }
+        set { lock.lock(); defer { lock.unlock() }; _value = newValue }
+    }
+}
+
+final class APIClientTests: XCTestCase {
+    override func tearDown() {
+        StubURLProtocol.setHandler(nil)
+        super.tearDown()
+    }
+
+    private func makeClient() -> BroWatchAPIClient {
+        BroWatchAPIClient(protocolClasses: [StubURLProtocol.self])
+    }
+
+    func testSessionConfigurationIsCookielessWithExpectedTimeouts() {
+        let config = BroWatchAPIClient.makeSessionConfiguration()
+        XCTAssertNil(config.httpCookieStorage)
+        XCTAssertFalse(config.httpShouldSetCookies)
+        XCTAssertEqual(config.httpCookieAcceptPolicy, .never)
+        XCTAssertEqual(config.timeoutIntervalForRequest, 15)
+    }
+
+    func testProbeServerCapturesRedirectedHTTPSOriginAndAuthStatus() async throws {
+        let seenURLs = LockedBox<[String]>([])
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            seenURLs.value.append(url.absoluteString)
+            if url.path == "/api/info" {
+                XCTAssertEqual(request.timeoutInterval, 8)
+                let redirectedURL = URL(string: "https://watch.example.com/api/info")!
+                return StubURLProtocol.jsonResponse(
+                    url: redirectedURL,
+                    status: 200,
+                    body: #"{"app":"bro-watch","version":"0.2.0","apiVersion":1}"#
+                )
+            }
+            if url.path == "/api/auth/status" {
+                XCTAssertEqual(url.scheme, "https")
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":true}"#)
+            }
+            throw URLError(.unsupportedURL)
+        }
+
+        let client = makeClient()
+        let result = try await client.probeServer(rawInput: "http://watch.example.com/")
+        XCTAssertEqual(result.resolvedBaseURL, "https://watch.example.com")
+        XCTAssertEqual(result.info, ServerInfoResponse(app: "bro-watch", version: "0.2.0", apiVersion: 1))
+        XCTAssertTrue(result.needsSetup)
+        XCTAssertEqual(seenURLs.value, [
+            "http://watch.example.com/api/info",
+            "https://watch.example.com/api/auth/status",
+        ])
+    }
+
+    func testProbeServerClassifiesProxyHTMLAndAuthErrors() async {
+        StubURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "text/html; charset=utf-8"]
+            )!
+            return (response, Data("<!DOCTYPE html><html><body>Authelia Login</body></html>".utf8))
+        }
+
+        let client = makeClient()
+        do {
+            _ = try await client.probeServer(rawInput: "https://watch.example.com")
+            XCTFail("Expected proxyAuthOrHTML error")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .serverIncompatible(.proxyAuthOrHTML))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(url: request.url!, status: 401, body: #"{"error":"Proxy auth required"}"#)
+        }
+        do {
+            _ = try await client.probeServer(rawInput: "https://watch.example.com")
+            XCTFail("Expected proxyAuthOrHTML on 401")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .serverIncompatible(.proxyAuthOrHTML))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testProbeServerClassifiesLegacyServerMissingInfo() async {
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            if url.path == "/api/info" {
+                return StubURLProtocol.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+            if url.path == "/api/health" {
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"ok":true}"#)
+            }
+            throw URLError(.badURL)
+        }
+
+        let client = makeClient()
+        do {
+            _ = try await client.probeServer(rawInput: "http://192.168.1.50:8080")
+            XCTFail("Expected legacyServerMissingInfo")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .serverIncompatible(.legacyServerMissingInfo))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testProbeServerClassifiesUnsupportedAPIVersionAndNonBroWatch() async {
+        let client = makeClient()
+
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(
+                url: request.url!,
+                status: 200,
+                body: #"{"app":"bro-watch","version":"2.0.0","apiVersion":2}"#
+            )
+        }
+        do {
+            _ = try await client.probeServer(rawInput: "https://watch.example.com")
+            XCTFail("Expected unsupportedAPIVersion")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .serverIncompatible(.unsupportedAPIVersion(found: 2, expected: 1)))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(
+                url: request.url!,
+                status: 200,
+                body: #"{"app":"other-app","version":"1.0.0","apiVersion":1}"#
+            )
+        }
+        do {
+            _ = try await client.probeServer(rawInput: "https://watch.example.com")
+            XCTFail("Expected notBroWatch")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .serverIncompatible(.notBroWatch))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testProbeServerClassifiesLocalNetworkAndTLSErrors() async {
+        let client = makeClient()
+
+        StubURLProtocol.setHandler { _ in
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(POSIXErrorCode.EHOSTUNREACH.rawValue),
+                userInfo: nil
+            )
+        }
+        do {
+            _ = try await client.probeServer(rawInput: "http://192.168.1.50:8080")
+            XCTFail("Expected localNetworkDenied")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .serverIncompatible(.localNetworkDenied))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        StubURLProtocol.setHandler { _ in
+            throw URLError(.serverCertificateUntrusted)
+        }
+        do {
+            _ = try await client.probeServer(rawInput: "https://watch.local")
+            XCTFail("Expected tlsUntrusted")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .serverIncompatible(.tlsUntrusted))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testRetryAfterParserHandlesDeltaSecondsAndHTTPDates() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(RetryAfterParser.parse("45", now: now), 45)
+        XCTAssertEqual(RetryAfterParser.parse(" 120 ", now: now), 120)
+        XCTAssertNil(RetryAfterParser.parse(nil, now: now))
+        XCTAssertNil(RetryAfterParser.parse("invalid", now: now))
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        let futureDate = formatter.string(from: now.addingTimeInterval(90))
+        XCTAssertEqual(RetryAfterParser.parse(futureDate, now: now), 90)
+    }
+
+    func testScoped401TriggersOnlyOnAuthenticatedBroWatchSessionExpiry() async throws {
+        let expiredServerIDs = LockedBox<[UUID]>([])
+        let client = makeClient()
+        await client.setSessionExpiredHandler { serverID in
+            expiredServerIDs.value.append(serverID)
+        }
+
+        // 1. Wrong password on /api/auth/login MUST NOT invoke onSessionExpired
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(
+                url: request.url!,
+                status: 401,
+                body: #"{"error":"Invalid username or password"}"#
+            )
+        }
+        do {
+            _ = try await client.login(baseURL: "https://watch.example.com", username: "alice", password: "wrong")
+            XCTFail("Expected 401")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .http(statusCode: 401, message: "Invalid username or password", code: nil, retryAfterSeconds: nil))
+        }
+        XCTAssertTrue(expiredServerIDs.value.isEmpty)
+
+        // 2. Proxy HTML 401 on authenticated route MUST NOT invoke onSessionExpired
+        let serverID = UUID()
+        StubURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 401,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "text/html"]
+            )!
+            return (response, Data("<html><body>401 Authorization Required</body></html>".utf8))
+        }
+        do {
+            _ = try await client.fetchMe(baseURL: "https://watch.example.com", token: "tok", serverID: serverID)
+            XCTFail("Expected 401")
+        } catch is APIError {}
+        XCTAssertTrue(expiredServerIDs.value.isEmpty)
+
+        // 3. Genuine bro-watch 401 {"error":"Authentication required"} on authenticated route MUST invoke onSessionExpired
+        StubURLProtocol.setHandler { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+            return StubURLProtocol.jsonResponse(
+                url: request.url!,
+                status: 401,
+                body: #"{"error":"Authentication required"}"#
+            )
+        }
+        do {
+            _ = try await client.fetchMe(baseURL: "https://watch.example.com", token: "tok", serverID: serverID)
+            XCTFail("Expected 401")
+        } catch let error as APIError {
+            XCTAssertTrue(error.isGenuineSessionExpired)
+        }
+        XCTAssertEqual(expiredServerIDs.value, [serverID])
+    }
+
+    func testRateLimitLoginDecodesRetryAfterAndIdempotencyHeaderIsForwarded() async throws {
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(
+                url: request.url!,
+                status: 429,
+                headers: ["Retry-After": "37"],
+                body: #"{"error":"Too many requests. Please try again later."}"#
+            )
+        }
+
+        let client = makeClient()
+        do {
+            _ = try await client.login(baseURL: "https://watch.example.com", username: "alice", password: "pw")
+            XCTFail("Expected 429")
+        } catch let error as APIError {
+            XCTAssertEqual(error.retryAfterSeconds, 37)
+        }
+
+        let seenIdempotencyKey = LockedBox<String?>(nil)
+        StubURLProtocol.setHandler { request in
+            seenIdempotencyKey.value = request.value(forHTTPHeaderField: "Idempotency-Key")
+            return StubURLProtocol.jsonResponse(url: request.url!, status: 200, body: #"{"ok":true}"#)
+        }
+        let ok: OkResponse = try await client.request(
+            baseURL: "https://watch.example.com",
+            path: "/api/test",
+            method: "POST",
+            token: "abc",
+            serverID: UUID(),
+            requiresAuth: true,
+            idempotencyKey: "idem-123"
+        )
+        XCTAssertTrue(ok.ok)
+        XCTAssertEqual(seenIdempotencyKey.value, "idem-123")
+    }
+}

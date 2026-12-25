@@ -6,42 +6,100 @@ final class BroWatchUITests: XCTestCase {
     }
 
     @MainActor
-    private func launchApp(appearance: String) -> XCUIApplication {
+    private func launchApp(appearance: String, scenario: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["BRO_WATCH_TEST_STORE"] = "uitest-\(UUID().uuidString)"
         app.launchEnvironment["BRO_WATCH_APPEARANCE"] = appearance
+        app.launchEnvironment["BRO_WATCH_UI_MOCK_SCENARIO"] = scenario
         app.launch()
         return app
     }
 
     @MainActor
-    func testBootstrapShellRendersInDarkModeAndSwitchesAppearance() {
-        let app = launchApp(appearance: "dark")
+    func testConnectValidationAdminLoginTabsAppearanceAndSignOut() {
+        let app = launchApp(appearance: "dark", scenario: "admin")
 
-        XCTAssertTrue(app.descendants(matching: .any)["bootstrap.hero"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["connect.hero"].waitForExistence(timeout: 5))
 
-        let lightButton = app.buttons["bootstrap.appearance.light"]
+        // Invalid URL shows inline error without advancing
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 3))
+        urlField.tap()
+        urlField.typeText("watch.example.com/subpath")
+
+        let connectButton = app.buttons["connect.submitButton"]
+        connectButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["connect.errorBanner"].waitForExistence(timeout: 3))
+
+        // Clear and enter valid URL -> routes to LoginView
+        urlField.tap()
+        if let existing = urlField.value as? String {
+            let deleteString = String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count)
+            urlField.typeText(deleteString)
+        }
+        urlField.typeText("https://watch.example.com")
+        connectButton.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["login.hero"].waitForExistence(timeout: 5))
+
+        // Wrong password stays on LoginView with inline error
+        let usernameField = app.textFields["login.usernameField"]
+        let passwordField = app.secureTextFields["login.passwordField"]
+        usernameField.tap()
+        usernameField.typeText("admin")
+        passwordField.tap()
+        passwordField.typeText("wrong")
+        app.buttons["login.submitButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["login.errorBanner"].waitForExistence(timeout: 3))
+
+        // Valid password enters 4-tab Admin AppShell
+        passwordField.tap()
+        passwordField.typeText("12345")
+        app.buttons["login.submitButton"].tap()
+
+        XCTAssertTrue(app.tabBars.buttons["Discover"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Requests"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Downloads"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Admin"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Account"].exists)
+
+        // Switch appearance and sign out on Admin tab
+        app.tabBars.buttons["Admin"].tap()
+        let lightButton = app.buttons["shell.appearance.light"]
         XCTAssertTrue(lightButton.waitForExistence(timeout: 3))
         lightButton.tap()
         XCTAssertTrue(lightButton.isSelected)
 
-        let previewButton = app.buttons["bootstrap.previewSheet"]
-        XCTAssertTrue(previewButton.exists)
-        previewButton.tap()
-
-        let doneButton = app.buttons["Done"]
-        XCTAssertTrue(doneButton.waitForExistence(timeout: 3))
-        doneButton.tap()
-
-        XCTAssertTrue(app.buttons["bootstrap.appearance.dark"].waitForExistence(timeout: 3))
+        let signOutButton = app.buttons["shell.signOutButton"]
+        XCTAssertTrue(signOutButton.waitForExistence(timeout: 3))
+        signOutButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["login.hero"].waitForExistence(timeout: 5))
     }
 
     @MainActor
-    func testBootstrapShellLaunchesCleanlyInLightMode() {
-        let app = launchApp(appearance: "light")
+    func testStandardUserSeesThreeTabAppShellInLightMode() {
+        let app = launchApp(appearance: "light", scenario: "user")
 
-        let lightButton = app.buttons["bootstrap.appearance.light"]
-        XCTAssertTrue(lightButton.waitForExistence(timeout: 5))
-        XCTAssertTrue(lightButton.isSelected)
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("alex")
+
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        XCTAssertTrue(app.tabBars.buttons["Discover"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Requests"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Account"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Downloads"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Admin"].exists)
     }
 }
