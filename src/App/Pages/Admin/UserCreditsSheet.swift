@@ -316,7 +316,7 @@ struct UserCreditsSheet: View {
                                 }
                                 HStack(spacing: 6) {
                                     Text("Balance: \(entry.balanceAfter)")
-                                    if entry.reason == .adminAdjust, let actor = entry.actorUsername {
+                                    if entry.reason == .adminAdjust, let actor = entry.actorUsername, !actor.isEmpty {
                                         Text("· by \(actor)")
                                     }
                                     Text("· \(CreditUtils.formatLedgerTimestamp(epochMs: entry.createdAt, serverTimezone: summary?.serverTimezone))")
@@ -415,12 +415,12 @@ struct UserCreditsSheet: View {
                     )
                 )
                 summary = response.creditSummary
-                entries = CreditUtils.mergeLedgerEntries(existing: entries, incoming: [response.entry])
                 onSummaryUpdated(response.creditSummary)
                 adjustDeltaInput = ""
                 adjustNoteInput = ""
                 feedbackMessage = "Adjusted credits by \(CreditUtils.formatDelta(valid.delta))."
                 AppHaptics.success()
+                await loadPage(1, replace: true)
             } catch {
                 adjustError = error.localizedDescription
             }

@@ -154,6 +154,7 @@ struct FolderBrowserSheet: View {
                 if mediaType == .series, let smart = remembered.smartNaming {
                     smartNaming = smart
                 }
+                collisionPolicy = .error
                 Task { await browse(path: remembered.destinationBaseDir) }
             } label: {
                 HStack(spacing: 10) {
@@ -377,6 +378,7 @@ struct FolderBrowserSheet: View {
                     .tint(Color.watchAccent)
                     .accessibilityIdentifier("folderBrowser.jellyfinToggle")
                     .onChange(of: useJellyfinNaming) { _, _ in
+                        collisionPolicy = .error
                         Task { await refreshPreview() }
                     }
 
@@ -385,6 +387,7 @@ struct FolderBrowserSheet: View {
                         .tint(Color.watchAccent)
                         .accessibilityIdentifier("folderBrowser.smartNamingToggle")
                         .onChange(of: smartNaming) { _, _ in
+                            collisionPolicy = .error
                             Task { await refreshPreview() }
                         }
                 }
@@ -528,6 +531,7 @@ struct FolderBrowserSheet: View {
 
     private func browse(path: String?) async {
         guard let token = session.activeToken else { return }
+        collisionPolicy = .error
         isLoading = true
         errorMessage = nil
         do {

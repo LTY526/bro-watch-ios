@@ -14,13 +14,17 @@ struct JellyfinSettingsView: View {
     @State private var excludedTags: [String] = []
     @State private var newTagInput: String = ""
     @State private var libraryRoots: [LibraryRootDraft] = []
+    @State private var autoSlugLocalIDs: Set<UUID> = []
+    @State private var detectedRoots: [MediaRootInfo] = []
     @State private var hasHydrated: Bool = false
 
     @State private var libraries: [JellyfinLibraryDTO] = []
+    @State private var hasLoadedLibraries: Bool = false
     @State private var isLoadingLibraries: Bool = false
     @State private var librariesError: String?
 
     @State private var isTesting: Bool = false
+    @State private var testError: String?
     @State private var testResult: JellyfinTestResult?
 
     @State private var showingClearKeyConfirmation: Bool = false
@@ -48,11 +52,21 @@ struct JellyfinSettingsView: View {
                 }
 
                 connectionCard
+                if let testError {
+                    statusBanner(message: testError, isError: true)
+                        .accessibilityIdentifier("admin.settings.jellyfin.testErrorBanner")
+                }
                 if let testResult {
                     testResultCard(testResult)
                 }
                 availabilityVisibilityCard
+                detectedMountsCard
                 libraryRootsCard
+
+                if let errorMessage {
+                    statusBanner(message: errorMessage, isError: true)
+                        .accessibilityIdentifier("admin.settings.jellyfin.saveErrorBanner")
+                }
 
                 Button {
                     Task { await save() }
@@ -73,10 +87,16 @@ struct JellyfinSettingsView: View {
         .onAppear {
             hydrateIfNeeded()
         }
+        .task {
+            await loadDetectedRoots()
+        }
         .alert("Clear Stored Jellyfin API Key?", isPresented: $showingClearKeyConfirmation) {
             Button("Clear on Save", role: .destructive) {
                 apiKeyInput = ""
                 clearApiKey = true
+                testResult = nil
+                testError = nil
+                librariesError = nil
             }
             Button("Cancel", role: .cancel) {
                 clearApiKey = false
@@ -104,6 +124,12 @@ struct JellyfinSettingsView: View {
                     .padding(12)
                     .editorialInsetSubCard()
                     .accessibilityIdentifier("admin.settings.jellyfin.urlField")
+                    .onChange(of: jellyfinUrl) { _, _ in
+                        testResult = nil
+                        testError = nil
+                        librariesError = nil
+                        errorMessage = nil
+                    }
 
                 SecureField(
                     hasConfiguredApiKey
@@ -117,6 +143,15 @@ struct JellyfinSettingsView: View {
                 .padding(12)
                 .editorialInsetSubCard()
                 .accessibilityIdentifier("admin.settings.jellyfin.apiKeyField")
+                .onChange(of: apiKeyInput) { _, newValue in
+                    if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        clearApiKey = false
+                    }
+                    testResult = nil
+                    testError = nil
+                    librariesError = nil
+                    errorMessage = nil
+                }
 
                 if hasConfiguredApiKey {
                     Toggle(isOn: Binding(
@@ -126,6 +161,9 @@ struct JellyfinSettingsView: View {
                                 showingClearKeyConfirmation = true
                             } else {
                                 clearApiKey = false
+                                testResult = nil
+                                testError = nil
+                                librariesError = nil
                             }
                         }
                     )) {
@@ -195,7 +233,15 @@ struct JellyfinSettingsView: View {
                         .foregroundStyle(.red)
                 }
 
-                if !libraries.isEmpty {
+                if hasLoadedLibraries && libraries.isEmpty {
+                    Text("No Jellyfin libraries were returned by the server.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("admin.settings.jellyfin.emptyLibraries")
+                } else if !libraries.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Excluded Libraries")
                             .font(.caption.weight(.bold))
@@ -211,18 +257,36 @@ struct JellyfinSettingsView: View {
                                     excludedLibraryIds = SettingsPayloadBuilder.normalizeExcludedLibraryIds(excludedLibraryIds + [lib.id])
                                 }
                             } label: {
-                                HStack(spacing: 10) {
+                                HStack(alignment: .top, spacing: 10) {
                                     Image(systemName: isExcluded ? "checkmark.square.fill" : "square")
                                         .foregroundStyle(isExcluded ? Color.watchAccent : .secondary)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(lib.name)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(.primary)
-                                        if let type = lib.collectionType {
-                                            Text(type)
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
+                                        .padding(.top, 2)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(lib.name)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(.primary)
+                                            if let type = lib.collectionType, !type.isEmpty {
+                                                Text(type)
+                                                    .font(.caption2.weight(.semibold))
+                                                    .foregroundStyle(.secondary)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 1)
+                                                    .background(Color.primary.opacity(0.08), in: Capsule())
+                                            }
                                         }
+                                        if !lib.locations.isEmpty {
+                                            Text(lib.locations.joined(separator: ", "))
+                                                .font(.caption2)
+                                                .monospaced()
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(2)
+                                        }
+                                        Text("ID: \(lib.id)")
+                                            .font(.caption2)
+                                            .monospaced()
+                                            .foregroundStyle(.secondary.opacity(0.85))
+                                            .lineLimit(1)
                                     }
                                     Spacer()
                                 }
@@ -266,13 +330,12 @@ struct JellyfinSettingsView: View {
                             .padding(10)
                             .editorialInsetSubCard()
                             .accessibilityIdentifier("admin.settings.jellyfin.tagInput")
+                            .onSubmit {
+                                flushExcludedTagInput()
+                            }
 
                         Button("Add") {
-                            let parsed = SettingsPayloadBuilder.parseExcludedTagInput(newTagInput)
-                            if !parsed.isEmpty {
-                                excludedTags = SettingsPayloadBuilder.normalizeExcludedTags(excludedTags + parsed)
-                                newTagInput = ""
-                            }
+                            flushExcludedTagInput()
                         }
                         .buttonStyle(.registryOutline)
                         .disabled(newTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -293,6 +356,73 @@ struct JellyfinSettingsView: View {
                 }
             }
         }
+    }
+
+    private var detectedMountsCard: some View {
+        EditorialCardContainer(
+            title: "Detected Container Mounts",
+            trailing: "\(detectedRoots.count)",
+            footer: "Reported from MEDIA_ROOTS in your server container. Tap Use to create a preset."
+        ) {
+            if detectedRoots.isEmpty {
+                Text("No media mount paths reported by the server.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .editorialInsetSubCard()
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(detectedRoots) { root in
+                        let alreadyAdded = libraryRoots.contains {
+                            $0.containerPath.trimmingCharacters(in: .whitespacesAndNewlines) == root.path
+                        }
+                        let statusLabel = (root.exists && root.writable)
+                            ? "WRITABLE"
+                            : (root.exists ? "READ-ONLY" : "MISSING")
+                        let statusTint: Color = (root.exists && root.writable) ? .green : .orange
+
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(root.path)
+                                    .font(.caption.weight(.semibold))
+                                    .monospaced()
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                Text(statusLabel)
+                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(statusTint)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(statusTint.opacity(0.14), in: Capsule())
+                            }
+
+                            Spacer(minLength: 8)
+
+                            Button(alreadyAdded ? "Added" : "Use") {
+                                AppHaptics.selection()
+                                let existingIds = libraryRoots.map(\.id)
+                                let draft = SettingsPayloadBuilder.makeDetectedRootDraft(
+                                    from: root,
+                                    existingIds: existingIds
+                                )
+                                libraryRoots.append(draft)
+                                errorMessage = nil
+                            }
+                            .buttonStyle(.registryOutline)
+                            .controlSize(.small)
+                            .disabled(alreadyAdded)
+                            .accessibilityIdentifier("admin.settings.jellyfin.useMount.\(root.path)")
+                        }
+                        .padding(10)
+                        .editorialInsetSubCard()
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("admin.settings.jellyfin.detectedMountsCard")
     }
 
     private var libraryRootsCard: some View {
@@ -316,12 +446,20 @@ struct JellyfinSettingsView: View {
                                 TextField("Label (e.g. Movies)", text: $root.label)
                                     .font(.subheadline.weight(.semibold))
                                     .onChange(of: root.label) { _, newValue in
-                                        if root.id.isEmpty {
+                                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if autoSlugLocalIDs.contains(root.localID) || root.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                            autoSlugLocalIDs.insert(root.localID)
                                             let existing = libraryRoots.filter { $0.localID != root.localID }.map(\.id)
-                                            root.id = SettingsPayloadBuilder.slugifyRootId(newValue, existingIds: existing)
+                                            let source = trimmed.isEmpty
+                                                ? root.containerPath.split(separator: "/").last.map(String.init) ?? ""
+                                                : trimmed
+                                            root.id = source.isEmpty
+                                                ? ""
+                                                : SettingsPayloadBuilder.slugifyRootId(source, existingIds: existing)
                                         }
                                     }
                                 Button(role: .destructive) {
+                                    autoSlugLocalIDs.remove(root.localID)
                                     libraryRoots.removeAll { $0.localID == root.localID }
                                 } label: {
                                     Image(systemName: "trash")
@@ -331,13 +469,26 @@ struct JellyfinSettingsView: View {
                                 .buttonStyle(.plain)
                             }
 
-                            TextField("Slug ID (e.g. movies)", text: $root.id)
-                                .font(.caption)
-                                .monospaced()
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(8)
-                                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            TextField(
+                                "Slug ID (e.g. movies)",
+                                text: Binding(
+                                    get: { root.id },
+                                    set: { manualID in
+                                        root.id = manualID
+                                        if manualID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                            autoSlugLocalIDs.insert(root.localID)
+                                        } else {
+                                            autoSlugLocalIDs.remove(root.localID)
+                                        }
+                                    }
+                                )
+                            )
+                            .font(.caption)
+                            .monospaced()
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(8)
+                            .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                             TextField("Container path (e.g. /media/movies)", text: $root.containerPath)
                                 .font(.caption)
@@ -346,6 +497,17 @@ struct JellyfinSettingsView: View {
                                 .autocorrectionDisabled()
                                 .padding(8)
                                 .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .onChange(of: root.containerPath) { _, newPath in
+                                    let labelTrimmed = root.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if labelTrimmed.isEmpty && (autoSlugLocalIDs.contains(root.localID) || root.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                                        autoSlugLocalIDs.insert(root.localID)
+                                        let segment = newPath.split(separator: "/").last.map(String.init) ?? ""
+                                        let existing = libraryRoots.filter { $0.localID != root.localID }.map(\.id)
+                                        root.id = segment.isEmpty
+                                            ? ""
+                                            : SettingsPayloadBuilder.slugifyRootId(segment, existingIds: existing)
+                                    }
+                                }
 
                             TextField("Jellyfin path (optional, e.g. /data/movies)", text: $root.jellyfinPath)
                                 .font(.caption)
@@ -362,16 +524,14 @@ struct JellyfinSettingsView: View {
 
                 Button {
                     AppHaptics.selection()
-                    let existingIds = libraryRoots.map(\.id)
-                    let nextId = SettingsPayloadBuilder.slugifyRootId("library", existingIds: existingIds)
-                    libraryRoots.append(
-                        LibraryRootDraft(
-                            id: nextId,
-                            label: "Library",
-                            containerPath: "/media",
-                            jellyfinPath: ""
-                        )
+                    let newRoot = LibraryRootDraft(
+                        id: "",
+                        label: "",
+                        containerPath: "",
+                        jellyfinPath: ""
                     )
+                    autoSlugLocalIDs.insert(newRoot.localID)
+                    libraryRoots.append(newRoot)
                 } label: {
                     Label("Add Library Root", systemImage: "plus.circle.fill")
                         .frame(maxWidth: .infinity)
@@ -429,12 +589,32 @@ struct JellyfinSettingsView: View {
         }
     }
 
+    private func flushExcludedTagInput() {
+        let parsed = SettingsPayloadBuilder.parseExcludedTagInput(newTagInput)
+        if !parsed.isEmpty {
+            excludedTags = SettingsPayloadBuilder.normalizeExcludedTags(excludedTags + parsed)
+        }
+        newTagInput = ""
+    }
+
+    private func loadDetectedRoots() async {
+        guard let token = session.activeToken else { return }
+        if let res = try? await session.apiClient.fetchMediaRoots(
+            baseURL: server.baseURL,
+            token: token,
+            serverID: server.id
+        ) {
+            detectedRoots = res.roots
+        }
+    }
+
     private func runJellyfinTest() async {
+        testError = nil
         errorMessage = nil
         successMessage = nil
         let trimmedUrl = jellyfinUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedUrl.isEmpty && !SettingsPayloadBuilder.isValidHTTPURL(trimmedUrl) {
-            errorMessage = "Jellyfin URL must be a valid http:// or https:// address."
+            testError = "Jellyfin URL must be a valid http:// or https:// address."
             return
         }
         guard let token = session.activeToken else { return }
@@ -455,7 +635,7 @@ struct JellyfinSettingsView: View {
             )
             if testResult?.ok == true { AppHaptics.success() } else { AppHaptics.warning() }
         } catch {
-            errorMessage = error.localizedDescription
+            testError = error.localizedDescription
         }
     }
 
@@ -477,6 +657,7 @@ struct JellyfinSettingsView: View {
                 candidate: candidate.isEmpty ? nil : candidate
             )
             libraries = response.libraries
+            hasLoadedLibraries = true
             AppHaptics.selection()
         } catch {
             librariesError = error.localizedDescription
@@ -486,6 +667,23 @@ struct JellyfinSettingsView: View {
     private func save() async {
         errorMessage = nil
         successMessage = nil
+
+        if !newTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            flushExcludedTagInput()
+        }
+
+        // Auto-slugify any library root whose ID is still blank while label or path is populated
+        for idx in libraryRoots.indices {
+            if libraryRoots[idx].id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let labelTrimmed = libraryRoots[idx].label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let pathSegment = libraryRoots[idx].containerPath.split(separator: "/").last.map(String.init) ?? ""
+                let source = labelTrimmed.isEmpty ? pathSegment : labelTrimmed
+                if !source.isEmpty {
+                    let otherIDs = libraryRoots.enumerated().compactMap { $0.offset == idx ? nil : $0.element.id }
+                    libraryRoots[idx].id = SettingsPayloadBuilder.slugifyRootId(source, existingIds: otherIDs)
+                }
+            }
+        }
 
         let trimmedUrl = jellyfinUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedUrl.isEmpty && !SettingsPayloadBuilder.isValidHTTPURL(trimmedUrl) {
@@ -538,6 +736,7 @@ struct JellyfinSettingsView: View {
                     jellyfinPath: $0.jellyfinPath ?? ""
                 )
             }
+            autoSlugLocalIDs = []
             successMessage = "Jellyfin and library settings saved."
             AppHaptics.success()
         } catch {

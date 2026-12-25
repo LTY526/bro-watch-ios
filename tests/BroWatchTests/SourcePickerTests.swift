@@ -532,6 +532,137 @@ final class SourcePickerTests: XCTestCase {
         XCTAssertEqual(created.path, "/media/movies/SciFi")
     }
 
+    // MARK: - Parity Fixes (H19, M22, L2, L4)
+
+    func testAllowedBatchActionsAndDispositionLabels() {
+        let stream = makeStream(id: "s1", playable: true, url: "https://cdn.example.com/s1.mkv")
+        let matchedRow = BatchReviewRow(
+            season: 1,
+            episode: 1,
+            episodeTitle: "Pilot",
+            requestItemId: 10,
+            confidence: .high,
+            selectedStream: stream,
+            alternatives: [stream],
+            action: .download,
+            note: "",
+            reason: "",
+            loadingStreams: false,
+            error: nil
+        )
+        let unmatchedRow = BatchReviewRow(
+            season: 1,
+            episode: 2,
+            episodeTitle: "Second",
+            requestItemId: 11,
+            confidence: .none,
+            selectedStream: nil,
+            alternatives: [],
+            action: .pending,
+            note: "",
+            reason: "",
+            loadingStreams: false,
+            error: nil
+        )
+
+        // Direct batch download mode (context.requestId == nil)
+        XCTAssertEqual(
+            SourcePickerUtils.allowedBatchActions(for: matchedRow, isRequestFulfillment: false),
+            [.download, .pending]
+        )
+        XCTAssertEqual(
+            SourcePickerUtils.allowedBatchActions(for: unmatchedRow, isRequestFulfillment: false),
+            [.pending]
+        )
+        XCTAssertEqual(
+            SourcePickerUtils.dispositionLabel(for: .pending, isRequestFulfillment: false),
+            "Skip"
+        )
+
+        // Request fulfillment mode (context.requestId != nil)
+        XCTAssertEqual(
+            SourcePickerUtils.allowedBatchActions(for: matchedRow, isRequestFulfillment: true),
+            [.download, .pending, .external, .decline]
+        )
+        XCTAssertEqual(
+            SourcePickerUtils.allowedBatchActions(for: unmatchedRow, isRequestFulfillment: true),
+            [.pending, .external, .decline]
+        )
+        XCTAssertFalse(
+            SourcePickerUtils.allowedBatchActions(for: unmatchedRow, isRequestFulfillment: true).contains(.download)
+        )
+        XCTAssertEqual(
+            SourcePickerUtils.dispositionLabel(for: .pending, isRequestFulfillment: true),
+            "Keep Pending"
+        )
+    }
+
+    func testPlayableStreamCountExcludesUnsupportedAndNullURL() {
+        let playable = makeStream(id: "1", playable: true, url: "https://cdn.example.com/1.mkv")
+        let missingURL = makeStream(id: "2", playable: true, url: nil)
+        let errorRow = makeStream(id: "3", playable: false, unsupportedReason: .errorRow, url: nil)
+        let torrent = makeStream(id: "4", playable: false, unsupportedReason: .infoHash, url: nil)
+
+        XCTAssertEqual(SourcePickerUtils.playableStreamCount([playable, missingURL, errorRow, torrent]), 1)
+        XCTAssertEqual(SourcePickerUtils.playableStreamCount([missingURL, errorRow, torrent]), 0)
+    }
+
+    func testFetchStreamsDoesNotDoublePercentEncode() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [SourcePickerTestURLProtocol.self])
+        nonisolated(unsafe) var capturedAbsoluteURL: String?
+
+        SourcePickerTestURLProtocol.handler = { request in
+            capturedAbsoluteURL = request.url?.absoluteString
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                Data(#"{"type":"series","id":"tt 100%:2:1","streams":[]}"#.utf8)
+            )
+        }
+
+        _ = try await client.fetchStreams(
+            baseURL: server.baseURL,
+            token: "tok",
+            serverID: server.id,
+            mediaType: .series,
+            stremioId: "tt 100%:2:1"
+        )
+
+        let urlStr = try XCTUnwrap(capturedAbsoluteURL)
+        XCTAssertTrue(urlStr.contains("/api/streams/series/tt%20100%25:2:1"), "Got URL: \(urlStr)")
+        XCTAssertFalse(urlStr.contains("%2520"), "Must not double percent-encode space: \(urlStr)")
+        XCTAssertFalse(urlStr.contains("%2525"), "Must not double percent-encode percent sign: \(urlStr)")
+    }
+
+    func testBuildFulfillRequestPayloadOmitsTriggerRefreshWhenNil() throws {
+        let stream = makeStream(id: "s1", playable: true, url: "https://cdn.example.com/s1.mkv")
+        let row = BatchReviewRow(
+            season: -1,
+            episode: -1,
+            episodeTitle: "Dune",
+            requestItemId: 4201,
+            confidence: .high,
+            selectedStream: stream,
+            alternatives: [stream],
+            action: .download,
+            note: "",
+            reason: "",
+            loadingStreams: false,
+            error: nil
+        )
+        let payload = try SourcePickerUtils.buildFulfillRequestPayload(
+            rows: [row],
+            expectedVersion: 2,
+            destinationDir: "/media/movies",
+            useJellyfinNaming: true,
+            smartNaming: nil,
+            collisionPolicy: .error,
+            triggerJellyfinRefresh: nil
+        )
+        let data = try JSONEncoder().encode(payload)
+        let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(obj["triggerJellyfinRefresh"])
+    }
+
     // MARK: - Helpers
 
     private func makeStream(

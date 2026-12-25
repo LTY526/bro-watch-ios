@@ -19,6 +19,17 @@ struct DownloaderSettingsView: View {
     @State private var errorMessage: String?
     @State private var successMessage: String?
 
+    private var perFileExceedsTotal: Bool {
+        let totalVal = Int(globalSpeedValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let perFileVal = Int(perFileSpeedValue.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        return SettingsPayloadBuilder.perFileSpeedExceedsTotal(
+            perFileValue: perFileVal,
+            perFileUnit: perFileSpeedUnit,
+            totalValue: totalVal,
+            totalUnit: globalSpeedUnit
+        )
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
@@ -72,6 +83,20 @@ struct DownloaderSettingsView: View {
                             unit: $perFileSpeedUnit,
                             identifier: "admin.settings.downloader.perFileSpeedField"
                         )
+
+                        if perFileExceedsTotal {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "info.circle.fill")
+                                    .foregroundStyle(.orange)
+                                Text("Per-file speed limit exceeds the global speed limit — active downloads will still be capped at the global speed limit.")
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(10)
+                            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .accessibilityIdentifier("admin.settings.downloader.speedWarning")
+                        }
                     }
                 }
 
@@ -207,6 +232,12 @@ struct DownloaderSettingsView: View {
             )
             maxConcurrentDownloads = updated.maxConcurrentDownloads
             downloadSplit = updated.downloadSplit
+            let updatedGlobal = SettingsPayloadBuilder.parseSpeedLimit(updated.downloadSpeedLimit)
+            globalSpeedValue = String(updatedGlobal.value)
+            globalSpeedUnit = updatedGlobal.unit
+            let updatedPerFile = SettingsPayloadBuilder.parseSpeedLimit(updated.downloadPerFileSpeedLimit)
+            perFileSpeedValue = String(updatedPerFile.value)
+            perFileSpeedUnit = updatedPerFile.unit
             jellyfinNamingEnabled = updated.jellyfinNamingEnabled
             successMessage = "Downloader settings saved."
             AppHaptics.success()

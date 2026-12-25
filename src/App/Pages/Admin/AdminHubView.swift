@@ -9,6 +9,7 @@ struct AdminHubView: View {
     let onOpenCredits: () -> Void
 
     @State private var settingsStore = AdminSettingsStore()
+    @State private var outboxAlertCount: Int = 0
 
     init(
         user: AuthUser,
@@ -34,6 +35,12 @@ struct AdminHubView: View {
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Admin")
         .navigationBarTitleDisplayMode(.large)
+        .task {
+            await loadOutboxAlertCount()
+        }
+        .onAppear {
+            Task { await loadOutboxAlertCount() }
+        }
     }
 
     private var administrationCard: some View {
@@ -72,7 +79,8 @@ struct AdminHubView: View {
                     hubRow(
                         title: "Outbox Jobs",
                         subtitle: "Inspect durable delivery jobs and retry failed or dead tasks",
-                        icon: "paperplane.fill"
+                        icon: "paperplane.fill",
+                        alertBadgeCount: outboxAlertCount
                     )
                 }
                 .buttonStyle(.plain)
@@ -123,7 +131,7 @@ struct AdminHubView: View {
         }
     }
 
-    private func hubRow(title: String, subtitle: String, icon: String) -> some View {
+    private func hubRow(title: String, subtitle: String, icon: String, alertBadgeCount: Int = 0) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.subheadline.weight(.semibold))
@@ -132,9 +140,21 @@ struct AdminHubView: View {
                 .background(Color.watchAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+
+                    if alertBadgeCount > 0 {
+                        Text("\(alertBadgeCount)")
+                            .font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(Color.red.opacity(0.14), in: Capsule())
+                            .accessibilityIdentifier("admin.hub.outboxBadge")
+                    }
+                }
                 Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -149,5 +169,17 @@ struct AdminHubView: View {
         }
         .padding(12)
         .editorialInsetSubCard()
+    }
+
+    private func loadOutboxAlertCount() async {
+        guard let token = session.activeToken else { return }
+        if let response = try? await session.apiClient.fetchOutboxJobs(
+            baseURL: server.baseURL,
+            token: token,
+            serverID: server.id,
+            statusQuery: "failed,dead"
+        ) {
+            outboxAlertCount = response.jobs.filter { $0.status == .failed || $0.status == .dead }.count
+        }
     }
 }

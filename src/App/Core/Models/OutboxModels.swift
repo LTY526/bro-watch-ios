@@ -81,17 +81,19 @@ struct OutboxRetryResponse: Codable, Equatable, Sendable {
 }
 
 enum OutboxFilterTab: String, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
-    case all
+    case active
     case pending
     case failed
     case dead
     case completed
     case running
+    case all
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .active: "Active"
         case .all: "All"
         case .pending: "Pending"
         case .failed: "Failed"
@@ -101,10 +103,11 @@ enum OutboxFilterTab: String, CaseIterable, Identifiable, Equatable, Hashable, S
         }
     }
 
-    /// Always sends an explicit comma-separated status list so "All" returns all five statuses
-    /// (omitting `status` on the server defaults only to `pending,failed,dead`).
+    /// Sends explicit comma-separated statuses: Active (`pending,failed,dead`) matches the web/server default
+    /// so servers with >100 completed jobs never hide failed or dead jobs under the server's LIMIT 100 cap.
     var statusQuery: String {
         switch self {
+        case .active: "pending,failed,dead"
         case .all: "pending,running,completed,failed,dead"
         case .pending: "pending"
         case .failed: "failed"
@@ -116,6 +119,7 @@ enum OutboxFilterTab: String, CaseIterable, Identifiable, Equatable, Hashable, S
 
     func matches(_ status: OutboxJobStatus) -> Bool {
         switch self {
+        case .active: status == .pending || status == .failed || status == .dead
         case .all: true
         case .pending: status == .pending
         case .failed: status == .failed

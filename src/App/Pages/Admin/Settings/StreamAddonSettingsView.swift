@@ -22,6 +22,11 @@ struct StreamAddonSettingsView: View {
         store.settings?.hasAIOStreamsUrl ?? false
     }
 
+    private var canTestManifest: Bool {
+        let trimmed = manifestUrlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty || (hasConfiguredManifest && !clearManifestUrl)
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
@@ -71,6 +76,13 @@ struct StreamAddonSettingsView: View {
                         .padding(12)
                         .editorialInsetSubCard()
                         .accessibilityIdentifier("admin.settings.addon.manifestField")
+                        .onChange(of: manifestUrlInput) { _, newValue in
+                            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                clearManifestUrl = false
+                            }
+                            testResult = nil
+                            errorMessage = nil
+                        }
 
                         if hasConfiguredManifest {
                             Toggle(isOn: Binding(
@@ -80,6 +92,7 @@ struct StreamAddonSettingsView: View {
                                         showingClearConfirmation = true
                                     } else {
                                         clearManifestUrl = false
+                                        testResult = nil
                                     }
                                 }
                             )) {
@@ -109,7 +122,7 @@ struct StreamAddonSettingsView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.registryOutline)
-                    .disabled(isTesting || isSaving)
+                    .disabled(isTesting || isSaving || !canTestManifest)
                     .accessibilityIdentifier("admin.settings.addon.testButton")
 
                     Button {
@@ -136,6 +149,7 @@ struct StreamAddonSettingsView: View {
             Button("Clear on Save", role: .destructive) {
                 manifestUrlInput = ""
                 clearManifestUrl = true
+                testResult = nil
             }
             Button("Cancel", role: .cancel) {
                 clearManifestUrl = false

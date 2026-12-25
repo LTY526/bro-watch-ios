@@ -99,6 +99,17 @@ struct DownloadsView: View {
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.large)
+        .navigationDestination(for: TitleRouteTarget.self) { target in
+            TitleDetailView(
+                user: user,
+                server: server,
+                mediaType: target.mediaType,
+                imdbId: target.imdbId,
+                previewTitle: target.title,
+                previewPosterUrl: target.posterUrl,
+                onSearchPerson: { _ in }
+            )
+        }
         .refreshable {
             await store.refreshAll()
         }
@@ -174,10 +185,27 @@ struct DownloadsView: View {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            Text(dl.title)
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
+                            NavigationLink(
+                                value: TitleRouteTarget(
+                                    mediaType: dl.mediaType,
+                                    imdbId: dl.imdbId,
+                                    title: dl.title,
+                                    posterUrl: nil
+                                )
+                            ) {
+                                HStack(spacing: 4) {
+                                    Text(dl.title)
+                                        .font(.headline.weight(.bold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("downloads.titleLink.\(dl.id)")
 
                             if dl.mediaType == .series && dl.seasonKey >= 0 && dl.episodeKey >= 0 {
                                 Text(WatchFormatting.episodeCode(season: dl.seasonKey, episode: dl.episodeKey))

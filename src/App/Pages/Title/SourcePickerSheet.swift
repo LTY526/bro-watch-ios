@@ -56,9 +56,11 @@ struct SourcePickerSheet: View {
     @State private var resFilter: String = "all"
     @State private var searchQuery: String = ""
     @State private var sortOrder: StreamSortOrder = .addon
+    @State private var streamVisibleLimit: Int = SourcePickerUtils.streamBatchSize
     @State private var selectedStreamID: String?
     @State private var expandedRawStreamID: String?
     @State private var allowUncached: Bool = false
+    @State private var fallbackReason: String = ""
 
     @State private var destinationDir: String = ""
     @State private var rememberedDestinationDir: String?
@@ -126,6 +128,18 @@ struct SourcePickerSheet: View {
                 sort: sortOrder
             )
         )
+    }
+
+    private var playableStreamCount: Int {
+        SourcePickerUtils.playableStreamCount(allStreams)
+    }
+
+    private var visibleStreams: [ParsedStreamDTO] {
+        Array(filteredStreams.prefix(streamVisibleLimit))
+    }
+
+    private var remainingStreamsCount: Int {
+        max(0, filteredStreams.count - visibleStreams.count)
     }
 
     private var selectedStream: ParsedStreamDTO? {
@@ -318,6 +332,7 @@ struct SourcePickerSheet: View {
                     useJellyfinNaming = updatedConfig.useJellyfinNaming
                     smartNaming = updatedConfig.smartNaming
                     collisionPolicy = updatedConfig.collisionPolicy
+                    submitError = nil
                     if let updatedPreview {
                         pathPreview = updatedPreview
                     } else {
@@ -460,6 +475,7 @@ struct SourcePickerSheet: View {
                             get: { currentAnchorEpisode ?? currentSeasonEpisodes.first?.episode ?? 1 },
                             set: { newEp in
                                 anchorEpisodeBySeason[activeSeason] = newEp
+                                streamVisibleLimit = SourcePickerUtils.streamBatchSize
                                 selectedStreamID = nil
                                 allowUncached = false
                                 Task {
@@ -498,27 +514,39 @@ struct SourcePickerSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 12)
             }
+        } else if playableStreamCount == 0 {
+            zeroPlayableStreamsCard
+
+            if !allStreams.isEmpty {
+                EditorialCardContainer(
+                    title: "Unsupported / Addon Rows",
+                    trailing: "\(allStreams.count)"
+                ) {
+                    LazyVStack(spacing: 8) {
+                        ForEach(allStreams) { stream in
+                            streamRow(stream)
+                        }
+                    }
+                }
+            }
         } else if filteredStreams.isEmpty {
             EditorialCardContainer(title: "No Matching Streams") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(
-                        allStreams.isEmpty
-                            ? "No streams were returned by the Stream Addon."
-                            : "No streams match your active filters. Try disabling Cached only or clearing the search query."
+                        "No streams match your active filters. Try disabling Cached only or clearing the search query."
                     )
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
-                    if !allStreams.isEmpty {
-                        Button("Reset Filters") {
-                            cachedOnly = false
-                            playableOnly = false
-                            resFilter = "all"
-                            searchQuery = ""
-                        }
-                        .buttonStyle(.registryOutline)
-                        .controlSize(.small)
+                    Button("Reset Filters") {
+                        cachedOnly = false
+                        playableOnly = false
+                        resFilter = "all"
+                        searchQuery = ""
+                        streamVisibleLimit = SourcePickerUtils.streamBatchSize
                     }
+                    .buttonStyle(.registryOutline)
+                    .controlSize(.small)
                 }
             }
         } else {
@@ -526,9 +554,34 @@ struct SourcePickerSheet: View {
                 title: "Available Streams",
                 trailing: "\(filteredStreams.count) of \(allStreams.count)"
             ) {
-                VStack(spacing: 8) {
-                    ForEach(filteredStreams) { stream in
+                LazyVStack(spacing: 8) {
+                    ForEach(visibleStreams) { stream in
                         streamRow(stream)
+                    }
+
+                    if remainingStreamsCount > 0 {
+                        VStack(spacing: 4) {
+                            Button {
+                                AppHaptics.selection()
+                                streamVisibleLimit = min(
+                                    filteredStreams.count,
+                                    streamVisibleLimit + SourcePickerUtils.streamBatchSize
+                                )
+                            } label: {
+                                Text("Show more streams (\(remainingStreamsCount) remaining)")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.registryOutline)
+                            .controlSize(.small)
+                            .accessibilityIdentifier("sourcePicker.showMoreStreamsButton")
+
+                            Text("Showing \(visibleStreams.count) of \(filteredStreams.count) streams")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        .padding(.top, 4)
                     }
                 }
             }
@@ -551,9 +604,13 @@ struct SourcePickerSheet: View {
                         .autocorrectionDisabled()
                         .font(.subheadline)
                         .accessibilityIdentifier("sourcePicker.searchField")
+                        .onChange(of: searchQuery) { _, _ in
+                            streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                        }
                     if !searchQuery.isEmpty {
                         Button {
                             searchQuery = ""
+                            streamVisibleLimit = SourcePickerUtils.streamBatchSize
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.secondary)
@@ -570,11 +627,17 @@ struct SourcePickerSheet: View {
                         .font(.caption.weight(.semibold))
                         .tint(Color.watchAccent)
                         .accessibilityIdentifier("sourcePicker.cachedOnlyToggle")
+                        .onChange(of: cachedOnly) { _, _ in
+                            streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                        }
 
                     Toggle("Playable only", isOn: $playableOnly)
                         .font(.caption.weight(.semibold))
                         .tint(Color.watchAccent)
                         .accessibilityIdentifier("sourcePicker.playableOnlyToggle")
+                        .onChange(of: playableOnly) { _, _ in
+                            streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                        }
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -584,6 +647,7 @@ struct SourcePickerSheet: View {
                             Button {
                                 AppHaptics.selection()
                                 resFilter = res
+                                streamVisibleLimit = SourcePickerUtils.streamBatchSize
                             } label: {
                                 Text(res == "all" ? "All Res" : res)
                                     .font(.caption2.weight(.bold))
@@ -606,6 +670,9 @@ struct SourcePickerSheet: View {
                     }
                     .pickerStyle(.menu)
                     .tint(Color.watchAccent)
+                    .onChange(of: sortOrder) { _, _ in
+                        streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                    }
 
                     Spacer()
 
@@ -693,6 +760,7 @@ struct SourcePickerSheet: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(Color.watchAccent)
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("sourcePicker.rawInfo.\(stream.id)")
             }
 
             if isRawExpanded {
@@ -726,10 +794,74 @@ struct SourcePickerSheet: View {
             submitError = nil
             Task { await refreshPathPreview() }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityAddTraits(stream.playable ? .isButton : [])
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("sourcePicker.stream.\(stream.id)")
+    }
+
+    private var zeroPlayableStreamsCard: some View {
+        EditorialCardContainer(title: "No Playable HTTP Streams Found") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    let epSuffix: String = {
+                        if context.mediaType == .series, let ep = currentAnchorEpisode {
+                            return " (\(WatchFormatting.episodeCode(season: activeSeason, episode: ep)))"
+                        }
+                        return ""
+                    }()
+                    Text("The Stream Addon returned 0 playable HTTP streams for \(context.title)\(epSuffix).")
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if context.requestId != nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField(
+                            "Optional fulfillment note or rejection reason…",
+                            text: $fallbackReason
+                        )
+                        .font(.caption)
+                        .padding(10)
+                        .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .accessibilityIdentifier("sourcePicker.fallbackReasonField")
+
+                        HStack(spacing: 8) {
+                            Button {
+                                Task { await applyZeroSourceExternal() }
+                            } label: {
+                                Text("Mark Fulfilled Externally")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.registryOutline)
+                            .controlSize(.small)
+                            .disabled(isSubmitting)
+                            .accessibilityIdentifier("sourcePicker.zeroSourceExternalButton")
+
+                            Button(role: .destructive) {
+                                Task { await applyZeroSourceReject() }
+                            } label: {
+                                Text("Reject with Reason")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.registryDestructive)
+                            .controlSize(.small)
+                            .disabled(isSubmitting)
+                            .accessibilityIdentifier("sourcePicker.zeroSourceRejectButton")
+                        }
+                    }
+                    .padding(10)
+                    .editorialInsetSubCard()
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sourcePicker.zeroPlayableWarning")
     }
 
     // MARK: - Batch Review Step
@@ -776,13 +908,26 @@ struct SourcePickerSheet: View {
                 Spacer()
 
                 streamBadge(row.confidence.displayBadge, tint: confidenceTint(row.confidence))
+
+                if row.selectedStream?.cacheStatus == .uncached {
+                    streamBadge("UNCACHED", tint: .orange)
+                }
             }
 
             if let selected = row.selectedStream {
-                Text(selected.filename ?? selected.rawName)
+                let baseName = selected.filename ?? selected.rawName
+                let sizeSuffix = selected.sizeBytes.map { " · \(WatchFormatting.byteSize($0))" } ?? ""
+                Text("\(baseName)\(sizeSuffix)")
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+
+                if let metaSummary = SourcePickerUtils.formatMetadataSummary(selected) {
+                    Text(metaSummary)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             } else {
                 Text(row.error ?? "No automatic stream match found.")
                     .font(.caption2)
@@ -799,7 +944,7 @@ struct SourcePickerSheet: View {
                                 }
                             } label: {
                                 let sizeStr = alt.sizeBytes.map { " · \(WatchFormatting.byteSize($0))" } ?? ""
-                                Text("\(alt.resolution ?? "HTTP")\(sizeStr) · \(alt.releaseGroup ?? alt.filename ?? alt.id)")
+                                Text("\(alt.resolution ?? "HTTP")\(sizeStr) · \(alt.releaseGroup ?? alt.filename ?? alt.id) (\(alt.cacheStatus.displayBadge))")
                             }
                         }
                     } label: {
@@ -828,27 +973,35 @@ struct SourcePickerSheet: View {
 
                 Spacer()
 
-                if context.requestId != nil {
-                    Picker(
-                        "Disposition",
-                        selection: Binding(
-                            get: { row.action },
-                            set: { nextAction in
-                                mutateRow(season: row.season, episode: row.episode) { current in
-                                    var copy = current
-                                    copy.action = nextAction
-                                    return copy
-                                }
+                let isRequestMode = context.requestId != nil
+                let allowedActions = SourcePickerUtils.allowedBatchActions(
+                    for: row,
+                    isRequestFulfillment: isRequestMode
+                )
+                Picker(
+                    "Disposition",
+                    selection: Binding(
+                        get: {
+                            allowedActions.contains(row.action) ? row.action : .pending
+                        },
+                        set: { nextAction in
+                            guard allowedActions.contains(nextAction) else { return }
+                            mutateRow(season: row.season, episode: row.episode) { current in
+                                var copy = current
+                                copy.action = nextAction
+                                return copy
                             }
-                        )
-                    ) {
-                        ForEach(FulfillAction.allCases, id: \.self) { action in
-                            Text(action.displayLabel).tag(action)
                         }
+                    )
+                ) {
+                    ForEach(allowedActions, id: \.self) { action in
+                        Text(SourcePickerUtils.dispositionLabel(for: action, isRequestFulfillment: isRequestMode))
+                            .tag(action)
                     }
-                    .pickerStyle(.menu)
-                    .tint(Color.watchAccent)
                 }
+                .pickerStyle(.menu)
+                .tint(Color.watchAccent)
+                .accessibilityIdentifier("sourcePicker.disposition.\(row.season).\(row.episode)")
             }
 
             if context.requestId != nil && row.action == .external {
@@ -970,6 +1123,44 @@ struct SourcePickerSheet: View {
                 .padding(10)
                 .editorialInsetSubCard()
 
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle(
+                        "Jellyfin Naming",
+                        isOn: Binding(
+                            get: { useJellyfinNaming },
+                            set: { next in
+                                useJellyfinNaming = next
+                                collisionPolicy = .error
+                                submitError = nil
+                                Task { await refreshPathPreview() }
+                            }
+                        )
+                    )
+                    .font(.caption.weight(.semibold))
+                    .tint(Color.watchAccent)
+                    .accessibilityIdentifier("sourcePicker.jellyfinNamingToggle")
+
+                    if context.mediaType == .series {
+                        Toggle(
+                            "Smart Naming (Match existing)",
+                            isOn: Binding(
+                                get: { smartNaming },
+                                set: { next in
+                                    smartNaming = next
+                                    collisionPolicy = .error
+                                    submitError = nil
+                                    Task { await refreshPathPreview() }
+                                }
+                            )
+                        )
+                        .font(.caption.weight(.semibold))
+                        .tint(Color.watchAccent)
+                        .accessibilityIdentifier("sourcePicker.smartNamingToggle")
+                    }
+                }
+                .padding(10)
+                .editorialInsetSubCard()
+
                 if isLoadingPreview {
                     HStack(spacing: 6) {
                         ProgressView()
@@ -992,6 +1183,25 @@ struct SourcePickerSheet: View {
                                 .foregroundStyle(.green)
                         }
 
+                        if collisionPolicy != .error {
+                            HStack {
+                                Text("Collision policy: \(collisionPolicy.shortLabel.uppercased())")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Reset to No-Clobber") {
+                                    AppHaptics.selection()
+                                    collisionPolicy = .error
+                                    submitError = nil
+                                    Task { await refreshPathPreview() }
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.watchAccent)
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("sourcePicker.resetNoClobberButton")
+                            }
+                        }
+
                         if preview.collision && collisionPolicy == .error {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Destination already exists under No-Clobber policy.")
@@ -1000,6 +1210,7 @@ struct SourcePickerSheet: View {
                                 HStack(spacing: 8) {
                                     Button("Keep Both") {
                                         collisionPolicy = .suffix
+                                        submitError = nil
                                         Task { await refreshPathPreview() }
                                     }
                                     .buttonStyle(.registryOutline)
@@ -1007,6 +1218,7 @@ struct SourcePickerSheet: View {
 
                                     Button("Overwrite", role: .destructive) {
                                         collisionPolicy = .overwrite
+                                        submitError = nil
                                         Task { await refreshPathPreview() }
                                     }
                                     .buttonStyle(.registryDestructive)
@@ -1017,6 +1229,23 @@ struct SourcePickerSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
+                    }
+                } else if collisionPolicy != .error && !destinationDir.isEmpty {
+                    HStack {
+                        Text("Collision policy: \(collisionPolicy.shortLabel.uppercased())")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Reset to No-Clobber") {
+                            AppHaptics.selection()
+                            collisionPolicy = .error
+                            submitError = nil
+                            Task { await refreshPathPreview() }
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.watchAccent)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("sourcePicker.resetNoClobberButton")
                     }
                 }
             }
@@ -1147,10 +1376,13 @@ struct SourcePickerSheet: View {
         allStreams = []
         selectedStreamID = nil
         expandedRawStreamID = nil
+        playableOnly = false
         resFilter = "all"
         searchQuery = ""
         sortOrder = .addon
+        streamVisibleLimit = SourcePickerUtils.streamBatchSize
         allowUncached = false
+        fallbackReason = ""
         collisionPolicy = .error
         submitError = nil
         collisionAlertMessage = nil
@@ -1266,6 +1498,7 @@ struct SourcePickerSheet: View {
             )
             guard seq == streamsReqSeq else { return }
             allStreams = response.streams
+            streamVisibleLimit = SourcePickerUtils.streamBatchSize
 
             if let currentID = selectedStreamID,
                response.streams.contains(where: { $0.id == currentID && $0.playable && $0.url != nil }) {
@@ -1296,6 +1529,7 @@ struct SourcePickerSheet: View {
         guard activeSeason != season else { return }
         activeSeason = season
         step = .anchor
+        streamVisibleLimit = SourcePickerUtils.streamBatchSize
         selectedStreamID = nil
         expandedRawStreamID = nil
         allowUncached = false
@@ -1488,7 +1722,7 @@ struct SourcePickerSheet: View {
                     useJellyfinNaming: useJellyfinNaming,
                     smartNaming: context.mediaType == .series ? smartNaming : nil,
                     collisionPolicy: collisionPolicy,
-                    triggerJellyfinRefresh: triggerJellyfinRefresh
+                    triggerJellyfinRefresh: nil
                 )
                 let idempotencyKey = fulfillIdempotencyTracker.key(for: requestId, payload: payload)
                 let response = try await session.apiClient.fulfillRequestWithDownload(
@@ -1567,7 +1801,7 @@ struct SourcePickerSheet: View {
                     useJellyfinNaming: useJellyfinNaming,
                     smartNaming: context.mediaType == .series ? smartNaming : nil,
                     collisionPolicy: collisionPolicy,
-                    triggerJellyfinRefresh: triggerJellyfinRefresh
+                    triggerJellyfinRefresh: batchExternalCount > 0 ? triggerJellyfinRefresh : nil
                 )
                 let idempotencyKey = fulfillIdempotencyTracker.key(for: requestId, payload: payload)
                 let response = try await session.apiClient.fulfillRequestWithDownload(
@@ -1617,6 +1851,79 @@ struct SourcePickerSheet: View {
                 onCompleted(.directBatch(downloads))
                 dismiss()
             }
+        } catch {
+            handleSubmitError(error)
+        }
+    }
+
+    private func applyZeroSourceExternal() async {
+        guard let token = session.activeToken,
+              let requestId = context.requestId,
+              !isSubmitting else { return }
+
+        let itemIds = context.episodes.compactMap(\.requestItemId)
+        let trimmed = fallbackReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = trimmed.isEmpty ? "Added manually to media library" : trimmed
+
+        isSubmitting = true
+        submitError = nil
+        defer { isSubmitting = false }
+
+        do {
+            let payload = FulfillExternalPayload(
+                expectedVersion: context.expectedVersion,
+                requestItemIds: itemIds.isEmpty ? nil : itemIds,
+                note: note,
+                triggerJellyfinRefresh: settings?.jellyfinEnabled ?? false
+            )
+            let response = try await session.apiClient.fulfillRequestExternal(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id,
+                id: requestId,
+                payload: payload,
+                idempotencyKey: "external-\(UUID().uuidString.lowercased())"
+            )
+            liveStore.bumpRequestsRevision()
+            AppHaptics.success()
+            onCompleted(.fulfilledRequest(FulfillRequestResponse(request: response.request, queuedDownloads: [])))
+            dismiss()
+        } catch {
+            handleSubmitError(error)
+        }
+    }
+
+    private func applyZeroSourceReject() async {
+        guard let token = session.activeToken,
+              let requestId = context.requestId,
+              !isSubmitting else { return }
+
+        let itemIds = context.episodes.compactMap(\.requestItemId)
+        let trimmed = fallbackReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reason = trimmed.isEmpty ? "No playable HTTP sources available" : trimmed
+
+        isSubmitting = true
+        submitError = nil
+        defer { isSubmitting = false }
+
+        do {
+            let payload = DeclineRequestPayload(
+                expectedVersion: context.expectedVersion,
+                requestItemIds: itemIds.isEmpty ? nil : itemIds,
+                reason: reason
+            )
+            let response = try await session.apiClient.declineRequest(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id,
+                id: requestId,
+                payload: payload,
+                idempotencyKey: "decline-\(UUID().uuidString.lowercased())"
+            )
+            liveStore.bumpRequestsRevision()
+            AppHaptics.success()
+            onCompleted(.fulfilledRequest(FulfillRequestResponse(request: response.request, queuedDownloads: [])))
+            dismiss()
         } catch {
             handleSubmitError(error)
         }
