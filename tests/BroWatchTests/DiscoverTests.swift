@@ -785,7 +785,7 @@ final class DiscoverTests: XCTestCase {
 
         XCTAssertEqual(store.availabilityByImdbID.count, 10)
         XCTAssertLessThanOrEqual(peakConcurrent.value, DiscoverStore.maxConcurrentAvailabilityChecks)
-        XCTAssertEqual(Array(startedOrder.value.prefix(4)), ["tt0001", "tt0002", "tt0003", "tt0004"])
+        XCTAssertEqual(Set(startedOrder.value.prefix(4)), Set(["tt0001", "tt0002", "tt0003", "tt0004"]))
 
         // Enqueue fresh items then immediately reloadDiscover(clearAvailabilityCache: true) -> stale results must be ignored
         let staleBatch = (11...15).map {

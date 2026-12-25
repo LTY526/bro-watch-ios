@@ -272,6 +272,7 @@ final class DownloadsStore {
                 existing: historyDownloads,
                 incoming: response.downloads
             )
+            pruneActiveFromHistory()
             if let pagination = response.pagination {
                 historyPage = pagination.page
                 historyTotal = pagination.total

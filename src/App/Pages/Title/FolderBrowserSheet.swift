@@ -501,6 +501,9 @@ struct FolderBrowserSheet: View {
             }
         }
         if let remembered = lastDestination?.destinationBaseDir, !remembered.isEmpty {
+            if remembered != preferred {
+                collisionPolicy = .error
+            }
             if await tryBrowse(path: remembered) {
                 isLoading = false
                 return

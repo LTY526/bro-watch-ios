@@ -1619,7 +1619,11 @@ struct SourcePickerSheet: View {
                 copy.alternatives = playable
                 copy.selectedStream = best
                 copy.confidence = best != nil ? .medium : .none
-                if best != nil { copy.action = .download }
+                if best != nil {
+                    copy.action = .download
+                } else if copy.action == .download {
+                    copy.action = .pending
+                }
                 copy.error = playable.isEmpty ? "No playable HTTP streams returned for this episode." : nil
                 return copy
             }
