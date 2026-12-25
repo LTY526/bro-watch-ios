@@ -1,0 +1,286 @@
+import Foundation
+import XCTest
+@testable import BroWatch
+
+@MainActor
+final class AuthSessionStoreTests: XCTestCase {
+    override func tearDown() {
+        StubURLProtocol.setHandler(nil)
+        super.tearDown()
+    }
+
+    private func makeStack() -> (AuthSessionStore, ServerRegistryStore, InMemoryTokenStore, BroWatchAPIClient) {
+        let registry = ServerRegistryStore(defaults: nil)
+        let tokenStore = InMemoryTokenStore()
+        let apiClient = BroWatchAPIClient(protocolClasses: [StubURLProtocol.self])
+        let store = AuthSessionStore(apiClient: apiClient, registry: registry, tokenStore: tokenStore)
+        return (store, registry, tokenStore, apiClient)
+    }
+
+    func testColdLaunchPreservesTokenOnOfflineAnd5xx() async throws {
+        let (store, registry, tokenStore, _) = makeStack()
+        let server = registry.upsert(baseURL: "https://watch.example.com", displayName: "Home")
+        try tokenStore.saveToken("valid-token", for: server.id)
+
+        StubURLProtocol.setHandler { _ in
+            throw URLError(.timedOut)
+        }
+        await store.bootstrap()
+        if case .offlineRetry(let active, _) = store.route {
+            XCTAssertEqual(active.id, server.id)
+        } else {
+            XCTFail("Expected offlineRetry, got \(store.route)")
+        }
+        XCTAssertEqual(tokenStore.readToken(for: server.id), "valid-token")
+
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(url: request.url!, status: 503, body: #"{"error":"Service unavailable"}"#)
+        }
+        await store.retryOfflineSession()
+        if case .offlineRetry = store.route {
+            XCTAssertEqual(tokenStore.readToken(for: server.id), "valid-token")
+        } else {
+            XCTFail("Expected offlineRetry on 503, got \(store.route)")
+        }
+    }
+
+    func testColdLaunchGenuine401ClearsTokenAndOpensLogin() async throws {
+        let (store, registry, tokenStore, _) = makeStack()
+        let server = registry.upsert(baseURL: "https://watch.example.com", displayName: "Home")
+        try tokenStore.saveToken("expired-token", for: server.id)
+
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(url: request.url!, status: 401, body: #"{"error":"Authentication required"}"#)
+        }
+        await store.bootstrap()
+        if case .login(let active, let notice) = store.route {
+            XCTAssertEqual(active.id, server.id)
+            XCTAssertNotNil(notice)
+        } else {
+            XCTFail("Expected login on genuine 401, got \(store.route)")
+        }
+        XCTAssertNil(tokenStore.readToken(for: server.id))
+    }
+
+    func testLoginStoresMobileBearerTokenAndSignOutCallsLogoutAndClearsKeychain() async throws {
+        let (store, _, tokenStore, _) = makeStack()
+        let sawLogoutBearer = XCTestExpectation(description: "Logout called with Bearer token")
+
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/info":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"app":"bro-watch","version":"0.2.0","apiVersion":1}"#)
+            case "/api/auth/status":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            case "/api/auth/login":
+                let body = StubURLProtocol.readBody(from: request)
+                XCTAssertTrue(body.contains(#""clientType":"mobile""#))
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"user":{"id":1,"username":"admin","role":"admin"},"token":"mobile-tok-1","expiresAt":1800000000000}"#
+                )
+            case "/api/auth/logout":
+                if request.value(forHTTPHeaderField: "Authorization") == "Bearer mobile-tok-1" {
+                    sawLogoutBearer.fulfill()
+                }
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"ok":true}"#)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+
+        await store.connectServer(rawURL: "https://watch.example.com", displayName: "Home")
+        guard case .login(let server, _) = store.route else {
+            return XCTFail("Expected login route")
+        }
+
+        await store.submitLogin(username: "admin", password: "password123")
+        guard case .authenticated(let user, let authedServer) = store.route else {
+            return XCTFail("Expected authenticated route")
+        }
+        XCTAssertEqual(user, AuthUser(id: 1, username: "admin", role: .admin))
+        XCTAssertEqual(authedServer.id, server.id)
+        XCTAssertEqual(tokenStore.readToken(for: server.id), "mobile-tok-1")
+
+        await store.signOut()
+        await fulfillment(of: [sawLogoutBearer], timeout: 2)
+        XCTAssertNil(tokenStore.readToken(for: server.id))
+        if case .login(let afterLogoutServer, _) = store.route {
+            XCTAssertEqual(afterLogoutServer.id, server.id)
+        } else {
+            XCTFail("Expected login after signOut")
+        }
+    }
+
+    func testMultiServerSwitchingIsolatesTokensAndIgnoresStale401() async throws {
+        let (store, registry, tokenStore, _) = makeStack()
+        let serverA = registry.upsert(baseURL: "https://a.example.com", displayName: "Server A")
+        let serverB = registry.upsert(baseURL: "https://b.example.com", displayName: "Server B")
+        try tokenStore.saveToken("token-A", for: serverA.id)
+        try tokenStore.saveToken("token-B", for: serverB.id)
+
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            if url.host == "a.example.com" {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token-A")
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"user":{"id":10,"username":"alice","role":"user"}}"#
+                )
+            }
+            if url.host == "b.example.com" {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token-B")
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"user":{"id":20,"username":"bob","role":"admin"}}"#
+                )
+            }
+            throw URLError(.badURL)
+        }
+
+        await store.switchServer(to: serverA)
+        guard case .authenticated(let userA, let activeA) = store.route else {
+            return XCTFail("Expected authenticated on server A")
+        }
+        XCTAssertEqual(userA.username, "alice")
+        XCTAssertEqual(activeA.id, serverA.id)
+
+        await store.switchServer(to: serverB)
+        guard case .authenticated(let userB, let activeB) = store.route else {
+            return XCTFail("Expected authenticated on server B")
+        }
+        XCTAssertEqual(userB.username, "bob")
+        XCTAssertEqual(activeB.id, serverB.id)
+
+        // Stale 401 callback for serverA must NOT log out serverB or delete serverB's token
+        store.handleSessionExpired(for: serverA.id)
+        if case .authenticated(let stillUserB, let stillActiveB) = store.route {
+            XCTAssertEqual(stillUserB.username, "bob")
+            XCTAssertEqual(stillActiveB.id, serverB.id)
+        } else {
+            XCTFail("Stale 401 for server A should not affect active server B")
+        }
+        XCTAssertEqual(tokenStore.readToken(for: serverB.id), "token-B")
+    }
+
+    func testSetupFlowStoresTokenAndHandles409AlreadyCompleted() async throws {
+        let (store, _, tokenStore, _) = makeStack()
+
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/info":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"app":"bro-watch","version":"0.2.0","apiVersion":1}"#)
+            case "/api/auth/status":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":true}"#)
+            case "/api/auth/setup":
+                let body = StubURLProtocol.readBody(from: request)
+                XCTAssertTrue(body.contains(#""clientType":"mobile""#))
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 201,
+                    body: #"{"user":{"id":1,"username":"founder","role":"admin"},"token":"setup-tok","expiresAt":1800000000000}"#
+                )
+            default:
+                throw URLError(.badURL)
+            }
+        }
+
+        await store.connectServer(rawURL: "https://new.example.com", displayName: "New Server")
+        guard case .setup(let server) = store.route else {
+            return XCTFail("Expected setup route")
+        }
+
+        await store.submitSetup(username: "founder", password: "password123")
+        guard case .authenticated(let user, _) = store.route else {
+            return XCTFail("Expected authenticated after setup")
+        }
+        XCTAssertEqual(user.username, "founder")
+        XCTAssertEqual(tokenStore.readToken(for: server.id), "setup-tok")
+
+        // Now test 409 setup conflict routing cleanly to login
+        let (store2, _, _, _) = makeStack()
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/info":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"app":"bro-watch","version":"0.2.0","apiVersion":1}"#)
+            case "/api/auth/status":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":true}"#)
+            case "/api/auth/setup":
+                return StubURLProtocol.jsonResponse(url: url, status: 409, body: #"{"error":"Setup has already been completed"}"#)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+        await store2.connectServer(rawURL: "https://race.example.com", displayName: nil)
+        await store2.submitSetup(username: "founder", password: "password123")
+        if case .login(_, let notice) = store2.route {
+            XCTAssertNotNil(notice)
+        } else {
+            XCTFail("Expected login route on 409 setup conflict")
+        }
+    }
+
+    func testLoginWrongPasswordAndRateLimitFeedback() async {
+        let (store, _, _, _) = makeStack()
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/info":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"app":"bro-watch","version":"0.2.0","apiVersion":1}"#)
+            case "/api/auth/status":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            case "/api/auth/login":
+                return StubURLProtocol.jsonResponse(url: url, status: 401, body: #"{"error":"Invalid username or password"}"#)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+
+        await store.connectServer(rawURL: "https://watch.example.com", displayName: nil)
+        await store.submitLogin(username: "alice", password: "wrong")
+        if case .login = store.route {
+            XCTAssertEqual(store.inlineError, "Invalid username or password")
+        } else {
+            XCTFail("Expected to stay on login after wrong password")
+        }
+
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(
+                url: request.url!,
+                status: 429,
+                headers: ["Retry-After": "45"],
+                body: #"{"error":"Too many requests. Please try again later."}"#
+            )
+        }
+        await store.submitLogin(username: "alice", password: "wrong")
+        XCTAssertEqual(store.retryAfterSeconds, 45)
+        XCTAssertTrue(store.inlineError?.contains("45 seconds") == true)
+    }
+
+    func testColdLaunchMissingTokenKeepsServerAndRemoveServerDeletesToken() async throws {
+        let (store, registry, tokenStore, _) = makeStack()
+        let server = registry.upsert(baseURL: "https://watch.example.com", displayName: "Home")
+
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(url: request.url!, status: 200, body: #"{"needsSetup":false}"#)
+        }
+        await store.bootstrap()
+        if case .login(let active, _) = store.route {
+            XCTAssertEqual(active.id, server.id)
+        } else {
+            XCTFail("Expected login when token missing")
+        }
+
+        try tokenStore.saveToken("tok", for: server.id)
+        store.removeServer(server)
+        XCTAssertNil(tokenStore.readToken(for: server.id))
+        XCTAssertTrue(registry.servers.isEmpty)
+        XCTAssertEqual(store.route, .selectServer)
+    }
+}
