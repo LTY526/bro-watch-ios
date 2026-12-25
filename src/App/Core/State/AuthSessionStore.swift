@@ -21,6 +21,7 @@ final class AuthSessionStore {
     @ObservationIgnored let tokenStore: any TokenStoring
 
     private(set) var route: AuthRoute = .bootstrapping
+    private(set) var emailEnabled: Bool = true
     private(set) var isWorking: Bool = false
     private(set) var inlineError: String?
     private(set) var retryAfterSeconds: Int?
@@ -106,12 +107,14 @@ final class AuthSessionStore {
         registry.remove(serverID: server.id)
         if wasActive {
             clearError()
+            emailEnabled = true
             route = .selectServer
         }
     }
 
     func changeServer() {
         clearError()
+        emailEnabled = true
         route = .selectServer
     }
 
@@ -138,6 +141,7 @@ final class AuthSessionStore {
             guard registry.activeServerID == server.id else { return }
             try tokenStore.saveToken(response.token, for: server.id)
             registry.markConnected(serverID: server.id)
+            emailEnabled = response.emailEnabled
             let refreshedServer = registry.activeServer ?? server
             route = .authenticated(response.user, refreshedServer)
         } catch let error as APIError {
@@ -178,6 +182,7 @@ final class AuthSessionStore {
             guard registry.activeServerID == server.id else { return }
             try tokenStore.saveToken(response.token, for: server.id)
             registry.markConnected(serverID: server.id)
+            emailEnabled = response.emailEnabled
             let refreshedServer = registry.activeServer ?? server
             route = .authenticated(response.user, refreshedServer)
         } catch let error as APIError {
@@ -220,6 +225,7 @@ final class AuthSessionStore {
             _ = try? await apiClient.logout(baseURL: server.baseURL, token: token, serverID: server.id)
         }
         tokenStore.deleteToken(for: server.id)
+        emailEnabled = true
         route = .login(server, notice: nil)
     }
 
@@ -243,6 +249,7 @@ final class AuthSessionStore {
         }
         tokenStore.deleteToken(for: serverID)
         clearError()
+        emailEnabled = true
         route = .login(server, notice: Self.credentialsUpdatedNotice)
     }
 
@@ -263,6 +270,7 @@ final class AuthSessionStore {
         }
         tokenStore.deleteToken(for: serverID)
         clearError()
+        emailEnabled = true
         route = .login(server, notice: Self.sessionExpiredNotice)
     }
 
@@ -314,7 +322,7 @@ final class AuthSessionStore {
         }
 
         do {
-            let user = try await apiClient.fetchMe(
+            let meResponse = try await apiClient.fetchMeSession(
                 baseURL: server.baseURL,
                 token: token,
                 serverID: server.id,
@@ -322,8 +330,9 @@ final class AuthSessionStore {
             )
             guard registry.activeServerID == server.id else { return }
             registry.markConnected(serverID: server.id)
+            emailEnabled = meResponse.emailEnabled
             let updatedServer = registry.activeServer ?? server
-            route = .authenticated(user, updatedServer)
+            route = .authenticated(meResponse.user, updatedServer)
         } catch let error as APIError {
             guard registry.activeServerID == server.id else { return }
             if error.isGenuineSessionExpired {

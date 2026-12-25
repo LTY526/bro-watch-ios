@@ -6,6 +6,7 @@ extension BroWatchAPIClient {
         token: String,
         serverID: UUID,
         status: String? = nil,
+        visibility: RequestVisibility? = nil,
         page: Int = 1,
         pageSize: Int = RequestUtils.defaultPageSize,
         limit: Int? = nil
@@ -20,11 +21,46 @@ extension BroWatchAPIClient {
         if let status, !status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             queryItems.append(URLQueryItem(name: "status", value: status))
         }
+        if let visibility {
+            queryItems.append(URLQueryItem(name: "visibility", value: visibility.rawValue))
+        }
         return try await request(
             baseURL: baseURL,
             path: "/api/requests",
             method: "GET",
             queryItems: queryItems,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func hideRequest(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int
+    ) async throws -> RequestVisibilityResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/requests/\(id)/hide",
+            method: "POST",
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func unhideRequest(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int
+    ) async throws -> RequestVisibilityResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/requests/\(id)/hide",
+            method: "DELETE",
             token: token,
             serverID: serverID,
             requiresAuth: true

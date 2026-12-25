@@ -727,6 +727,219 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Admin"].exists)
     }
 
+    @MainActor
+    func testRequestHideRestoreAndBottomHiddenToggle() {
+        let app = launchApp(appearance: "dark", scenario: "admin")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("admin")
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        app.tabBars.buttons["Requests"].tap()
+        let severanceCard = app.buttons["requests.card.41"]
+        XCTAssertTrue(severanceCard.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["requests.toggleHiddenButton"].exists)
+
+        // Open finished Severance (#41) and tap Hide Request
+        severanceCard.tap()
+        let hideButton = app.buttons["requests.detail.hideButton"]
+        if !hideButton.waitForExistence(timeout: 3) || !hideButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(hideButton.waitForExistence(timeout: 5))
+        hideButton.tap()
+        XCTAssertTrue(app.buttons["requests.detail.restoreButton"].waitForExistence(timeout: 5))
+
+        // Return to Requests list: #41 is hidden from active, bottom Hidden (1) toggle appears
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertFalse(app.buttons["requests.card.41"].waitForExistence(timeout: 2))
+        let toggleHidden = app.buttons["requests.toggleHiddenButton"]
+        if !toggleHidden.waitForExistence(timeout: 3) || !toggleHidden.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(toggleHidden.waitForExistence(timeout: 5))
+        toggleHidden.tap()
+
+        // Hidden mode bypasses top status chips and shows #41
+        XCTAssertTrue(app.descendants(matching: .any)["requests.hiddenModeBanner"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["requests.filter.all"].exists)
+        let hiddenCard = app.buttons["requests.card.41"]
+        XCTAssertTrue(hiddenCard.waitForExistence(timeout: 5))
+
+        // Restore #41 from Detail -> auto-returns list to active
+        hiddenCard.tap()
+        let restoreButton = app.buttons["requests.detail.restoreButton"]
+        if !restoreButton.waitForExistence(timeout: 3) || !restoreButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(restoreButton.waitForExistence(timeout: 5))
+        restoreButton.tap()
+        XCTAssertTrue(app.buttons["requests.detail.hideButton"].waitForExistence(timeout: 5))
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["requests.filter.all"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["requests.card.41"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testDisabledEmailHidesCreateRequestEmailSectionAndRendersReadOnlyDeleteOnlyAccount() {
+        let app = launchApp(appearance: "light", scenario: "user-email-disabled")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("alex")
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        // 1. CreateRequestSheet hides email section when emailEnabled == false
+        let duneCard = app.buttons["discover.card.tt15239678"]
+        XCTAssertTrue(duneCard.waitForExistence(timeout: 5))
+        duneCard.tap()
+
+        let requestBtn = app.buttons["title.requestButton"]
+        XCTAssertTrue(requestBtn.waitForExistence(timeout: 5))
+        requestBtn.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["requestSheet.root"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["requestSheet.emailSection"].exists)
+        let submitBtn = app.buttons["requestSheet.submitButton"]
+        XCTAssertTrue(submitBtn.isEnabled)
+        submitBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["requestSheet.summaryCard"].waitForExistence(timeout: 5))
+        app.buttons["requestSheet.doneButton"].tap()
+
+        // 2. AccountView shows disabled banner above saved emails; Add/Edit/Default disabled, Delete enabled
+        app.tabBars.buttons["Account"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["account.emailDisabledBanner"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["alex@example.com"].waitForExistence(timeout: 5))
+
+        let addBtn = app.buttons["account.addTargetButton"]
+        XCTAssertTrue(addBtn.exists)
+        XCTAssertFalse(addBtn.isEnabled)
+
+        let editBtn = app.buttons["account.target.edit.1"]
+        XCTAssertTrue(editBtn.exists)
+        XCTAssertFalse(editBtn.isEnabled)
+
+        let defaultToggle = app.switches["account.target.default.1"]
+        XCTAssertTrue(defaultToggle.exists)
+        XCTAssertFalse(defaultToggle.isEnabled)
+
+        let deleteBtn = app.buttons["account.target.delete.1"]
+        XCTAssertTrue(deleteBtn.exists)
+        XCTAssertTrue(deleteBtn.isEnabled)
+        deleteBtn.tap()
+        let confirmDelete = app.alerts.buttons["Delete"]
+        XCTAssertTrue(confirmDelete.waitForExistence(timeout: 3))
+        confirmDelete.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["account.targetsEmptyState"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testCaptureT05VisualVerificationScreenshots() throws {
+        guard let outputDirPath = ProcessInfo.processInfo.environment["BRO_WATCH_T05_SCREENSHOT_DIR"],
+              !outputDirPath.isEmpty else {
+            throw XCTSkip("Set TEST_RUNNER_BRO_WATCH_T05_SCREENSHOT_DIR to capture T05 screenshots.")
+        }
+
+        let outputDir = URL(fileURLWithPath: outputDirPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        func saveScreenshot(_ filename: String) throws {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            let data = XCUIScreen.main.screenshot().pngRepresentation
+            try data.write(to: outputDir.appendingPathComponent(filename), options: .atomic)
+        }
+
+        for mode in ["dark", "light"] {
+            // Admin flow: hide request -> capture active list with Hidden (1) toggle + hidden list + SourcePickerSheet
+            let adminApp = launchApp(appearance: mode, scenario: "admin")
+            let urlField = adminApp.textFields["connect.urlField"]
+            XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+            urlField.tap()
+            urlField.typeText("https://watch.example.com")
+            adminApp.buttons["connect.submitButton"].tap()
+            let usernameField = adminApp.textFields["login.usernameField"]
+            XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+            usernameField.tap()
+            usernameField.typeText("admin")
+            let passwordField = adminApp.secureTextFields["login.passwordField"]
+            passwordField.tap()
+            passwordField.typeText("password123")
+            adminApp.buttons["login.submitButton"].tap()
+
+            adminApp.tabBars.buttons["Requests"].tap()
+            let severanceCard = adminApp.buttons["requests.card.41"]
+            XCTAssertTrue(severanceCard.waitForExistence(timeout: 5))
+            severanceCard.tap()
+            let hideBtn = adminApp.buttons["requests.detail.hideButton"]
+            if !hideBtn.waitForExistence(timeout: 3) || !hideBtn.isHittable { adminApp.swipeUp() }
+            XCTAssertTrue(hideBtn.waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-request-detail-hide.png")
+            hideBtn.tap()
+            XCTAssertTrue(adminApp.buttons["requests.detail.restoreButton"].waitForExistence(timeout: 5))
+            adminApp.navigationBars.buttons.element(boundBy: 0).tap()
+            let toggleHidden = adminApp.buttons["requests.toggleHiddenButton"]
+            XCTAssertTrue(toggleHidden.waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-requests-active-hidden-toggle.png")
+            toggleHidden.tap()
+            XCTAssertTrue(adminApp.descendants(matching: .any)["requests.hiddenModeBanner"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-requests-hidden-mode.png")
+            adminApp.terminate()
+
+            // Disabled-email user flow: Account disabled banner + CreateRequestSheet without email section
+            let userApp = launchApp(appearance: mode, scenario: "user-email-disabled")
+            let uUrl = userApp.textFields["connect.urlField"]
+            XCTAssertTrue(uUrl.waitForExistence(timeout: 5))
+            uUrl.tap()
+            uUrl.typeText("https://watch.example.com")
+            userApp.buttons["connect.submitButton"].tap()
+            let uName = userApp.textFields["login.usernameField"]
+            XCTAssertTrue(uName.waitForExistence(timeout: 5))
+            uName.tap()
+            uName.typeText("alex")
+            let uPass = userApp.secureTextFields["login.passwordField"]
+            uPass.tap()
+            uPass.typeText("password123")
+            userApp.buttons["login.submitButton"].tap()
+
+            userApp.tabBars.buttons["Account"].tap()
+            XCTAssertTrue(userApp.descendants(matching: .any)["account.emailDisabledBanner"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-account-email-disabled.png")
+
+            userApp.tabBars.buttons["Discover"].tap()
+            let duneCard = userApp.buttons["discover.card.tt15239678"]
+            XCTAssertTrue(duneCard.waitForExistence(timeout: 5))
+            duneCard.tap()
+            let reqBtn = userApp.buttons["title.requestButton"]
+            XCTAssertTrue(reqBtn.waitForExistence(timeout: 5))
+            reqBtn.tap()
+            XCTAssertTrue(userApp.descendants(matching: .any)["requestSheet.root"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-create-request-email-disabled.png")
+            userApp.terminate()
+        }
+    }
+
     /// Opt-in documentation screenshot generator.
     /// Run with:
     /// `TEST_RUNNER_BRO_WATCH_SCREENSHOT_DIR="$PWD/docs/screenshots" ./scripts/check.sh -only-testing:BroWatchUITests/BroWatchUITests/testCaptureDocumentationScreenshots`

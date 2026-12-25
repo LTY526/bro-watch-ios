@@ -58,6 +58,16 @@ struct RequestDetailView: View {
                     InlineStatusBanner(
                         message: feedbackBanner,
                         style: .success,
+                        actionTitle: store.undoAction != nil ? "Undo" : nil,
+                        actionAccessibilityIdentifier: "requests.detail.undoButton",
+                        actionDisabled: store.isMutating,
+                        onAction: store.undoAction != nil ? {
+                            AppHaptics.selection()
+                            Task {
+                                let ok = await store.performUndo()
+                                if ok { AppHaptics.success() } else { AppHaptics.error() }
+                            }
+                        } : nil,
                         onDismiss: { store.clearBanners() }
                     )
                     .accessibilityIdentifier("requests.detail.feedbackBanner")
@@ -149,6 +159,7 @@ struct RequestDetailView: View {
             if let server {
                 SourcePickerSheet(
                     server: server,
+                    userID: user.id,
                     context: pickerContext,
                     downloadsStore: downloadsStore,
                     onCompleted: { result in
@@ -232,6 +243,15 @@ struct RequestDetailView: View {
                                 fulfillmentMode: req.fulfillmentMode,
                                 isAdmin: isAdmin
                             )
+
+                            if req.hidden {
+                                StatusPillBadge(
+                                    "HIDDEN",
+                                    systemImage: "eye.slash.fill",
+                                    tint: .secondary
+                                )
+                                .accessibilityIdentifier("requests.detail.hiddenBadge")
+                            }
                         }
 
                         if isAdmin, let username = req.username, !username.isEmpty {
@@ -360,8 +380,10 @@ struct RequestDetailView: View {
         let canDecline = isAdmin && !RequestUtils.declineEligibleItems(in: req).isEmpty
         let canReopen = isAdmin && !RequestUtils.reopenEligibleItems(in: req).isEmpty
         let canCancel = isAdmin ? RequestUtils.canAdminCancel(req) : RequestUtils.canUserCancel(req, currentUser: user)
+        let canHide = !req.hidden && RequestUtils.canHide(req)
+        let canRestore = req.hidden
 
-        if canDownload || canExternal || canDecline || canReopen || canCancel {
+        if canDownload || canExternal || canDecline || canReopen || canCancel || canHide || canRestore {
             EditorialCardContainer(title: isAdmin ? "Admin Actions" : "Actions") {
                 VStack(spacing: 10) {
                     if canDownload {
@@ -433,6 +455,46 @@ struct RequestDetailView: View {
                         .controlSize(.large)
                         .disabled(store.isMutating)
                         .accessibilityIdentifier("requests.detail.reopenButton")
+                    }
+
+                    if canRestore {
+                        Button {
+                            AppHaptics.selection()
+                            Task {
+                                let ok = await store.unhideRequest(req)
+                                if ok {
+                                    AppHaptics.success()
+                                } else {
+                                    AppHaptics.error()
+                                }
+                            }
+                        } label: {
+                            Label("Restore Request", systemImage: "eye")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.registryOutline)
+                        .controlSize(.large)
+                        .disabled(store.isMutating)
+                        .accessibilityIdentifier("requests.detail.restoreButton")
+                    } else if canHide {
+                        Button {
+                            AppHaptics.selection()
+                            Task {
+                                let ok = await store.hideRequest(req)
+                                if ok {
+                                    AppHaptics.success()
+                                } else {
+                                    AppHaptics.error()
+                                }
+                            }
+                        } label: {
+                            Label("Hide Request", systemImage: "eye.slash")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.registryOutline)
+                        .controlSize(.large)
+                        .disabled(store.isMutating)
+                        .accessibilityIdentifier("requests.detail.hideButton")
                     }
 
                     if canCancel {

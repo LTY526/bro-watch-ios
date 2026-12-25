@@ -438,6 +438,69 @@ final class AuthSessionStoreTests: XCTestCase {
         XCTAssertNotNil(AuthFormValidator.validateSetup(username: "admin_1.2-3", password: "password123", confirmPassword: "otherpassword"))
         XCTAssertNil(AuthFormValidator.validateSetup(username: "admin_1.2-3", password: "password123", confirmPassword: "password123"))
     }
+
+    func testEmailEnabledHydratedFromLoginSetupBootstrapAndResetOnSignOut() async throws {
+        let (store, registry, tokenStore, _) = makeStack()
+        let profile = registry.upsert(baseURL: "https://watch.example.com", displayName: "Home")
+
+        // 1. Bootstrap via GET /api/auth/me hydrates emailEnabled: false
+        try tokenStore.saveToken("tok-boot", for: profile.id)
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/auth/status":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            case "/api/auth/me":
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"user":{"id":2,"username":"alex","role":"user"},"emailEnabled":false}"#
+                )
+            case "/api/auth/logout":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"ok":true}"#)
+            case "/api/auth/login":
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"user":{"id":2,"username":"alex","role":"user"},"emailEnabled":false,"token":"tok-login","expiresAt":1800000000000}"#
+                )
+            default:
+                return StubURLProtocol.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+        }
+
+        await store.bootstrap()
+        XCTAssertFalse(store.emailEnabled)
+
+        // 2. Sign out resets emailEnabled back to default true
+        await store.signOut()
+        XCTAssertTrue(store.emailEnabled)
+
+        // 3. Login hydrates emailEnabled: false again
+        await store.submitLogin(username: "alex", password: "password123")
+        XCTAssertFalse(store.emailEnabled)
+
+        // 4. Setup hydrates emailEnabled: false
+        tokenStore.deleteToken(for: profile.id)
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/auth/status":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":true}"#)
+            case "/api/auth/setup":
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 201,
+                    body: #"{"user":{"id":1,"username":"admin","role":"admin"},"emailEnabled":false,"token":"tok-setup","expiresAt":1800000000000}"#
+                )
+            default:
+                return StubURLProtocol.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+        }
+        await store.bootstrap()
+        await store.submitSetup(username: "admin", password: "password123")
+        XCTAssertFalse(store.emailEnabled)
+    }
 }
 
 private final class AuthTestLockedArray<T>: @unchecked Sendable {

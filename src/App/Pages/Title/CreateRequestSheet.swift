@@ -78,21 +78,23 @@ struct CreateRequestSheet: View {
     }
 
     private var notifyTargetsPayload: [CreateRequestNotifyTargetPayload]? {
-        RequestNotificationSelectionUtils.buildNotifyTargets(
-            enabled: notifyByEmail,
+        RequestNotificationSelectionUtils.effectiveNotifyTargets(
+            emailEnabled: liveStore.emailEnabled,
+            notifyByEmail: notifyByEmail,
             selectedEmails: selectedEmails,
             savedTargets: savedTargets
         )
     }
 
     private var notifyNeedsSelection: Bool {
-        notifyByEmail && !isLoadingTargets && notifyTargetsPayload == nil
+        guard liveStore.emailEnabled else { return false }
+        return notifyByEmail && !isLoadingTargets && notifyTargetsPayload == nil
     }
 
     private var canSubmit: Bool {
         !isSubmitting
             && !isAddingInlineTarget
-            && !isLoadingTargets
+            && (!liveStore.emailEnabled || !isLoadingTargets)
             && !blockedByCredits
             && !notifyNeedsSelection
             && seriesScopeValidationError == nil
@@ -155,6 +157,15 @@ struct CreateRequestSheet: View {
                     insufficientCreditsMessage = nil
                 }
             }
+            .onChange(of: liveStore.emailEnabled) { _, enabled in
+                if enabled {
+                    Task { await loadEmailTargets() }
+                } else {
+                    targetsError = nil
+                    inlineAddOpen = false
+                    inlineAddError = nil
+                }
+            }
             .task {
                 if meta.mediaType == .series {
                     selectedSeasons = RequestScopeSelector.defaultSelectedSeasons(
@@ -163,8 +174,12 @@ struct CreateRequestSheet: View {
                     )
                 }
                 async let creditsRefresh: Void = liveStore.refreshCredits()
-                async let targetsLoad: Void = loadEmailTargets()
-                _ = await (creditsRefresh, targetsLoad)
+                if liveStore.emailEnabled {
+                    async let targetsLoad: Void = loadEmailTargets()
+                    _ = await (creditsRefresh, targetsLoad)
+                } else {
+                    await creditsRefresh
+                }
             }
         }
         .tint(Color.watchAccent)
@@ -187,7 +202,9 @@ struct CreateRequestSheet: View {
                 }
 
                 noteSection
-                emailNotificationSection
+                if liveStore.emailEnabled {
+                    emailNotificationSection
+                }
 
                 if let insufficientCreditsMessage {
                     errorBanner(title: "Insufficient Request Credits", message: insufficientCreditsMessage)
@@ -708,6 +725,7 @@ struct CreateRequestSheet: View {
                 serverID: server.id,
                 channel: "email"
             )
+            liveStore.applyEmailEnabled(response.emailEnabled)
             savedTargets = response.targets
             if response.maxPerChannel > 0 {
                 maxPerChannel = response.maxPerChannel

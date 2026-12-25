@@ -43,6 +43,17 @@ private struct CreditsConfigUpdatedSSEPayload: Decodable, Sendable {
     let enabled: Bool?
 }
 
+private struct EmailConfigUpdatedSSEPayload: Decodable, Sendable {
+    let enabled: Bool?
+}
+
+private struct RequestVisibilityUpdatedSSEPayload: Decodable, Sendable {
+    let userId: Int?
+    let requestId: Int?
+    let hidden: Bool?
+    let hiddenCount: Int?
+}
+
 private struct DownloadProgressRequestRefPayload: Decodable, Sendable {
     let requestId: Int?
 }
@@ -72,6 +83,8 @@ final class LiveSessionStore {
     @ObservationIgnored private let decoder = JSONDecoder()
 
     private(set) var connectionState: SSEConnectionState = .disconnected
+    private(set) var emailEnabled: Bool = true
+    private(set) var emailConfigRevision: Int = 0
     private(set) var creditSummary: CreditSummaryDTO?
     private(set) var isLoadingCredits: Bool = false
     private(set) var creditsRevision: Int = 0
@@ -126,9 +139,12 @@ final class LiveSessionStore {
 
     // MARK: - Lifecycle
 
-    func sync(user: AuthUser, server: ServerProfile, token: String) {
+    func sync(user: AuthUser, server: ServerProfile, token: String, emailEnabled: Bool? = nil) {
         let nextContext = ActiveSessionContext(user: user, server: server, token: token)
         if activeContext == nextContext && (streamTask != nil || isPausedForBackground) {
+            if let emailEnabled {
+                applyEmailEnabled(emailEnabled)
+            }
             return
         }
 
@@ -140,6 +156,11 @@ final class LiveSessionStore {
         )
 
         disconnect(clearData: switchedIdentity)
+        if let emailEnabled {
+            self.emailEnabled = emailEnabled
+        } else if switchedIdentity {
+            self.emailEnabled = true
+        }
         activeContext = nextContext
         isPausedForBackground = false
         needsReconnectRefresh = false
@@ -164,6 +185,7 @@ final class LiveSessionStore {
         connectionState = .disconnected
 
         if clearData {
+            emailEnabled = true
             creditSummary = nil
             isLoadingCredits = false
             notifications = []
@@ -308,6 +330,12 @@ final class LiveSessionStore {
         activeDownloadCount = max(0, count)
     }
 
+    func applyEmailEnabled(_ enabled: Bool) {
+        guard emailEnabled != enabled else { return }
+        emailEnabled = enabled
+        emailConfigRevision += 1
+    }
+
     func applyCreditSummary(_ summary: CreditSummaryDTO, bumpRevision: Bool = true) {
         creditSummary = summary
         if bumpRevision {
@@ -326,6 +354,7 @@ final class LiveSessionStore {
         let gen = generation
         let refreshers = reconnectRefreshers.map(\.refresher)
 
+        async let emailConfigTask: Void = refreshEmailConfig()
         async let creditsTask: Void = refreshCredits()
         async let notificationsTask: Void = refreshNotifications()
         async let pendingRequestsTask: Void = refreshPendingRequestCount()
@@ -334,7 +363,7 @@ final class LiveSessionStore {
                 await refresher()
             }
         }
-        _ = await (creditsTask, notificationsTask, pendingRequestsTask)
+        _ = await (emailConfigTask, creditsTask, notificationsTask, pendingRequestsTask)
         for task in sliceTasks {
             await task.value
         }
@@ -346,6 +375,23 @@ final class LiveSessionStore {
         if context.user.role == .admin {
             downloadsRevision += 1
             downloadsHistoryRevision += 1
+        }
+    }
+
+    func refreshEmailConfig() async {
+        guard let context = activeContext else { return }
+        let gen = generation
+        let startRevision = emailConfigRevision
+        do {
+            let response = try await apiClient.fetchMeSession(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id
+            )
+            guard gen == generation, emailConfigRevision == startRevision else { return }
+            applyEmailEnabled(response.emailEnabled)
+        } catch {
+            // Retain last known emailEnabled value on transient refresh failure.
         }
     }
 
@@ -593,6 +639,10 @@ final class LiveSessionStore {
             handleCreditsUpdated(event.data, for: user)
         case "credits.config_updated":
             handleCreditsConfigUpdated(event.data)
+        case "email.config_updated":
+            handleEmailConfigUpdated(event.data)
+        case "request.visibility_updated":
+            handleRequestVisibilityUpdated(event.data, for: user)
         case "request.created", "request.updated", "request.fulfilled", "request.declined":
             requestsRevision += 1
             schedulePendingRequestsRefresh()
@@ -718,5 +768,24 @@ final class LiveSessionStore {
         Task { [weak self] in
             await self?.refreshCredits()
         }
+    }
+
+    private func handleEmailConfigUpdated(_ rawJSON: String) {
+        guard let payload = try? decoder.decode(EmailConfigUpdatedSSEPayload.self, from: Data(rawJSON.utf8)),
+              let enabled = payload.enabled else {
+            return
+        }
+        applyEmailEnabled(enabled)
+    }
+
+    private func handleRequestVisibilityUpdated(_ rawJSON: String, for user: AuthUser) {
+        guard let payload = try? decoder.decode(RequestVisibilityUpdatedSSEPayload.self, from: Data(rawJSON.utf8)) else {
+            return
+        }
+        if let targetUserId = payload.userId, targetUserId != user.id {
+            return
+        }
+        requestsRevision += 1
+        schedulePendingRequestsRefresh()
     }
 }

@@ -483,4 +483,141 @@ final class APIClientTests: XCTestCase {
         }
         XCTAssertTrue(expiredServerIDs.value.isEmpty)
     }
+
+    func testPreT01AndT01DecodingDefaultsForEmailEnabledHiddenAndHiddenCount() throws {
+        // Pre-T01 server responses omit emailEnabled, hidden, and hiddenCount
+        let legacyLogin = try JSONDecoder().decode(
+            MobileAuthResponse.self,
+            from: Data(#"{"user":{"id":1,"username":"admin","role":"admin"},"token":"tok","expiresAt":1800000000000}"#.utf8)
+        )
+        XCTAssertTrue(legacyLogin.emailEnabled)
+
+        let legacyMe = try JSONDecoder().decode(
+            AuthUserResponse.self,
+            from: Data(#"{"user":{"id":1,"username":"admin","role":"admin"}}"#.utf8)
+        )
+        XCTAssertTrue(legacyMe.emailEnabled)
+
+        let legacyTargets = try JSONDecoder().decode(
+            NotificationTargetsListResponse.self,
+            from: Data(#"{"targets":[],"maxPerChannel":5}"#.utf8)
+        )
+        XCTAssertTrue(legacyTargets.emailEnabled)
+
+        let legacyRequests = try JSONDecoder().decode(
+            RequestsListResponse.self,
+            from: Data("""
+            {
+              "requests": [{
+                "id": 10, "userId": 2, "mediaType": "movie", "imdbId": "tt0133093",
+                "title": "The Matrix", "status": "available", "version": 1,
+                "counts": {"total": 1, "available": 1, "downloading": 0, "pending": 0, "failed": 0, "declined": 0, "cancelled": 0},
+                "progress": 100, "items": [], "createdAt": 1000, "updatedAt": 1000
+              }]
+            }
+            """.utf8)
+        )
+        XCTAssertEqual(legacyRequests.hiddenCount, 0)
+        XCTAssertEqual(legacyRequests.requests.first?.hidden, false)
+
+        // T01 server responses include emailEnabled: false, hidden: true, hiddenCount: 3
+        let t01Me = try JSONDecoder().decode(
+            AuthUserResponse.self,
+            from: Data(#"{"user":{"id":1,"username":"admin","role":"admin"},"emailEnabled":false}"#.utf8)
+        )
+        XCTAssertFalse(t01Me.emailEnabled)
+
+        let t01Targets = try JSONDecoder().decode(
+            NotificationTargetsListResponse.self,
+            from: Data(#"{"targets":[],"maxPerChannel":5,"emailEnabled":false}"#.utf8)
+        )
+        XCTAssertFalse(t01Targets.emailEnabled)
+
+        let t01Requests = try JSONDecoder().decode(
+            RequestsListResponse.self,
+            from: Data("""
+            {
+              "requests": [{
+                "id": 10, "userId": 2, "mediaType": "movie", "imdbId": "tt0133093",
+                "title": "The Matrix", "status": "available", "version": 1,
+                "counts": {"total": 1, "available": 1, "downloading": 0, "pending": 0, "failed": 0, "declined": 0, "cancelled": 0},
+                "progress": 100, "items": [], "createdAt": 1000, "updatedAt": 1000, "hidden": true
+              }],
+              "hiddenCount": 3
+            }
+            """.utf8)
+        )
+        XCTAssertEqual(t01Requests.hiddenCount, 3)
+        XCTAssertEqual(t01Requests.requests.first?.hidden, true)
+    }
+
+    func testFetchMeSessionAndSourcePickerPreferencesRoundTrip() async throws {
+        let client = makeClient()
+        let capturedPutKeys = LockedBox<[String]>([])
+
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            let method = request.httpMethod ?? "GET"
+            switch (method, url.path) {
+            case ("GET", "/api/auth/me"):
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"user":{"id":1,"username":"admin","role":"admin"},"emailEnabled":false}"#
+                )
+            case ("GET", "/api/me/source-picker-preferences"):
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"preferences":{"resolution":"1080p","sortOrder":"size_desc","cachedOnly":false,"isDefault":false,"updatedAt":1700000000000}}"#
+                )
+            case ("PUT", "/api/me/source-picker-preferences"):
+                let body = StubURLProtocol.readBody(from: request)
+                if let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] {
+                    capturedPutKeys.value = obj.keys.sorted()
+                }
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"preferences":{"resolution":"2160p","sortOrder":"size_asc","cachedOnly":true,"isDefault":false,"updatedAt":1700000001000}}"#
+                )
+            default:
+                return StubURLProtocol.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+        }
+
+        let serverID = UUID()
+        let me = try await client.fetchMeSession(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID
+        )
+        XCTAssertEqual(me.user.username, "admin")
+        XCTAssertFalse(me.emailEnabled)
+
+        let fetched = try await client.fetchSourcePickerPreferences(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID
+        )
+        XCTAssertEqual(fetched.preferences.resolution, "1080p")
+        XCTAssertEqual(fetched.preferences.sortOrder, .sizeDesc)
+        XCTAssertFalse(fetched.preferences.cachedOnly)
+        XCTAssertFalse(fetched.preferences.isDefault)
+
+        let updated = try await client.updateSourcePickerPreferences(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            payload: UpdateSourcePickerPreferencesPayload(
+                resolution: "2160p",
+                sortOrder: .sizeAsc,
+                cachedOnly: true
+            )
+        )
+        XCTAssertEqual(capturedPutKeys.value, ["cachedOnly", "resolution", "sortOrder"])
+        XCTAssertEqual(updated.preferences.resolution, "2160p")
+        XCTAssertEqual(updated.preferences.sortOrder, .sizeAsc)
+        XCTAssertTrue(updated.preferences.cachedOnly)
+    }
 }

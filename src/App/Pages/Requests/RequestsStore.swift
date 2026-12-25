@@ -8,8 +8,21 @@ struct RequestMutationFailure: Error, Equatable, LocalizedError, Sendable {
     var errorDescription: String? { message }
 }
 
+struct RequestUndoAction: Equatable, Sendable {
+    let requestId: Int
+    let title: String
+    let wasHidden: Bool
+}
+
 private struct RequestSSEEventPayload: Decodable, Sendable {
     let requestId: Int?
+}
+
+private struct RequestVisibilitySSEPayload: Decodable, Sendable {
+    let userId: Int?
+    let requestId: Int?
+    let hidden: Bool?
+    let hiddenCount: Int?
 }
 
 @MainActor
@@ -27,6 +40,8 @@ final class RequestsStore {
     let progressThrottleSeconds: TimeInterval
 
     private(set) var activeFilter: RequestFilterTab = .all
+    private(set) var visibility: RequestVisibility = .active
+    private(set) var hiddenCount: Int = 0
     private(set) var requests: [RequestDTO] = []
     private(set) var statusCounts: RequestStatusCounts = .zero
     private(set) var currentPage: Int = 1
@@ -45,6 +60,7 @@ final class RequestsStore {
     private(set) var conflictBanner: String?
     private(set) var lastConflictKind: RequestConflictKind?
     private(set) var feedbackBanner: String?
+    private(set) var undoAction: RequestUndoAction?
     private(set) var isMutating: Bool = false
 
     private struct SessionIdentity: Equatable {
@@ -158,8 +174,9 @@ final class RequestsStore {
     }
 
     func selectFilter(_ filter: RequestFilterTab) async {
-        guard activeFilter != filter || !hasLoadedOnce else { return }
+        guard activeFilter != filter || visibility != .active || !hasLoadedOnce else { return }
         activeFilter = filter
+        visibility = .active
         listGeneration += 1
         currentPage = 1
         totalPages = 1
@@ -168,6 +185,23 @@ final class RequestsStore {
         loadError = nil
         isLoadingMore = false
         await fetchPage(1, replace: true, silent: false, expectedGeneration: listGeneration)
+    }
+
+    func setVisibility(_ nextVisibility: RequestVisibility) async {
+        guard visibility != nextVisibility || !hasLoadedOnce else { return }
+        visibility = nextVisibility
+        listGeneration += 1
+        currentPage = 1
+        totalPages = 1
+        total = 0
+        requests = []
+        loadError = nil
+        isLoadingMore = false
+        await fetchPage(1, replace: true, silent: false, expectedGeneration: listGeneration)
+    }
+
+    func toggleVisibility() async {
+        await setVisibility(visibility == .hidden ? .active : .hidden)
     }
 
     func refreshPageOne(replace: Bool = false, silent: Bool = false) async {
@@ -188,18 +222,25 @@ final class RequestsStore {
 
         guard let context else { return }
         do {
+            let requestedVisibility = visibility
             let response = try await apiClient.fetchRequests(
                 baseURL: context.server.baseURL,
                 token: context.token,
                 serverID: context.server.id,
-                status: activeFilter.statusQuery,
+                status: requestedVisibility == .hidden ? nil : activeFilter.statusQuery,
+                visibility: requestedVisibility,
                 page: targetPage,
                 pageSize: pageSize
             )
             guard gen == listGeneration else { return }
 
             applyStatusCounts(response.statusCounts)
-            requests = RequestUtils.mergePaginated(existing: requests, incoming: response.requests)
+            hiddenCount = max(0, response.hiddenCount)
+            if requestedVisibility == .hidden {
+                requests = RequestUtils.mergePaginatedPreservingOrder(existing: requests, incoming: response.requests)
+            } else {
+                requests = RequestUtils.mergePaginated(existing: requests, incoming: response.requests)
+            }
             if let pagination = response.pagination {
                 currentPage = pagination.page
                 totalPages = max(1, pagination.totalPages)
@@ -296,6 +337,7 @@ final class RequestsStore {
         conflictBanner = nil
         lastConflictKind = nil
         feedbackBanner = nil
+        undoAction = nil
     }
 
     func clearIdempotencyConflictBanner() {
@@ -310,6 +352,100 @@ final class RequestsStore {
     }
 
     // MARK: - Mutations
+
+    func hideRequest(_ request: RequestDTO) async -> Bool {
+        guard let context, !isMutating else { return false }
+        guard RequestUtils.canHide(request) else { return false }
+        isMutating = true
+        clearBanners()
+        defer { isMutating = false }
+
+        do {
+            let response = try await apiClient.hideRequest(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                id: request.id
+            )
+            hiddenCount = max(0, response.hiddenCount)
+            let updated = request.withHidden(true)
+            if activeDetail?.id == request.id {
+                activeDetail = updated
+            }
+            if visibility == .active {
+                requests.removeAll { $0.id == request.id }
+            } else {
+                upsertInListIfMatching(updated)
+            }
+            feedbackBanner = "Hidden \"\(request.title)\"."
+            undoAction = RequestUndoAction(
+                requestId: request.id,
+                title: request.title,
+                wasHidden: true
+            )
+            await refreshPageOne(silent: true)
+            return true
+        } catch {
+            if let conflict = RequestConflictKind.classify(error) {
+                await handleConflict(conflict, requestID: request.id)
+            } else if activeDetail != nil {
+                detailError = error.localizedDescription
+            } else {
+                loadError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
+    func unhideRequest(_ request: RequestDTO) async -> Bool {
+        await unhideRequest(id: request.id, title: request.title)
+    }
+
+    func unhideRequest(id: Int, title: String) async -> Bool {
+        guard let context, !isMutating else { return false }
+        isMutating = true
+        clearBanners()
+        defer { isMutating = false }
+
+        do {
+            let response = try await apiClient.unhideRequest(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                id: id
+            )
+            hiddenCount = max(0, response.hiddenCount)
+            if activeDetail?.id == id {
+                activeDetail = activeDetail?.withHidden(false)
+            }
+            if visibility == .hidden {
+                requests.removeAll { $0.id == id }
+            }
+            feedbackBanner = "Restored \"\(title)\"."
+            undoAction = nil
+            if visibility == .hidden && hiddenCount == 0 {
+                await setVisibility(.active)
+            } else {
+                await refreshPageOne(silent: true)
+            }
+            return true
+        } catch {
+            if activeDetail != nil {
+                detailError = error.localizedDescription
+            } else {
+                loadError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
+    func performUndo() async -> Bool {
+        guard let action = undoAction else { return false }
+        if action.wasHidden {
+            return await unhideRequest(id: action.requestId, title: action.title)
+        }
+        return false
+    }
 
     func cancelRequest(id: Int) async -> Bool {
         guard let context, !isMutating else { return false }
@@ -549,11 +685,13 @@ final class RequestsStore {
         }
 
         do {
+            let requestedVisibility = visibility
             let response = try await apiClient.fetchRequests(
                 baseURL: context.server.baseURL,
                 token: context.token,
                 serverID: context.server.id,
-                status: activeFilter.statusQuery,
+                status: requestedVisibility == .hidden ? nil : activeFilter.statusQuery,
+                visibility: requestedVisibility,
                 page: targetPage,
                 pageSize: pageSize
             )
@@ -561,9 +699,33 @@ final class RequestsStore {
 
             hasLoadedOnce = true
             applyStatusCounts(response.statusCounts)
+            hiddenCount = max(0, response.hiddenCount)
+
+            if requestedVisibility == .hidden && targetPage == 1 && response.requests.isEmpty && response.hiddenCount == 0 {
+                visibility = .active
+                listGeneration += 1
+                currentPage = 1
+                totalPages = 1
+                total = 0
+                requests = []
+                await fetchPage(1, replace: true, silent: silent, expectedGeneration: listGeneration)
+                return
+            }
 
             let effectiveSinglePage = (response.pagination?.totalPages ?? 1) <= 1
-            if replace || effectiveSinglePage {
+            if requestedVisibility == .hidden {
+                if replace || effectiveSinglePage {
+                    requests = RequestUtils.mergePaginatedPreservingOrder(existing: [], incoming: response.requests)
+                    currentPage = response.pagination?.page ?? targetPage
+                } else {
+                    requests = RequestUtils.mergePageOneRefreshPreservingOrder(
+                        existing: requests,
+                        pageOne: response.requests,
+                        currentPage: currentPage
+                    )
+                    currentPage = max(currentPage, response.pagination?.page ?? 1)
+                }
+            } else if replace || effectiveSinglePage {
                 requests = RequestUtils.mergePaginated(existing: [], incoming: response.requests)
                 currentPage = response.pagination?.page ?? targetPage
             } else {
@@ -644,6 +806,29 @@ final class RequestsStore {
 
     private func handleSSEEvent(_ event: SSEEvent) {
         switch event.event {
+        case "request.visibility_updated":
+            let payload = try? decoder.decode(RequestVisibilitySSEPayload.self, from: Data(event.data.utf8))
+            if let targetUserId = payload?.userId, let currentUserID = context?.user.id, targetUserId != currentUserID {
+                return
+            }
+            if let liveStore {
+                lastHandledRequestsRevision = liveStore.requestsRevision
+            }
+            if let nextHiddenCount = payload?.hiddenCount {
+                hiddenCount = max(0, nextHiddenCount)
+            }
+            if let requestId = payload?.requestId, let hidden = payload?.hidden {
+                if activeDetail?.id == requestId {
+                    activeDetail = activeDetail?.withHidden(hidden)
+                }
+                if visibility == .active && hidden {
+                    requests.removeAll { $0.id == requestId }
+                } else if visibility == .hidden && !hidden {
+                    requests.removeAll { $0.id == requestId }
+                }
+            }
+            scheduleLifecycleRefresh(targetRequestID: payload?.requestId)
+
         case "request.created", "request.updated", "request.fulfilled", "request.declined":
             if let liveStore {
                 lastHandledRequestsRevision = liveStore.requestsRevision
@@ -764,10 +949,19 @@ final class RequestsStore {
     }
 
     private func upsertInListIfMatching(_ updated: RequestDTO) {
-        if activeFilter.matches(updated.status) {
-            requests = RequestUtils.mergePaginated(existing: requests, incoming: [updated])
-        } else {
-            requests.removeAll { $0.id == updated.id }
+        switch visibility {
+        case .active:
+            if !updated.hidden && activeFilter.matches(updated.status) {
+                requests = RequestUtils.mergePaginated(existing: requests, incoming: [updated])
+            } else {
+                requests.removeAll { $0.id == updated.id }
+            }
+        case .hidden:
+            if updated.hidden {
+                requests = RequestUtils.mergePaginatedPreservingOrder(existing: requests, incoming: [updated])
+            } else {
+                requests.removeAll { $0.id == updated.id }
+            }
         }
     }
 
@@ -777,6 +971,8 @@ final class RequestsStore {
         detailGeneration += 1
         recentlyResolvedDeepLinkID = nil
         activeFilter = .all
+        visibility = .active
+        hiddenCount = 0
         requests = []
         statusCounts = .zero
         currentPage = 1

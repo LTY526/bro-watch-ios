@@ -580,7 +580,7 @@ struct FulfillRequestResponse: Codable, Equatable, Sendable {
 
 // MARK: - Source Picker Filtering, Batch Review & Payload Helpers
 
-enum StreamSortOrder: String, CaseIterable, Identifiable, Sendable {
+enum StreamSortOrder: String, Codable, CaseIterable, Identifiable, Sendable {
     case addon
     case sizeDesc = "size_desc"
     case sizeAsc = "size_asc"
@@ -593,6 +593,248 @@ enum StreamSortOrder: String, CaseIterable, Identifiable, Sendable {
         case .sizeDesc: "Size (Largest)"
         case .sizeAsc: "Size (Smallest)"
         }
+    }
+}
+
+// MARK: - Per-Admin Source Picker Preferences (D06)
+
+enum SourcePickerPreferenceField: Hashable, Sendable {
+    case resolution
+    case sortOrder
+    case cachedOnly
+}
+
+struct SourcePickerPreferencesDTO: Codable, Equatable, Sendable {
+    let resolution: String
+    let sortOrder: StreamSortOrder
+    let cachedOnly: Bool
+    let isDefault: Bool
+    let updatedAt: Int64?
+
+    init(
+        resolution: String = "all",
+        sortOrder: StreamSortOrder = .addon,
+        cachedOnly: Bool = true,
+        isDefault: Bool = false,
+        updatedAt: Int64? = nil
+    ) {
+        self.resolution = Self.sanitizeResolution(resolution)
+        self.sortOrder = sortOrder
+        self.cachedOnly = cachedOnly
+        self.isDefault = isDefault
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case resolution, sortOrder, cachedOnly, isDefault, updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawRes = try container.decodeIfPresent(String.self, forKey: .resolution) ?? "all"
+        resolution = Self.sanitizeResolution(rawRes)
+        if let rawSort = try container.decodeIfPresent(String.self, forKey: .sortOrder),
+           let parsedSort = StreamSortOrder(rawValue: rawSort) {
+            sortOrder = parsedSort
+        } else {
+            sortOrder = .addon
+        }
+        cachedOnly = try container.decodeIfPresent(Bool.self, forKey: .cachedOnly) ?? true
+        isDefault = try container.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
+        updatedAt = try container.decodeIfPresent(Int64.self, forKey: .updatedAt)
+    }
+
+    static func sanitizeResolution(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed == "all" { return "all" }
+        let normalized = SourcePickerUtils.normalizeResolutionTag(trimmed)
+        return SourcePickerUtils.resolutionChoices.contains(normalized) ? normalized : "all"
+    }
+}
+
+struct SourcePickerPreferencesResponse: Codable, Equatable, Sendable {
+    let preferences: SourcePickerPreferencesDTO
+}
+
+struct UpdateSourcePickerPreferencesPayload: Encodable, Equatable, Sendable {
+    let resolution: String
+    let sortOrder: StreamSortOrder
+    let cachedOnly: Bool
+
+    init(resolution: String, sortOrder: StreamSortOrder, cachedOnly: Bool) {
+        self.resolution = SourcePickerPreferencesDTO.sanitizeResolution(resolution)
+        self.sortOrder = sortOrder
+        self.cachedOnly = cachedOnly
+    }
+}
+
+struct SourcePickerCachedPreferences: Codable, Equatable, Sendable {
+    var resolution: String
+    var sortOrder: StreamSortOrder
+    var cachedOnly: Bool
+
+    init(resolution: String = "all", sortOrder: StreamSortOrder = .addon, cachedOnly: Bool = true) {
+        self.resolution = SourcePickerPreferencesDTO.sanitizeResolution(resolution)
+        self.sortOrder = sortOrder
+        self.cachedOnly = cachedOnly
+    }
+}
+
+enum SourcePickerPreferencesCache: Sendable {
+    static let keyPrefix = "bro-watch.source-picker-prefs"
+
+    static var defaultStore: UserDefaults {
+        if let testStore = ProcessInfo.processInfo.environment["BRO_WATCH_TEST_STORE"],
+           !testStore.isEmpty,
+           let suite = UserDefaults(suiteName: "bro-watch.test.\(testStore)") {
+            return suite
+        }
+        return .standard
+    }
+
+    static func storageKey(serverID: UUID, userID: Int) -> String {
+        "\(keyPrefix).\(serverID.uuidString.lowercased()).\(userID)"
+    }
+
+    static func load(
+        serverID: UUID,
+        userID: Int,
+        defaults: UserDefaults? = nil
+    ) -> SourcePickerCachedPreferences? {
+        let store = defaults ?? defaultStore
+        let key = storageKey(serverID: serverID, userID: userID)
+        guard let data = store.data(forKey: key),
+              let decoded = try? JSONDecoder().decode(SourcePickerCachedPreferences.self, from: data) else {
+            return nil
+        }
+        return SourcePickerCachedPreferences(
+            resolution: decoded.resolution,
+            sortOrder: decoded.sortOrder,
+            cachedOnly: decoded.cachedOnly
+        )
+    }
+
+    static func save(
+        _ preferences: SourcePickerCachedPreferences,
+        serverID: UUID,
+        userID: Int,
+        defaults: UserDefaults? = nil
+    ) {
+        let store = defaults ?? defaultStore
+        let sanitized = SourcePickerCachedPreferences(
+            resolution: preferences.resolution,
+            sortOrder: preferences.sortOrder,
+            cachedOnly: preferences.cachedOnly
+        )
+        let key = storageKey(serverID: serverID, userID: userID)
+        if let data = try? JSONEncoder().encode(sanitized) {
+            store.set(data, forKey: key)
+        }
+    }
+
+    static func clear(
+        serverID: UUID,
+        userID: Int,
+        defaults: UserDefaults? = nil
+    ) {
+        let store = defaults ?? defaultStore
+        store.removeObject(forKey: storageKey(serverID: serverID, userID: userID))
+    }
+}
+
+struct SourcePickerPreferencesCoordinator: Equatable, Sendable {
+    private(set) var values: SourcePickerCachedPreferences
+    private(set) var editedFields: Set<SourcePickerPreferenceField> = []
+    private(set) var hasLocalCache: Bool
+    private(set) var hasServerPrefs: Bool = false
+
+    init(
+        serverID: UUID? = nil,
+        userID: Int? = nil,
+        defaults: UserDefaults? = nil
+    ) {
+        if let serverID, let userID,
+           let cached = SourcePickerPreferencesCache.load(serverID: serverID, userID: userID, defaults: defaults) {
+            self.values = cached
+            self.hasLocalCache = true
+        } else {
+            self.values = SourcePickerCachedPreferences()
+            self.hasLocalCache = false
+        }
+    }
+
+    mutating func reseed(serverID: UUID, userID: Int?, defaults: UserDefaults? = nil) {
+        editedFields.removeAll()
+        hasServerPrefs = false
+        if let userID,
+           let cached = SourcePickerPreferencesCache.load(serverID: serverID, userID: userID, defaults: defaults) {
+            values = cached
+            hasLocalCache = true
+        } else {
+            values = SourcePickerCachedPreferences()
+            hasLocalCache = false
+        }
+    }
+
+    @discardableResult
+    mutating func recordUserEdit(
+        resolution: String? = nil,
+        sortOrder: StreamSortOrder? = nil,
+        cachedOnly: Bool? = nil,
+        serverID: UUID,
+        userID: Int?,
+        defaults: UserDefaults? = nil
+    ) -> UpdateSourcePickerPreferencesPayload {
+        if let resolution {
+            values.resolution = SourcePickerPreferencesDTO.sanitizeResolution(resolution)
+            editedFields.insert(.resolution)
+        }
+        if let sortOrder {
+            values.sortOrder = sortOrder
+            editedFields.insert(.sortOrder)
+        }
+        if let cachedOnly {
+            values.cachedOnly = cachedOnly
+            editedFields.insert(.cachedOnly)
+        }
+        if let userID {
+            SourcePickerPreferencesCache.save(values, serverID: serverID, userID: userID, defaults: defaults)
+            hasLocalCache = true
+        }
+        return UpdateSourcePickerPreferencesPayload(
+            resolution: values.resolution,
+            sortOrder: values.sortOrder,
+            cachedOnly: values.cachedOnly
+        )
+    }
+
+    mutating func reconcileServerPreferences(
+        _ dto: SourcePickerPreferencesDTO,
+        serverID: UUID,
+        userID: Int?,
+        defaults: UserDefaults? = nil
+    ) {
+        hasServerPrefs = true
+        if !editedFields.contains(.resolution) {
+            values.resolution = SourcePickerPreferencesDTO.sanitizeResolution(dto.resolution)
+        }
+        if !editedFields.contains(.sortOrder) {
+            values.sortOrder = dto.sortOrder
+        }
+        if !editedFields.contains(.cachedOnly) {
+            values.cachedOnly = dto.cachedOnly
+        }
+        if let userID, (!dto.isDefault || !editedFields.isEmpty) {
+            SourcePickerPreferencesCache.save(values, serverID: serverID, userID: userID, defaults: defaults)
+            hasLocalCache = true
+        }
+    }
+
+    mutating func applySettingsFallback(cachedOnlyDefault: Bool) {
+        guard !hasServerPrefs, !hasLocalCache, !editedFields.contains(.cachedOnly) else {
+            return
+        }
+        values.cachedOnly = cachedOnlyDefault
     }
 }
 

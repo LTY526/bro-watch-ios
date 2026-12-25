@@ -9,6 +9,15 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         var targets: [NotificationTargetDTO] = []
         var nextTargetID: Int = 500
         var requests: [RequestDTO] = []
+        var hiddenRequestIDs: Set<Int> = []
+        var hiddenOrder: [Int] = []
+        var sourcePickerPreferences = SourcePickerPreferencesDTO(
+            resolution: "all",
+            sortOrder: .addon,
+            cachedOnly: true,
+            isDefault: true,
+            updatedAt: nil
+        )
         var downloads: [DownloadDTO] = []
         var nextDownloadID: Int = 700
         var customSubdirs: [String: [MediaDirEntry]] = [:]
@@ -67,6 +76,45 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
     private nonisolated(unsafe) static var artworkCache: [String: Data] = [:]
 
     static func configure(scenario: String) {
+        let isAdmin = scenario == "admin" || scenario.hasPrefix("admin-")
+        let emailDisabled = scenario.contains("email-disabled")
+        var settings = MockState.defaultSettings
+        if emailDisabled {
+            settings = PublicSettings(
+                hasAIOStreamsUrl: settings.hasAIOStreamsUrl,
+                aiostreamsHostHint: settings.aiostreamsHostHint,
+                jellyfinEnabled: settings.jellyfinEnabled,
+                jellyfinUrl: settings.jellyfinUrl,
+                hasJellyfinApiKey: settings.hasJellyfinApiKey,
+                jellyfinNamingEnabled: settings.jellyfinNamingEnabled,
+                jellyfinExcludedLibraryIds: settings.jellyfinExcludedLibraryIds,
+                jellyfinExcludedTags: settings.jellyfinExcludedTags,
+                libraryRoots: settings.libraryRoots,
+                maxConcurrentDownloads: settings.maxConcurrentDownloads,
+                downloadSplit: settings.downloadSplit,
+                downloadSpeedLimit: settings.downloadSpeedLimit,
+                downloadPerFileSpeedLimit: settings.downloadPerFileSpeedLimit,
+                cachedOnlyDefault: settings.cachedOnlyDefault,
+                creditsEnabled: settings.creditsEnabled,
+                defaultDailyCredits: settings.defaultDailyCredits,
+                serverTimezone: settings.serverTimezone,
+                emailEnabled: false,
+                emailProvider: settings.emailProvider,
+                emailFromAddress: settings.emailFromAddress,
+                emailFromName: settings.emailFromName,
+                hasResendApiKey: settings.hasResendApiKey,
+                smtpHost: settings.smtpHost,
+                smtpPort: settings.smtpPort,
+                smtpSecure: settings.smtpSecure,
+                smtpUser: settings.smtpUser,
+                hasSmtpPassword: settings.hasSmtpPassword,
+                adminEmailRecipients: settings.adminEmailRecipients,
+                adminDigest: settings.adminDigest,
+                userDigest: settings.userDigest,
+                suppressEmailIfReadInApp: settings.suppressEmailIfReadInApp,
+                notifyAdminOnDownloadFailed: settings.notifyAdminOnDownloadFailed
+            )
+        }
         lock.lock()
         state = MockState(
             scenario: scenario,
@@ -74,18 +122,27 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             targets: [
                 NotificationTargetDTO(
                     id: 1,
-                    userId: scenario == "admin" ? 1 : 2,
+                    userId: isAdmin ? 1 : 2,
                     channel: "email",
-                    target: scenario == "admin" ? "admin@example.com" : "alex@example.com",
+                    target: isAdmin ? "admin@example.com" : "alex@example.com",
                     label: "Primary",
                     isDefault: true,
-                    receiveAdminAlerts: scenario == "admin",
+                    receiveAdminAlerts: isAdmin,
                     createdAt: 1_700_000_000_000,
                     updatedAt: 1_700_000_000_000
                 )
             ],
             nextTargetID: 500,
-            requests: Self.initialRequests(isAdmin: scenario == "admin"),
+            requests: Self.initialRequests(isAdmin: isAdmin),
+            hiddenRequestIDs: [],
+            hiddenOrder: [],
+            sourcePickerPreferences: SourcePickerPreferencesDTO(
+                resolution: "all",
+                sortOrder: .addon,
+                cachedOnly: settings.cachedOnlyDefault,
+                isDefault: true,
+                updatedAt: nil
+            ),
             downloads: Self.initialDownloads(),
             nextDownloadID: 700,
             customSubdirs: [:],
@@ -93,7 +150,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             creditBalance: 4,
             users: Self.initialUsers(),
             nextUserID: 10,
-            settings: MockState.defaultSettings,
+            settings: settings,
             outboxJobs: Self.initialOutboxJobs()
         )
         lock.unlock()
@@ -171,44 +228,45 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
 
         case ("POST", "/api/auth/login"):
             let body = readBody(from: request)
+            let emailEnabled = state.settings.emailEnabled
             if body.contains(#""password":"wrong""#) {
                 return json(url: url, status: 401, body: #"{"error":"Invalid username or password"}"#)
             }
-            if scenario == "admin" || body.contains(#""username":"admin""#) {
+            if scenario == "admin" || scenario.hasPrefix("admin-") || body.contains(#""username":"admin""#) {
                 return json(
                     url: url,
                     status: 200,
-                    body: #"{"user":{"id":1,"username":"admin","role":"admin"},"token":"mock-admin-token","expiresAt":1800000000000}"#
+                    body: #"{"user":{"id":1,"username":"admin","role":"admin"},"emailEnabled":\#(emailEnabled),"token":"mock-admin-token","expiresAt":1800000000000}"#
                 )
             }
             return json(
                 url: url,
                 status: 200,
-                body: #"{"user":{"id":2,"username":"alex","role":"user"},"token":"mock-user-token","expiresAt":1800000000000}"#
+                body: #"{"user":{"id":2,"username":"alex","role":"user"},"emailEnabled":\#(emailEnabled),"token":"mock-user-token","expiresAt":1800000000000}"#
             )
 
         case ("POST", "/api/auth/setup"):
             return json(
                 url: url,
                 status: 201,
-                body: #"{"user":{"id":1,"username":"admin","role":"admin"},"token":"mock-setup-token","expiresAt":1800000000000}"#
+                body: #"{"user":{"id":1,"username":"admin","role":"admin"},"emailEnabled":\#(state.settings.emailEnabled),"token":"mock-setup-token","expiresAt":1800000000000}"#
             )
 
         case ("POST", "/api/auth/logout"):
             return json(url: url, status: 200, body: #"{"ok":true}"#)
 
         case ("GET", "/api/auth/me"):
-            if scenario == "admin" || scenario == "setup" {
+            if scenario == "admin" || scenario.hasPrefix("admin-") || scenario == "setup" {
                 return json(
                     url: url,
                     status: 200,
-                    body: #"{"user":{"id":1,"username":"admin","role":"admin"}}"#
+                    body: #"{"user":{"id":1,"username":"admin","role":"admin"},"emailEnabled":\#(state.settings.emailEnabled)}"#
                 )
             }
             return json(
                 url: url,
                 status: 200,
-                body: #"{"user":{"id":2,"username":"alex","role":"user"}}"#
+                body: #"{"user":{"id":2,"username":"alex","role":"user"},"emailEnabled":\#(state.settings.emailEnabled)}"#
             )
 
         case ("GET", "/api/credits/me"):
@@ -311,7 +369,44 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             return encodeJSON(
                 url: url,
                 status: 200,
-                value: NotificationTargetsListResponse(targets: state.targets, maxPerChannel: 5)
+                value: NotificationTargetsListResponse(
+                    targets: state.targets,
+                    maxPerChannel: 5,
+                    emailEnabled: state.settings.emailEnabled
+                )
+            )
+
+        case ("GET", "/api/me/source-picker-preferences"):
+            guard scenario == "admin" || scenario.hasPrefix("admin-") else {
+                return json(url: url, status: 403, body: #"{"error":"Admin access required"}"#)
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: SourcePickerPreferencesResponse(preferences: state.sourcePickerPreferences)
+            )
+
+        case ("PUT", "/api/me/source-picker-preferences"):
+            guard scenario == "admin" || scenario.hasPrefix("admin-") else {
+                return json(url: url, status: 403, body: #"{"error":"Admin access required"}"#)
+            }
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let resolution = (obj["resolution"] as? String) ?? "all"
+            let sortRaw = (obj["sortOrder"] as? String) ?? "addon"
+            let cachedOnly = (obj["cachedOnly"] as? Bool) ?? true
+            let updated = SourcePickerPreferencesDTO(
+                resolution: resolution,
+                sortOrder: StreamSortOrder(rawValue: sortRaw) ?? .addon,
+                cachedOnly: cachedOnly,
+                isDefault: false,
+                updatedAt: Int64(Date().timeIntervalSince1970 * 1000)
+            )
+            state.sourcePickerPreferences = updated
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: SourcePickerPreferencesResponse(preferences: updated)
             )
 
         case ("POST", "/api/me/notification-targets"):
@@ -368,21 +463,35 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             return encodeJSON(url: url, status: 200, value: DeleteNotificationTargetResponse(deleted: true, id: id))
 
         case ("GET", "/api/requests"):
-            let statusParam = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "status" })?.value
+            let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            let visibilityParam = queryItems?.first(where: { $0.name == "visibility" })?.value ?? "active"
+            let statusParam = queryItems?.first(where: { $0.name == "status" })?.value
             let allowedStatuses: Set<String>? = statusParam.map { Set($0.split(separator: ",").map(String.init)) }
-            let filtered = state.requests.filter { req in
-                guard let allowedStatuses else { return true }
-                return allowedStatuses.contains(req.status.rawValue)
+
+            let visibleRequests = state.requests
+                .filter { !state.hiddenRequestIDs.contains($0.id) }
+                .map { $0.withHidden(false) }
+            let counts = Self.computeStatusCounts(visibleRequests)
+            let hiddenCount = state.hiddenRequestIDs.count
+
+            let filtered: [RequestDTO]
+            if visibilityParam == "hidden" {
+                let byID = Dictionary(uniqueKeysWithValues: state.requests.map { ($0.id, $0.withHidden(true)) })
+                filtered = state.hiddenOrder.compactMap { byID[$0] }
+            } else {
+                filtered = visibleRequests.filter { req in
+                    guard let allowedStatuses else { return true }
+                    return allowedStatuses.contains(req.status.rawValue)
+                }
             }
-            let counts = Self.computeStatusCounts(state.requests)
             return encodeJSON(
                 url: url,
                 status: 200,
                 value: RequestsListResponse(
                     requests: filtered,
                     pagination: PaginationMeta(page: 1, pageSize: 20, total: filtered.count, totalPages: 1),
-                    statusCounts: counts
+                    statusCounts: counts,
+                    hiddenCount: hiddenCount
                 )
             )
 
@@ -391,7 +500,51 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             guard let req = state.requests.first(where: { $0.id == id }) else {
                 return json(url: url, status: 404, body: #"{"error":"Request not found","code":"NOT_FOUND"}"#)
             }
-            return encodeJSON(url: url, status: 200, value: RequestResponse(request: req))
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: RequestResponse(request: req.withHidden(state.hiddenRequestIDs.contains(req.id)))
+            )
+
+        case ("POST", let path) where path.hasPrefix("/api/requests/") && path.hasSuffix("/hide"):
+            let id = Int(
+                path.replacingOccurrences(of: "/api/requests/", with: "")
+                    .replacingOccurrences(of: "/hide", with: "")
+            ) ?? -1
+            guard let req = state.requests.first(where: { $0.id == id }) else {
+                return json(url: url, status: 404, body: #"{"error":"Request not found","code":"NOT_FOUND"}"#)
+            }
+            guard RequestUtils.canHide(req) else {
+                return json(
+                    url: url,
+                    status: 409,
+                    body: #"{"error":"Only finished requests with no pending or downloading items can be hidden","code":"REQUEST_NOT_HIDEABLE"}"#
+                )
+            }
+            if state.hiddenRequestIDs.insert(id).inserted {
+                state.hiddenOrder.insert(id, at: 0)
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: RequestVisibilityResponse(requestId: id, hidden: true, hiddenCount: state.hiddenRequestIDs.count)
+            )
+
+        case ("DELETE", let path) where path.hasPrefix("/api/requests/") && path.hasSuffix("/hide"):
+            let id = Int(
+                path.replacingOccurrences(of: "/api/requests/", with: "")
+                    .replacingOccurrences(of: "/hide", with: "")
+            ) ?? -1
+            guard state.requests.contains(where: { $0.id == id }) else {
+                return json(url: url, status: 404, body: #"{"error":"Request not found","code":"NOT_FOUND"}"#)
+            }
+            state.hiddenRequestIDs.remove(id)
+            state.hiddenOrder.removeAll { $0 == id }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: RequestVisibilityResponse(requestId: id, hidden: false, hiddenCount: state.hiddenRequestIDs.count)
+            )
 
         case ("DELETE", let path) where path.hasPrefix("/api/requests/"):
             let id = Int(path.replacingOccurrences(of: "/api/requests/", with: "")) ?? -1
@@ -444,6 +597,10 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let itemIds = obj["requestItemIds"] as? [Int]
             let updated = Self.mutateMockRequest(state.requests[idx], action: "reopen", itemIds: itemIds, text: nil)
             state.requests[idx] = updated
+            if !RequestUtils.canHide(updated) {
+                state.hiddenRequestIDs.remove(id)
+                state.hiddenOrder.removeAll { $0 == id }
+            }
             return encodeJSON(url: url, status: 200, value: RequestResponse(request: updated))
 
         // MARK: - Catalog, Discover, Title Meta, Availability & Request Create (T05)

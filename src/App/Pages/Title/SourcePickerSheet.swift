@@ -33,6 +33,7 @@ struct SourcePickerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let server: ServerProfile
+    let userID: Int?
     let context: SourcePickerContext
     let downloadsStore: DownloadsStore?
     let onCompleted: (SourcePickerCompletionResult) -> Void
@@ -51,11 +52,15 @@ struct SourcePickerSheet: View {
     @State private var streamsError: String?
     @State private var streamsReqSeq: Int = 0
 
-    @State private var cachedOnly: Bool = true
+    @State private var prefsCoordinator: SourcePickerPreferencesCoordinator
+    @State private var prefsSaveSeq: Int = 0
+    @State private var prefsSaveTask: Task<Void, Never>?
+
+    @State private var cachedOnly: Bool
     @State private var playableOnly: Bool = false
-    @State private var resFilter: String = "all"
+    @State private var resFilter: String
     @State private var searchQuery: String = ""
-    @State private var sortOrder: StreamSortOrder = .addon
+    @State private var sortOrder: StreamSortOrder
     @State private var streamVisibleLimit: Int = SourcePickerUtils.streamBatchSize
     @State private var selectedStreamID: String?
     @State private var expandedRawStreamID: String?
@@ -83,16 +88,32 @@ struct SourcePickerSheet: View {
 
     init(
         server: ServerProfile,
+        userID: Int? = nil,
         context: SourcePickerContext,
         downloadsStore: DownloadsStore? = nil,
         onCompleted: @escaping (SourcePickerCompletionResult) -> Void,
         onVersionConflict: ((String) -> Void)? = nil
     ) {
         self.server = server
+        self.userID = userID
         self.context = context
         self.downloadsStore = downloadsStore
         self.onCompleted = onCompleted
         self.onVersionConflict = onVersionConflict
+
+        let seeded = SourcePickerPreferencesCoordinator(serverID: server.id, userID: userID)
+        _prefsCoordinator = State(initialValue: seeded)
+        _cachedOnly = State(initialValue: seeded.values.cachedOnly)
+        _resFilter = State(initialValue: seeded.values.resolution)
+        _sortOrder = State(initialValue: seeded.values.sortOrder)
+    }
+
+    private var resolvedUserID: Int? {
+        if let userID { return userID }
+        if case .authenticated(let user, _) = session.route {
+            return user.id
+        }
+        return nil
     }
 
     // MARK: - Derived State
@@ -532,11 +553,11 @@ struct SourcePickerSheet: View {
                     .foregroundStyle(.secondary)
 
                     Button("Reset Filters") {
-                        cachedOnly = false
+                        AppHaptics.selection()
                         playableOnly = false
-                        resFilter = "all"
                         searchQuery = ""
                         streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                        handleUserPreferenceEdit(resolution: "all", cachedOnly: false)
                     }
                     .buttonStyle(.registryOutline)
                     .controlSize(.small)
@@ -625,15 +646,19 @@ struct SourcePickerSheet: View {
                 .editorialInsetSubCard(highlighted: isSearchFocused)
 
                 VStack(spacing: 0) {
-                    Toggle("Cached only", isOn: $cachedOnly)
+                    Toggle("Cached only", isOn: Binding(
+                        get: { cachedOnly },
+                        set: { next in
+                            AppHaptics.selection()
+                            streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                            handleUserPreferenceEdit(cachedOnly: next)
+                        }
+                    ))
                         .font(.subheadline.weight(.medium))
                         .tint(Color.watchAccent)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                         .accessibilityIdentifier("sourcePicker.cachedOnlyToggle")
-                        .onChange(of: cachedOnly) { _, _ in
-                            streamVisibleLimit = SourcePickerUtils.streamBatchSize
-                        }
 
                     Divider()
                         .padding(.horizontal, 12)
@@ -658,8 +683,8 @@ struct SourcePickerSheet: View {
                                 isSelected: resFilter == res
                             ) {
                                 AppHaptics.selection()
-                                resFilter = res
                                 streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                                handleUserPreferenceEdit(resolution: res)
                             }
                             .accessibilityIdentifier("sourcePicker.res.\(res)")
                         }
@@ -672,8 +697,8 @@ struct SourcePickerSheet: View {
                         ForEach(StreamSortOrder.allCases) { order in
                             Button {
                                 AppHaptics.selection()
-                                sortOrder = order
                                 streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                                handleUserPreferenceEdit(sortOrder: order)
                             } label: {
                                 if sortOrder == order {
                                     Label(order.displayLabel, systemImage: "checkmark")
@@ -1413,15 +1438,73 @@ struct SourcePickerSheet: View {
 
     // MARK: - Async Operations
 
+    private func syncFilterStateFromCoordinator() {
+        cachedOnly = prefsCoordinator.values.cachedOnly
+        resFilter = prefsCoordinator.values.resolution
+        sortOrder = prefsCoordinator.values.sortOrder
+    }
+
+    private func handleUserPreferenceEdit(
+        resolution: String? = nil,
+        sortOrder: StreamSortOrder? = nil,
+        cachedOnly: Bool? = nil
+    ) {
+        let payload = prefsCoordinator.recordUserEdit(
+            resolution: resolution,
+            sortOrder: sortOrder,
+            cachedOnly: cachedOnly,
+            serverID: server.id,
+            userID: resolvedUserID
+        )
+        syncFilterStateFromCoordinator()
+        persistPreferencesToServer(payload)
+    }
+
+    private func persistPreferencesToServer(_ payload: UpdateSourcePickerPreferencesPayload) {
+        guard let token = session.activeToken else { return }
+        prefsSaveSeq += 1
+        let seq = prefsSaveSeq
+        prefsSaveTask?.cancel()
+        let apiClient = session.apiClient
+        let baseURL = server.baseURL
+        let serverID = server.id
+        let uid = resolvedUserID
+
+        prefsSaveTask = Task {
+            do {
+                let response = try await apiClient.updateSourcePickerPreferences(
+                    baseURL: baseURL,
+                    token: token,
+                    serverID: serverID,
+                    payload: payload
+                )
+                guard !Task.isCancelled, seq == prefsSaveSeq else { return }
+                if let uid {
+                    SourcePickerPreferencesCache.save(
+                        SourcePickerCachedPreferences(
+                            resolution: response.preferences.resolution,
+                            sortOrder: response.preferences.sortOrder,
+                            cachedOnly: response.preferences.cachedOnly
+                        ),
+                        serverID: serverID,
+                        userID: uid
+                    )
+                }
+            } catch {
+                // Fail quietly; local scoped cache retains the latest preference.
+            }
+        }
+    }
+
     private func initializeForContext() async {
         step = .anchor
         allStreams = []
         selectedStreamID = nil
         expandedRawStreamID = nil
         playableOnly = false
-        resFilter = "all"
         searchQuery = ""
-        sortOrder = .addon
+        prefsCoordinator.reseed(serverID: server.id, userID: resolvedUserID)
+        syncFilterStateFromCoordinator()
         streamVisibleLimit = SourcePickerUtils.streamBatchSize
         allowUncached = false
         fallbackReason = ""
@@ -1454,6 +1537,11 @@ struct SourcePickerSheet: View {
         guard let token = session.activeToken else { return }
         let apiClient = session.apiClient
 
+        async let prefsFetch = try? apiClient.fetchSourcePickerPreferences(
+            baseURL: server.baseURL,
+            token: token,
+            serverID: server.id
+        )
         async let settingsFetch = try? apiClient.fetchDownloadDefaultsSettings(
             baseURL: server.baseURL,
             token: token,
@@ -1472,15 +1560,31 @@ struct SourcePickerSheet: View {
             imdbId: context.imdbId
         )
 
-        let (settingsRes, rootsRes, lastDestRes) = await (settingsFetch, rootsFetch, lastDestFetch)
+        let (prefsRes, settingsRes, rootsRes, lastDestRes) = await (
+            prefsFetch,
+            settingsFetch,
+            rootsFetch,
+            lastDestFetch
+        )
+
+        if let serverPrefs = prefsRes?.preferences {
+            prefsCoordinator.reconcileServerPreferences(
+                serverPrefs,
+                serverID: server.id,
+                userID: resolvedUserID
+            )
+            syncFilterStateFromCoordinator()
+        }
 
         if let s = settingsRes?.settings {
             settings = s
-            cachedOnly = s.cachedOnlyDefault
+            prefsCoordinator.applySettingsFallback(cachedOnlyDefault: s.cachedOnlyDefault)
+            syncFilterStateFromCoordinator()
             useJellyfinNaming = s.jellyfinNamingEnabled
             triggerJellyfinRefresh = s.jellyfinEnabled
         } else {
-            cachedOnly = true
+            prefsCoordinator.applySettingsFallback(cachedOnlyDefault: true)
+            syncFilterStateFromCoordinator()
             useJellyfinNaming = true
         }
 

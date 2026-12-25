@@ -526,6 +526,90 @@ final class LiveSessionStoreTests: XCTestCase {
         store.disconnect()
     }
 
+    func testEmailConfigHydrationRefreshAllAndVisibilitySSE() async {
+        let serverEmailEnabled = LockedBox(false)
+        LiveStoreTestURLProtocol.handler = { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/auth/me":
+                return Self.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"user":{"id":2,"username":"alex","role":"user"},"emailEnabled":\#(serverEmailEnabled.value)}"#
+                )
+            case "/api/credits/me":
+                return Self.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"enabled":false,"unlimited":false,"balance":null,"dailyAllowance":null,"dailyAllowanceOverride":null,"defaultDailyCredits":5,"serverTimezone":"UTC","lastRefillDay":null,"nextRefillAt":null,"entries":[],"pagination":{"page":1,"pageSize":1,"total":0,"totalPages":1}}"#
+                )
+            case "/api/notifications":
+                return Self.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"notifications":[],"unreadCount":0,"pagination":{"page":1,"pageSize":20,"total":0,"totalPages":1}}"#
+                )
+            case "/api/requests":
+                return Self.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"requests":[],"pagination":{"page":1,"pageSize":200,"total":0,"totalPages":1},"statusCounts":{"all":0,"pending":0,"active":0,"partialFailed":0,"completed":0,"declined":0},"hiddenCount":0}"#
+                )
+            default:
+                return Self.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+        }
+
+        let mockSSE = MockSSEStreamer()
+        let apiClient = BroWatchAPIClient(protocolClasses: [LiveStoreTestURLProtocol.self])
+        let store = LiveSessionStore(apiClient: apiClient, sseClient: mockSSE, sleep: { _ in })
+
+        let streamRef = LockedBox<AsyncThrowingStream<SSEStreamMessage, Error>.Continuation?>(nil)
+        let connectedExp = expectation(description: "connected")
+        mockSSE.onStreamOpened = { _, continuation in
+            streamRef.set(continuation)
+            continuation.yield(.connected)
+            connectedExp.fulfill()
+        }
+
+        // Hydrate from sync(..., emailEnabled: false)
+        store.sync(user: standardUser, server: server, token: "user-tok", emailEnabled: false)
+        await fulfillment(of: [connectedExp], timeout: 2)
+        XCTAssertFalse(store.emailEnabled)
+
+        // SSE email.config_updated flips emailEnabled live
+        let initialRev = store.emailConfigRevision
+        streamRef.value?.yield(.event(SSEEvent(event: "email.config_updated", data: #"{"enabled":true}"#, id: nil)))
+        await waitUntil { store.emailEnabled == true && store.emailConfigRevision == initialRev + 1 }
+        XCTAssertTrue(store.emailEnabled)
+
+        // refreshAll() reconciles emailEnabled from GET /api/auth/me
+        serverEmailEnabled.set(false)
+        await store.refreshAll(triggerRevisions: false)
+        XCTAssertFalse(store.emailEnabled)
+
+        // request.visibility_updated ignores other users, bumps requestsRevision for current user
+        let beforeVisRev = store.requestsRevision
+        streamRef.value?.yield(.event(SSEEvent(
+            event: "request.visibility_updated",
+            data: #"{"userId":999,"requestId":41,"hidden":true,"hiddenCount":1}"#,
+            id: nil
+        )))
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(store.requestsRevision, beforeVisRev)
+
+        streamRef.value?.yield(.event(SSEEvent(
+            event: "request.visibility_updated",
+            data: #"{"userId":2,"requestId":41,"hidden":true,"hiddenCount":1}"#,
+            id: nil
+        )))
+        await waitUntil { store.requestsRevision == beforeVisRev + 1 }
+        XCTAssertEqual(store.requestsRevision, beforeVisRev + 1)
+
+        store.disconnect(clearData: true)
+        XCTAssertTrue(store.emailEnabled)
+    }
+
     // MARK: - Helpers
 
     private func configureDefaultSnapshotStubs(creditsEnabled: Bool, balance: Int?, unreadCount: Int) {

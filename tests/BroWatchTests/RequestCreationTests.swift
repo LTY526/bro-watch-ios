@@ -503,4 +503,40 @@ final class RequestCreationTests: XCTestCase {
         XCTAssertEqual(summary.skippedInLibraryCount, 1)
         XCTAssertEqual(summary.missingCount, 1)
     }
+
+    func testEffectiveNotifyTargetsOmitsNotifyTargetsWhenEmailDisabled() throws {
+        let targets = [
+            NotificationTargetDTO(
+                id: 1, userId: 2, channel: "email", target: "alex@example.com",
+                label: "Primary", isDefault: true, receiveAdminAlerts: false, createdAt: 1, updatedAt: 1
+            ),
+        ]
+
+        let whenDisabled = RequestNotificationSelectionUtils.effectiveNotifyTargets(
+            emailEnabled: false,
+            notifyByEmail: true,
+            selectedEmails: ["alex@example.com"],
+            savedTargets: targets
+        )
+        XCTAssertNil(whenDisabled)
+
+        let whenEnabled = RequestNotificationSelectionUtils.effectiveNotifyTargets(
+            emailEnabled: true,
+            notifyByEmail: true,
+            selectedEmails: ["alex@example.com"],
+            savedTargets: targets
+        )
+        XCTAssertEqual(whenEnabled?.count, 1)
+
+        let payload = CreateRequestPayload.movie(
+            imdbId: "tt15239678",
+            title: "Dune: Part Two",
+            year: "2024",
+            posterUrl: nil,
+            note: nil,
+            notifyTargets: whenDisabled
+        )
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as! [String: Any]
+        XCTAssertNil(json["notifyTargets"], "Disabled email must omit notifyTargets from request payload")
+    }
 }
