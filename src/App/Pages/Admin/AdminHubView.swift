@@ -30,7 +30,8 @@ struct AdminHubView: View {
                 accountCard
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.top, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.bottom, EditorialLayoutMetrics.tabBarScrollClearance)
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Admin")
@@ -105,7 +106,7 @@ struct AdminHubView: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "person.crop.circle.fill")
-                        .font(.title3.weight(.semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.watchAccent)
                         .frame(width: 32, height: 32)
                         .background(Color.watchAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -120,8 +121,8 @@ struct AdminHubView: View {
                     }
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
                 .padding(12)
                 .editorialInsetSubCard()
@@ -146,12 +147,7 @@ struct AdminHubView: View {
                         .foregroundStyle(.primary)
 
                     if alertBadgeCount > 0 {
-                        Text("\(alertBadgeCount)")
-                            .font(.caption2.weight(.bold).monospacedDigit())
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
-                            .background(Color.red.opacity(0.14), in: Capsule())
+                        StatusPillBadge("\(alertBadgeCount)", tint: .red)
                             .accessibilityIdentifier("admin.hub.outboxBadge")
                     }
                 }
@@ -164,8 +160,8 @@ struct AdminHubView: View {
             Spacer(minLength: 8)
 
             Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
         .padding(12)
         .editorialInsetSubCard()

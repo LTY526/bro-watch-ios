@@ -31,29 +31,12 @@ struct DeclineRequestSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            EditorialSheetHeader(
-                title: "Decline Request",
-                confirmTitle: isSubmitting ? "Declining…" : "Decline",
-                confirmEnabled: canSubmit,
-                onCancel: {
-                    store.resetIdempotency()
-                    store.clearIdempotencyConflictBanner()
-                    dismiss()
-                },
-                onConfirm: {
-                    Task { await submit() }
-                }
-            )
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-            .accessibilityIdentifier("requests.declineSheet.header")
-
+        NavigationStack {
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        errorBanner(errorMessage)
+                        InlineStatusBanner(message: errorMessage, style: .error)
+                            .accessibilityIdentifier("requests.declineSheet.errorBanner")
                     }
 
                     EditorialCardContainer(
@@ -88,44 +71,61 @@ struct DeclineRequestSheet: View {
                         title: "Reason (Required)",
                         footer: "Shown directly to the requester."
                     ) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(RequestUtils.declinePresets, id: \.self) { preset in
-                                        let isSelected = trimmedReason == preset
-                                        Button {
-                                            AppHaptics.selection()
-                                            reasonText = preset
-                                        } label: {
-                                            Text(preset)
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(isSelected ? Color.watchOnAccent : .primary)
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 6)
-                                                .background(
-                                                    isSelected ? Color.watchAccent : Color.watchPaper,
-                                                    in: Capsule()
-                                                )
-                                                .overlay {
-                                                    Capsule().strokeBorder(
-                                                        isSelected ? Color.watchAccent : Color.primary.opacity(0.10),
-                                                        lineWidth: 1
-                                                    )
-                                                }
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Quick Presets")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(RequestUtils.declinePresets, id: \.self) { preset in
+                                            EditorialFilterChip(
+                                                title: preset,
+                                                isSelected: trimmedReason == preset
+                                            ) {
+                                                AppHaptics.selection()
+                                                reasonText = preset
+                                            }
                                         }
-                                        .buttonStyle(.plain)
                                     }
+                                    .padding(.vertical, 2)
                                 }
                             }
 
-                            TextField("Reason shown to requester…", text: $reasonText, axis: .vertical)
-                                .lineLimit(2...4)
-                                .padding(12)
-                                .editorialInsetSubCard()
-                                .accessibilityIdentifier("requests.declineSheet.reasonField")
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Decline Reason")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("Reason shown to requester…", text: $reasonText, axis: .vertical)
+                                    .font(.subheadline)
+                                    .lineLimit(2...4)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .editorialInsetSubCard()
+                                    .accessibilityIdentifier("requests.declineSheet.reasonField")
+                            }
                         }
                     }
-
+                }
+                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle("Decline Request")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        store.resetIdempotency()
+                        store.clearIdempotencyConflictBanner()
+                        dismiss()
+                    }
+                    .disabled(isSubmitting)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                EditorialStickyFooterBar {
                     Button(role: .destructive) {
                         Task { await submit() }
                     } label: {
@@ -133,20 +133,21 @@ struct DeclineRequestSheet: View {
                             if isSubmitting {
                                 ProgressView()
                                     .controlSize(.small)
+                                Text("Declining…")
+                            } else {
+                                Label("Decline Selected", systemImage: "xmark.circle.fill")
                             }
-                            Text(isSubmitting ? "Declining…" : "Decline Selected")
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.registryDestructive)
+                    .controlSize(.large)
                     .disabled(!canSubmit)
                     .accessibilityIdentifier("requests.declineSheet.submitButton")
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.bottom, 28)
             }
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .tint(Color.watchAccent)
         .interactiveDismissDisabled(isSubmitting)
         .onDisappear {
             store.clearIdempotencyConflictBanner()
@@ -193,20 +194,6 @@ struct DeclineRequestSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("requests.declineSheet.item.\(item.id)")
-    }
-
-    private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .editorialInsetSubCard()
-        .accessibilityIdentifier("requests.declineSheet.errorBanner")
     }
 
     private func submit() async {

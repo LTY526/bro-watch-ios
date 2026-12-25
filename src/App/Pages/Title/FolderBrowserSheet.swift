@@ -109,6 +109,7 @@ struct FolderBrowserSheet: View {
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
             .navigationTitle("Destination Folder")
             .navigationBarTitleDisplayMode(.inline)
@@ -117,6 +118,7 @@ struct FolderBrowserSheet: View {
                     Button("Cancel") {
                         dismiss()
                     }
+                    .disabled(isCreatingFolder)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Use Folder") {
@@ -131,8 +133,7 @@ struct FolderBrowserSheet: View {
                         onApply(config, pathPreview)
                         dismiss()
                     }
-                    .fontWeight(.semibold)
-                    .disabled(browseResult == nil)
+                    .disabled(browseResult == nil || isCreatingFolder)
                     .accessibilityIdentifier("folderBrowser.confirmButton")
                 }
             }
@@ -142,6 +143,8 @@ struct FolderBrowserSheet: View {
                 await initialize()
             }
         }
+        .tint(Color.watchAccent)
+        .interactiveDismissDisabled(isCreatingFolder)
     }
 
     // MARK: - Cards
@@ -187,35 +190,18 @@ struct FolderBrowserSheet: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(rootChoices, id: \.path) { choice in
-                        let isSelected = browseResult?.mountRoot == choice.path
-                        Button {
+                        EditorialFilterChip(
+                            title: choice.label,
+                            systemImage: "externaldrive.fill",
+                            isSelected: browseResult?.mountRoot == choice.path
+                        ) {
                             AppHaptics.selection()
                             Task { await browse(path: choice.path) }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "externaldrive.fill")
-                                    .font(.caption2)
-                                Text(choice.label)
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .foregroundStyle(isSelected ? Color.watchOnAccent : .primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(
-                                isSelected ? Color.watchAccent : Color.watchPaper,
-                                in: Capsule()
-                            )
-                            .overlay {
-                                Capsule().strokeBorder(
-                                    isSelected ? Color.watchAccent : Color.primary.opacity(0.1),
-                                    lineWidth: 1
-                                )
-                            }
                         }
-                        .buttonStyle(.plain)
                         .accessibilityIdentifier("folderBrowser.rootChip.\(choice.path)")
                     }
                 }
+                .padding(.vertical, 2)
             }
         }
     }
@@ -254,16 +240,7 @@ struct FolderBrowserSheet: View {
                 }
 
                 if let errorMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    InlineStatusBanner(message: errorMessage, style: .error)
                 }
 
                 if isLoading {
@@ -320,8 +297,8 @@ struct FolderBrowserSheet: View {
                                             .lineLimit(1)
                                         Spacer()
                                         Image(systemName: "chevron.right")
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundStyle(.secondary)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary)
                                     }
                                     .padding(10)
                                     .editorialInsetSubCard()
@@ -343,15 +320,12 @@ struct FolderBrowserSheet: View {
         ) {
             HStack(spacing: 8) {
                 TextField("Folder name…", text: $newFolderName)
+                    .font(.subheadline)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(Color.primary.opacity(0.1), lineWidth: 1)
-                    )
+                    .padding(.vertical, 10)
+                    .editorialInsetSubCard()
                     .accessibilityIdentifier("folderBrowser.newFolderField")
 
                 Button {
@@ -364,7 +338,7 @@ struct FolderBrowserSheet: View {
                         Label("Create", systemImage: "folder.badge.plus")
                     }
                 }
-                .buttonStyle(.registrySecondary)
+                .buttonStyle(.registryOutline)
                 .disabled(isCreatingFolder || newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("folderBrowser.createFolderButton")
             }
@@ -375,6 +349,7 @@ struct FolderBrowserSheet: View {
         EditorialCardContainer(title: "Naming & Collision Policy") {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Jellyfin Naming", isOn: $useJellyfinNaming)
+                    .font(.subheadline.weight(.medium))
                     .tint(Color.watchAccent)
                     .accessibilityIdentifier("folderBrowser.jellyfinToggle")
                     .onChange(of: useJellyfinNaming) { _, _ in
@@ -384,6 +359,7 @@ struct FolderBrowserSheet: View {
 
                 if mediaType == .series {
                     Toggle("Smart Naming (Match Existing Series Style)", isOn: $smartNaming)
+                        .font(.subheadline.weight(.medium))
                         .tint(Color.watchAccent)
                         .accessibilityIdentifier("folderBrowser.smartNamingToggle")
                         .onChange(of: smartNaming) { _, _ in
@@ -442,17 +418,10 @@ struct FolderBrowserSheet: View {
                     }
 
                     if preview.collision && collisionPolicy == .error {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                            Text("Destination file already exists. Switch Collision Policy to Suffix or Overwrite, or pick another folder.")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        InlineStatusBanner(
+                            message: "Destination file already exists. Switch Collision Policy to Suffix or Overwrite, or pick another folder.",
+                            style: .warning
+                        )
                         .accessibilityIdentifier("folderBrowser.collisionWarning")
                     }
                 } else if let current = browseResult {

@@ -19,29 +19,17 @@ struct OutboxView: View {
                 filterBar
 
                 if let feedbackMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Color.watchAccent)
-                        Text(feedbackMessage)
-                            .font(.caption.weight(.medium))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(12)
-                    .editorialInsetSubCard(highlighted: true)
+                    InlineStatusBanner(
+                        message: feedbackMessage,
+                        style: .success,
+                        onDismiss: { self.feedbackMessage = nil }
+                    )
                     .accessibilityIdentifier("admin.outbox.feedbackBanner")
                 }
 
                 if let loadError {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(loadError)
-                            .font(.caption.weight(.medium))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.outbox.errorBanner")
+                    InlineStatusBanner(message: loadError, style: .error)
+                        .accessibilityIdentifier("admin.outbox.errorBanner")
                 }
 
                 if isLoading && jobs.isEmpty {
@@ -52,15 +40,12 @@ struct OutboxView: View {
                             .padding(.vertical, 24)
                     }
                 } else if jobs.isEmpty {
-                    EditorialCardContainer(title: "Outbox Jobs", trailing: selectedFilter.title) {
-                        Text("No background jobs match the \(selectedFilter.title.lowercased()) filter.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .editorialInsetSubCard()
-                            .accessibilityIdentifier("admin.outbox.emptyState")
-                    }
+                    EditorialEmptyStateCard(
+                        systemImage: "paperplane.fill",
+                        title: "No \(selectedFilter.title) Jobs",
+                        subtitle: "No background jobs match the \(selectedFilter.title.lowercased()) filter."
+                    )
+                    .accessibilityIdentifier("admin.outbox.emptyState")
                 } else {
                     EditorialCardContainer(
                         title: "Outbox Jobs",
@@ -80,19 +65,7 @@ struct OutboxView: View {
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Outbox Jobs")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await loadJobs(for: selectedFilter) }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .disabled(isLoading)
-                .accessibilityLabel("Refresh outbox jobs")
-                .accessibilityIdentifier("admin.outbox.refreshButton")
-            }
-        }
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await loadJobs(for: selectedFilter)
         }
@@ -105,29 +78,14 @@ struct OutboxView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(OutboxFilterTab.allCases) { tab in
-                    let isSelected = selectedFilter == tab
-                    Button {
+                    EditorialFilterChip(
+                        title: tab.title,
+                        isSelected: selectedFilter == tab
+                    ) {
                         AppHaptics.selection()
                         selectedFilter = tab
                         Task { await loadJobs(for: tab) }
-                    } label: {
-                        Text(tab.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isSelected ? Color.watchOnAccent : Color.primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(
-                                isSelected ? Color.watchAccent : Color.watchCard,
-                                in: Capsule()
-                            )
-                            .overlay {
-                                Capsule().stroke(
-                                    isSelected ? Color.watchAccent : Color.primary.opacity(0.08),
-                                    lineWidth: 1
-                                )
-                            }
                     }
-                    .buttonStyle(.plain)
                     .accessibilityIdentifier("admin.outbox.filter.\(tab.rawValue)")
                 }
             }
@@ -148,12 +106,7 @@ struct OutboxView: View {
 
                 Spacer(minLength: 4)
 
-                Text(job.status.displayLabel.uppercased())
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(statusForeground(job.status))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(statusBackground(job.status), in: Capsule())
+                StatusPillBadge(job.status.displayLabel.uppercased(), tint: statusTint(job.status))
             }
 
             HStack(spacing: 10) {
@@ -192,10 +145,10 @@ struct OutboxView: View {
                     Task { await retryJob(job) }
                 } label: {
                     Label(isRetrying ? "Retrying…" : "Retry Job", systemImage: "arrow.counterclockwise")
-                        .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registryOutline)
+                .controlSize(.small)
                 .disabled(isRetrying)
                 .accessibilityIdentifier("admin.outbox.retry.\(job.id)")
             }
@@ -206,21 +159,12 @@ struct OutboxView: View {
         .accessibilityIdentifier("admin.outbox.job.\(job.id)")
     }
 
-    private func statusForeground(_ status: OutboxJobStatus) -> Color {
+    private func statusTint(_ status: OutboxJobStatus) -> Color {
         switch status {
         case .dead, .failed: .red
         case .completed: .green
         case .running: Color.watchAccent
         case .pending, .unknown: .secondary
-        }
-    }
-
-    private func statusBackground(_ status: OutboxJobStatus) -> Color {
-        switch status {
-        case .dead, .failed: Color.red.opacity(0.14)
-        case .completed: Color.green.opacity(0.14)
-        case .running: Color.watchAccent.opacity(0.14)
-        case .pending, .unknown: Color.primary.opacity(0.08)
         }
     }
 

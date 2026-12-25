@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct RequestPosterThumbnail: View {
     let posterURL: String?
@@ -25,6 +26,14 @@ struct RequestStatusPill: View {
     let fulfillmentMode: FulfillmentMode?
     let isAdmin: Bool
 
+    private static var partialAmber: Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 250.0 / 255.0, green: 204.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)
+                : UIColor(red: 180.0 / 255.0, green: 83.0 / 255.0, blue: 9.0 / 255.0, alpha: 1)
+        })
+    }
+
     private var text: String {
         if isAdmin, let suffix = fulfillmentMode?.badgeSuffix {
             return "\(status.displayLabel.uppercased()) · \(suffix)"
@@ -37,19 +46,14 @@ struct RequestStatusPill: View {
         case .available: .green
         case .downloading: Color.watchAccent
         case .pending: .orange
-        case .partial: .yellow
+        case .partial: Self.partialAmber
         case .failed, .declined: .red
         case .cancelled, .unknown: .secondary
         }
     }
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 10, weight: .bold, design: .rounded))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.14), in: Capsule())
+        StatusPillBadge(text, tint: tint)
     }
 }
 
@@ -81,12 +85,7 @@ struct RequestItemStatusPill: View {
     }
 
     var body: some View {
-        Text(label)
-            .font(.system(size: 10, weight: .bold, design: .rounded))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.14), in: Capsule())
+        StatusPillBadge(label, tint: tint)
     }
 }
 
@@ -144,21 +143,16 @@ struct RequestCardView: View {
                         Spacer(minLength: 4)
 
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.bold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
                     }
 
                     // Badges row
-                    HStack(spacing: 6) {
-                        Text(request.mediaType.displayBadge)
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(request.mediaType == .series ? Color.watchAccent : .indigo)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(
-                                (request.mediaType == .series ? Color.watchAccent : Color.indigo).opacity(0.12),
-                                in: Capsule()
-                            )
+                    FlowChipsLayout(spacing: 6) {
+                        StatusPillBadge(
+                            request.mediaType.displayBadge,
+                            tint: request.mediaType == .series ? Color.watchAccent : .secondary
+                        )
 
                         RequestStatusPill(
                             status: request.status,
@@ -167,16 +161,11 @@ struct RequestCardView: View {
                         )
 
                         if isAdmin, request.hasOverlap == true {
-                            HStack(spacing: 3) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.system(size: 9))
-                                Text("OVERLAP")
-                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                            }
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Color.orange.opacity(0.16), in: Capsule())
+                            StatusPillBadge(
+                                "OVERLAP",
+                                systemImage: "exclamationmark.triangle.fill",
+                                tint: .orange
+                            )
                             .accessibilityIdentifier("requests.card.overlap.\(request.id)")
                         }
                     }
@@ -202,7 +191,7 @@ struct RequestCardView: View {
                             ForEach(timeline) { event in
                                 HStack(spacing: 3) {
                                     Image(systemName: "clock")
-                                        .font(.system(size: 10))
+                                        .font(.caption2)
                                     Text("\(event.label) \(RequestUtils.formatShortTimestamp(event.epochMs))")
                                         .font(.caption2)
                                 }

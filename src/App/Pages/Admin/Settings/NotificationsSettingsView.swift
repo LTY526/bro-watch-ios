@@ -59,45 +59,82 @@ struct NotificationsSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                if let errorMessage {
-                    statusBanner(message: errorMessage, isError: true)
-                }
-                if let successMessage {
-                    statusBanner(message: successMessage, isError: false)
-                }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                    Color.clear
+                        .frame(height: 0)
+                        .id("notifications.top")
 
-                senderCard
-                providerCredentialsCard
-                personalAdminTargetsCard
-                adminRecipientsCard
-                digestEditorCard(title: "Admin Digest Schedule", config: $adminDigest, idPrefix: "adminDigest")
-                digestEditorCard(title: "User Digest Schedule", config: $userDigest, idPrefix: "userDigest")
-                deliveryPoliciesCard
-                testEmailCard
-
-                if let errorMessage {
-                    statusBanner(message: errorMessage, isError: true)
+                    if let errorMessage {
+                        InlineStatusBanner(
+                            message: errorMessage,
+                            style: .error,
+                            onDismiss: { self.errorMessage = nil }
+                        )
                         .accessibilityIdentifier("admin.settings.notifications.saveErrorBanner")
-                }
+                    }
+                    if let successMessage {
+                        InlineStatusBanner(
+                            message: successMessage,
+                            style: .success,
+                            onDismiss: { self.successMessage = nil }
+                        )
+                    }
 
+                    senderCard
+                    providerCredentialsCard
+                    personalAdminTargetsCard
+                    adminRecipientsCard
+                    digestEditorCard(title: "Admin Digest Schedule", config: $adminDigest, idPrefix: "adminDigest")
+                    digestEditorCard(title: "User Digest Schedule", config: $userDigest, idPrefix: "userDigest")
+                    deliveryPoliciesCard
+                    testEmailCard
+                }
+                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable {
+                await loadPersonalEmailTargets()
+            }
+            .onChange(of: errorMessage) { _, next in
+                if next != nil {
+                    withAnimation { proxy.scrollTo("notifications.top", anchor: .top) }
+                }
+            }
+            .onChange(of: successMessage) { _, next in
+                if next != nil {
+                    withAnimation { proxy.scrollTo("notifications.top", anchor: .top) }
+                }
+            }
+        }
+        .keyboardDoneToolbar()
+        .background(Color.watchPaper.ignoresSafeArea())
+        .navigationTitle("Notifications & Email")
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            EditorialStickyFooterBar {
                 Button {
                     Task { await save() }
                 } label: {
-                    Text(isSaving ? "Saving…" : "Save Notifications & Email")
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 8) {
+                        if isSaving {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Saving…")
+                        } else {
+                            Label("Save Notifications & Email", systemImage: "checkmark.circle.fill")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registry)
+                .controlSize(.large)
                 .disabled(isSaving)
                 .accessibilityIdentifier("admin.settings.notifications.saveButton")
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
-        .navigationTitle("Notifications & Email")
-        .navigationBarTitleDisplayMode(.large)
         .onAppear {
             hydrateIfNeeded()
         }
@@ -134,38 +171,58 @@ struct NotificationsSettingsView: View {
         EditorialCardContainer(title: "Outbound Email") {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Enable Outbound Email", isOn: $emailEnabled)
+                    .font(.subheadline.weight(.medium))
                     .tint(Color.watchAccent)
                     .accessibilityIdentifier("admin.settings.notifications.enabledToggle")
 
-                Picker("Provider", selection: $emailProvider) {
-                    ForEach(EmailProviderId.allCases) { provider in
-                        Text(provider.displayName).tag(provider)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Provider")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Picker("Provider", selection: $emailProvider) {
+                        ForEach(EmailProviderId.allCases) { provider in
+                            Text(provider.displayName).tag(provider)
+                        }
                     }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("admin.settings.notifications.providerPicker")
-                .onChange(of: emailProvider) { _, _ in
-                    clearStaleTestState()
-                }
-
-                TextField("From Address (e.g. noreply@yourdomain.com)", text: $emailFromAddress)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
-                    .autocorrectionDisabled()
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.settings.notifications.fromAddressField")
-                    .onChange(of: emailFromAddress) { _, _ in
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("admin.settings.notifications.providerPicker")
+                    .onChange(of: emailProvider) { _, _ in
                         clearStaleTestState()
                     }
+                }
 
-                TextField("From Name (default: bro-watch)", text: $emailFromName)
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.settings.notifications.fromNameField")
-                    .onChange(of: emailFromName) { _, _ in
-                        clearStaleTestState()
-                    }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("From Address")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("From Address (e.g. noreply@yourdomain.com)", text: $emailFromAddress)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.emailAddress)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("admin.settings.notifications.fromAddressField")
+                        .onChange(of: emailFromAddress) { _, _ in
+                            clearStaleTestState()
+                        }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("From Name")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("From Name (default: bro-watch)", text: $emailFromName)
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("admin.settings.notifications.fromNameField")
+                        .onChange(of: emailFromName) { _, _ in
+                            clearStaleTestState()
+                        }
+                }
             }
         }
     }
@@ -182,23 +239,30 @@ struct NotificationsSettingsView: View {
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 if emailProvider == .resend {
-                    SecureField(
-                        hasResendKey
-                            ? "Replace Resend API key (leave blank to keep)"
-                            : "re_...",
-                        text: $resendApiKeyInput
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .disabled(clearResendApiKey)
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.settings.notifications.resendKeyField")
-                    .onChange(of: resendApiKeyInput) { _, newValue in
-                        if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            clearResendApiKey = false
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Resend API Key")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        SecureField(
+                            hasResendKey
+                                ? "Replace Resend API key (leave blank to keep)"
+                                : "re_...",
+                            text: $resendApiKeyInput
+                        )
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .disabled(clearResendApiKey)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("admin.settings.notifications.resendKeyField")
+                        .onChange(of: resendApiKeyInput) { _, newValue in
+                            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                clearResendApiKey = false
+                            }
+                            clearStaleTestState()
                         }
-                        clearStaleTestState()
                     }
 
                     if hasResendKey {
@@ -243,61 +307,89 @@ struct NotificationsSettingsView: View {
                     .editorialInsetSubCard()
                     .accessibilityIdentifier("admin.settings.notifications.cloudflareGuide")
                 } else {
-                    TextField("SMTP Host (e.g. smtp.example.com)", text: $smtpHost)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(12)
-                        .editorialInsetSubCard()
-                        .accessibilityIdentifier("admin.settings.notifications.smtpHostField")
-                        .onChange(of: smtpHost) { _, _ in
-                            clearStaleTestState()
-                        }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("SMTP Host")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        TextField("SMTP Host (e.g. smtp.example.com)", text: $smtpHost)
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .editorialInsetSubCard()
+                            .accessibilityIdentifier("admin.settings.notifications.smtpHostField")
+                            .onChange(of: smtpHost) { _, _ in
+                                clearStaleTestState()
+                            }
+                    }
 
-                    HStack(spacing: 10) {
-                        TextField("Port (1–65535)", text: $smtpPortInput)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("SMTP Port (1–65535)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        TextField("587", text: $smtpPortInput)
+                            .font(.subheadline)
                             .keyboardType(.numberPad)
-                            .padding(12)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
                             .editorialInsetSubCard()
                             .accessibilityIdentifier("admin.settings.notifications.smtpPortField")
                             .onChange(of: smtpPortInput) { _, _ in
                                 clearStaleTestState()
                             }
+                    }
 
-                        Toggle("Implicit TLS", isOn: $smtpSecure)
-                            .tint(Color.watchAccent)
-                            .padding(.horizontal, 8)
-                            .onChange(of: smtpSecure) { _, _ in
+                    Toggle("Implicit TLS", isOn: $smtpSecure)
+                        .font(.subheadline.weight(.medium))
+                        .tint(Color.watchAccent)
+                        .padding(12)
+                        .editorialInsetSubCard()
+                        .onChange(of: smtpSecure) { _, _ in
+                            clearStaleTestState()
+                        }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("SMTP Username (Optional)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        TextField("SMTP Username (optional)", text: $smtpUser)
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .editorialInsetSubCard()
+                            .accessibilityIdentifier("admin.settings.notifications.smtpUserField")
+                            .onChange(of: smtpUser) { _, _ in
                                 clearStaleTestState()
                             }
                     }
 
-                    TextField("SMTP Username (optional)", text: $smtpUser)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("SMTP Password")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        SecureField(
+                            hasSmtpPassword
+                                ? "Replace SMTP password (leave blank to keep)"
+                                : "SMTP Password (optional)",
+                            text: $smtpPassInput
+                        )
+                        .font(.subheadline)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .padding(12)
+                        .disabled(clearSmtpPassword)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .editorialInsetSubCard()
-                        .accessibilityIdentifier("admin.settings.notifications.smtpUserField")
-                        .onChange(of: smtpUser) { _, _ in
+                        .accessibilityIdentifier("admin.settings.notifications.smtpPassField")
+                        .onChange(of: smtpPassInput) { _, newValue in
+                            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                clearSmtpPassword = false
+                            }
                             clearStaleTestState()
                         }
-
-                    SecureField(
-                        hasSmtpPassword
-                            ? "Replace SMTP password (leave blank to keep)"
-                            : "SMTP Password (optional)",
-                        text: $smtpPassInput
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .disabled(clearSmtpPassword)
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.settings.notifications.smtpPassField")
-                    .onChange(of: smtpPassInput) { _, newValue in
-                        if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            clearSmtpPassword = false
-                        }
-                        clearStaleTestState()
                     }
 
                     if hasSmtpPassword {
@@ -328,26 +420,11 @@ struct NotificationsSettingsView: View {
         EditorialCardContainer(
             title: "Your Saved Email Targets",
             trailing: "\(optedInPersonalTargetsCount)/\(personalEmailTargets.count) opted in",
-            footer: "Manage saved email addresses under Account. Toggling Admin alerts saves immediately."
+            footer: "Manage saved email addresses under Account. Pull to refresh; toggling Admin alerts saves immediately."
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Spacer()
-                    Button {
-                        Task { await loadPersonalEmailTargets() }
-                    } label: {
-                        Label(isLoadingPersonalTargets ? "Refreshing…" : "Refresh", systemImage: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.watchAccent)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isLoadingPersonalTargets)
-                }
-
                 if let personalTargetsError {
-                    Text(personalTargetsError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                    InlineStatusBanner(message: personalTargetsError, style: .error)
                 }
 
                 if personalEmailTargets.isEmpty {
@@ -374,12 +451,7 @@ struct NotificationsSettingsView: View {
                                                 .foregroundStyle(.secondary)
                                         }
                                         if target.isDefault {
-                                            Text("DEFAULT")
-                                                .font(.system(size: 9, weight: .bold))
-                                                .foregroundStyle(Color.watchAccent)
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(Color.watchAccent.opacity(0.14), in: Capsule())
+                                            StatusPillBadge("DEFAULT", tint: Color.watchAccent)
                                         }
                                     }
                                 }
@@ -418,18 +490,18 @@ struct NotificationsSettingsView: View {
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 if let recipientInputError {
-                    Text(recipientInputError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                    InlineStatusBanner(message: recipientInputError, style: .error)
                         .accessibilityIdentifier("admin.settings.notifications.recipientError")
                 }
 
                 HStack(spacing: 8) {
                     TextField("ops@example.com", text: $newRecipientInput)
+                        .font(.subheadline)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.emailAddress)
                         .autocorrectionDisabled()
-                        .padding(10)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .editorialInsetSubCard()
                         .accessibilityIdentifier("admin.settings.notifications.recipientField")
                         .onSubmit {
@@ -456,11 +528,14 @@ struct NotificationsSettingsView: View {
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundStyle(.secondary)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Remove \(email)")
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
+                            .padding(.leading, 12)
+                            .padding(.trailing, 2)
                             .editorialInsetSubCard()
                         }
                     }
@@ -513,15 +588,16 @@ struct NotificationsSettingsView: View {
                     HStack {
                         Text("Daily Send Time (HH:MM)")
                             .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
                         Spacer()
-                        Text(serverTimezone)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(Color.watchAccent)
+                        StatusPillBadge(serverTimezone, tint: Color.watchAccent)
                     }
                     TextField("09:00", text: config.dailyTime)
+                        .font(.subheadline)
                         .keyboardType(.numbersAndPunctuation)
                         .monospaced()
-                        .padding(10)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .editorialInsetSubCard()
                         .accessibilityIdentifier("admin.settings.notifications.\(idPrefix).dailyTime")
                 }
@@ -556,6 +632,7 @@ struct NotificationsSettingsView: View {
                         }
                     )
                 )
+                .font(.subheadline)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
                 .monospacedDigit()
@@ -563,6 +640,10 @@ struct NotificationsSettingsView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                }
                 .accessibilityIdentifier(fieldIdentifier)
             }
 
@@ -581,11 +662,13 @@ struct NotificationsSettingsView: View {
         EditorialCardContainer(title: "Delivery Policies") {
             VStack(spacing: 10) {
                 Toggle("Suppress email if read in-app", isOn: $suppressEmailIfReadInApp)
+                    .font(.subheadline.weight(.medium))
                     .tint(Color.watchAccent)
                     .padding(10)
                     .editorialInsetSubCard()
 
                 Toggle("Notify admin on download failure", isOn: $notifyAdminOnDownloadFailed)
+                    .font(.subheadline.weight(.medium))
                     .tint(Color.watchAccent)
                     .padding(10)
                     .editorialInsetSubCard()
@@ -599,19 +682,26 @@ struct NotificationsSettingsView: View {
             footer: "Uses your current unsaved provider, sender, and credential fields without saving them first."
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                TextField("Recipient email (e.g. you@example.com)", text: $testEmailRecipient)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
-                    .autocorrectionDisabled()
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.settings.notifications.testRecipientField")
-                    .onChange(of: testEmailRecipient) { _, _ in
-                        clearStaleTestState()
-                    }
-                    .onSubmit {
-                        Task { await sendTestEmail() }
-                    }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Recipient Email")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("Recipient email (e.g. you@example.com)", text: $testEmailRecipient)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.emailAddress)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("admin.settings.notifications.testRecipientField")
+                        .onChange(of: testEmailRecipient) { _, _ in
+                            clearStaleTestState()
+                        }
+                        .onSubmit {
+                            Task { await sendTestEmail() }
+                        }
+                }
 
                 if !personalEmailTargets.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -639,12 +729,7 @@ struct NotificationsSettingsView: View {
                 }
 
                 if let testEmailError {
-                    Text(testEmailError)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .editorialInsetSubCard()
+                    InlineStatusBanner(message: testEmailError, style: .error)
                         .accessibilityIdentifier("admin.settings.notifications.testEmailError")
                 }
 
@@ -659,36 +744,16 @@ struct NotificationsSettingsView: View {
                 .accessibilityIdentifier("admin.settings.notifications.testEmailButton")
 
                 if let result = emailTestResult {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                            .foregroundStyle(result.ok ? .green : .red)
-                        Text(
-                            result.ok
-                                ? "Test email sent via \(result.provider?.displayName ?? emailProvider.displayName)."
-                                : (result.error ?? "Failed to send test email.")
-                        )
-                        .font(.caption)
-                        .foregroundStyle(result.ok ? Color.primary : Color.red)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .editorialInsetSubCard(highlighted: result.ok)
+                    InlineStatusBanner(
+                        message: result.ok
+                            ? "Test email sent via \(result.provider?.displayName ?? emailProvider.displayName)."
+                            : (result.error ?? "Failed to send test email."),
+                        style: result.ok ? .success : .error
+                    )
                     .accessibilityIdentifier("admin.settings.notifications.testEmailResult")
                 }
             }
         }
-    }
-
-    private func statusBanner(message: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? .red : Color.watchAccent)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: !isError)
     }
 
     private func hydrateIfNeeded() {

@@ -176,7 +176,7 @@ struct RequestsView: View {
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.top, 8)
-            .padding(.bottom, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.bottom, EditorialLayoutMetrics.tabBarScrollClearance)
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .refreshable {
@@ -217,42 +217,14 @@ struct RequestsView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(RequestFilterTab.allCases) { tab in
-                    let isSelected = store.activeFilter == tab
-                    let count = tab.count(in: store.statusCounts)
-                    Button {
+                    EditorialFilterChip(
+                        title: tab.title,
+                        count: tab.count(in: store.statusCounts),
+                        isSelected: store.activeFilter == tab
+                    ) {
                         AppHaptics.selection()
                         Task { await store.selectFilter(tab) }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(tab.title)
-                                .font(.caption.weight(.semibold))
-                            Text("\(count)")
-                                .font(.caption2.weight(.bold).monospacedDigit())
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    isSelected
-                                        ? Color.watchOnAccent.opacity(0.18)
-                                        : Color.primary.opacity(0.08),
-                                    in: Capsule()
-                                )
-                        }
-                        .foregroundStyle(isSelected ? Color.watchOnAccent : Color.primary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            isSelected ? Color.watchAccent : Color.watchCard,
-                            in: Capsule()
-                        )
-                        .overlay {
-                            Capsule().strokeBorder(
-                                isSelected ? Color.watchAccent : Color.primary.opacity(0.08),
-                                lineWidth: 1
-                            )
-                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                     .accessibilityIdentifier("requests.filter.\(tab.rawValue)")
                 }
             }
@@ -261,66 +233,38 @@ struct RequestsView: View {
     }
 
     private func missingRequestBanner(missingID: Int, store: RequestsStore) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text("Request #\(missingID) is no longer available.")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Dismiss") {
-                AppHaptics.selection()
-                store.dismissMissingDeepLinkBanner()
-            }
-            .font(.caption.weight(.bold))
-            .foregroundStyle(Color.watchAccent)
-            .accessibilityIdentifier("requests.missingBanner.dismissButton")
+        InlineStatusBanner(
+            message: "Request #\(missingID) is no longer available.",
+            style: .warning,
+            actionTitle: "Dismiss",
+            actionAccessibilityIdentifier: "requests.missingBanner.dismissButton"
+        ) {
+            AppHaptics.selection()
+            store.dismissMissingDeepLinkBanner()
         }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("requests.missingBanner")
     }
 
     private func errorBanner(_ message: String, store: RequestsStore) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Retry") {
-                Task { await store.refreshPageOne(replace: store.requests.isEmpty, silent: false) }
-            }
-            .font(.caption.weight(.bold))
-            .foregroundStyle(Color.watchAccent)
+        InlineStatusBanner(
+            message: message,
+            style: .error,
+            actionTitle: "Retry"
+        ) {
+            Task { await store.refreshPageOne(replace: store.requests.isEmpty, silent: false) }
         }
-        .padding(12)
-        .editorialInsetSubCard()
         .accessibilityIdentifier("requests.errorBanner")
     }
 
     private func emptyStateCard(store: RequestsStore) -> some View {
-        EditorialCardContainer(title: "No Requests") {
-            VStack(spacing: 10) {
-                Image(systemName: "tray.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color.watchAccent)
-                Text("No requests in \(store.activeFilter.title)")
-                    .font(.headline.weight(.semibold))
-                Text(
-                    user.role == .admin
-                        ? "User media requests will appear here automatically via live updates."
-                        : "Media requests you submit will appear here with live episode progress."
-                )
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
-        }
+        EditorialEmptyStateCard(
+            systemImage: "tray.fill",
+            title: "No requests in \(store.activeFilter.title)",
+            subtitle: user.role == .admin
+                ? "User media requests will appear here automatically via live updates."
+                : "Media requests you submit will appear here with live episode progress."
+        )
         .accessibilityIdentifier("requests.emptyState")
     }
 

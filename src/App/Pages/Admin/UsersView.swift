@@ -26,11 +26,17 @@ struct UsersView: View {
         ScrollView {
             VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 if let feedbackMessage {
-                    feedbackBanner(feedbackMessage)
+                    InlineStatusBanner(
+                        message: feedbackMessage,
+                        style: .success,
+                        onDismiss: { self.feedbackMessage = nil }
+                    )
+                    .accessibilityIdentifier("admin.users.feedbackBanner")
                 }
 
                 if let loadError {
-                    errorBanner(loadError)
+                    InlineStatusBanner(message: loadError, style: .error)
+                        .accessibilityIdentifier("admin.users.errorBanner")
                 }
 
                 if isLoading && users.isEmpty {
@@ -44,14 +50,11 @@ struct UsersView: View {
                         .padding(.vertical, 24)
                     }
                 } else if users.isEmpty {
-                    EditorialCardContainer(title: "Accounts") {
-                        Text("No user accounts found.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .editorialInsetSubCard()
-                    }
+                    EditorialEmptyStateCard(
+                        systemImage: "person.2.fill",
+                        title: "No User Accounts",
+                        subtitle: "Tap the + button in the toolbar to create a user account."
+                    )
                 } else {
                     EditorialCardContainer(
                         title: "Accounts",
@@ -71,7 +74,7 @@ struct UsersView: View {
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Users")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -165,25 +168,17 @@ struct UsersView: View {
                             .lineLimit(1)
 
                         if isSelf {
-                            Text("YOU")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(Color.watchAccent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.watchAccent.opacity(0.14), in: Capsule())
+                            StatusPillBadge("YOU", tint: Color.watchAccent)
                         }
                     }
 
                     HStack(spacing: 6) {
-                        Text(account.role.displayName.uppercased())
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(account.role == .admin ? Color.watchOnAccent : Color.primary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(
-                                account.role == .admin ? Color.watchAccent : Color.primary.opacity(0.08),
-                                in: Capsule()
-                            )
+                        StatusPillBadge(
+                            account.role.displayName.uppercased(),
+                            tint: account.role == .admin ? Color.watchAccent : .secondary,
+                            filled: account.role == .admin,
+                            filledForeground: Color.watchOnAccent
+                        )
 
                         if creditsEnabled, let credits = account.credits {
                             creditBadge(for: account, credits: credits)
@@ -211,10 +206,10 @@ struct UsersView: View {
                             account.role == .admin ? "Ledger" : "Credits",
                             systemImage: account.role == .admin ? "clock.arrow.circlepath" : "sparkles"
                         )
-                        .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.registryOutline)
+                    .controlSize(.small)
                     .accessibilityIdentifier("admin.users.credits.\(account.id)")
                 }
 
@@ -223,10 +218,10 @@ struct UsersView: View {
                     editingUser = account
                 } label: {
                     Label("Edit", systemImage: "pencil")
-                        .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registryOutline)
+                .controlSize(.small)
                 .accessibilityIdentifier("admin.users.edit.\(account.id)")
 
                 Button(role: .destructive) {
@@ -234,16 +229,9 @@ struct UsersView: View {
                     deletingUser = account
                 } label: {
                     Image(systemName: "trash")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: 36, height: 36)
-                        .foregroundStyle(canDelete ? Color.red : Color.secondary.opacity(0.45))
-                        .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-                        }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.registryOutline)
+                .controlSize(.small)
                 .disabled(!canDelete || isDeleting)
                 .accessibilityLabel(disabledReason ?? "Delete \(account.username)")
                 .accessibilityIdentifier("admin.users.delete.\(account.id)")
@@ -258,12 +246,7 @@ struct UsersView: View {
     @ViewBuilder
     private func creditBadge(for account: UserDTO, credits: CreditSummaryDTO) -> some View {
         if account.role == .admin || credits.unlimited {
-            Text("∞")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Color.watchAccent)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Color.watchAccent.opacity(0.12), in: Capsule())
+            StatusPillBadge("∞", tint: Color.watchAccent)
         } else {
             let balance = credits.balance ?? 0
             let daily = credits.dailyAllowance ?? credits.defaultDailyCredits
@@ -274,51 +257,10 @@ struct UsersView: View {
                     .foregroundStyle(balance == 0 ? Color.red : Color.secondary)
 
                 if credits.dailyAllowanceOverride != nil {
-                    Text("OVERRIDE")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Color.watchAccent)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.watchAccent.opacity(0.12), in: Capsule())
+                    StatusPillBadge("OVERRIDE", tint: Color.watchAccent)
                 }
             }
         }
-    }
-
-    private func feedbackBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(Color.watchAccent)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                feedbackMessage = nil
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: true)
-        .accessibilityIdentifier("admin.users.feedbackBanner")
-    }
-
-    private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .editorialInsetSubCard()
-        .accessibilityIdentifier("admin.users.errorBanner")
     }
 
     // MARK: - API
@@ -379,25 +321,16 @@ private struct CreateUserSheet: View {
     @State private var isSaving: Bool = false
     @State private var errorMessage: String?
 
+    private var canCreate: Bool {
+        !isSaving && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                    EditorialSheetHeader(
-                        title: "Create User",
-                        confirmTitle: isSaving ? "Creating…" : "Create",
-                        confirmEnabled: !isSaving && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty,
-                        onCancel: { dismiss() },
-                        onConfirm: { Task { await submit() } }
-                    )
-
                     if let errorMessage {
-                        Text(errorMessage)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .editorialInsetSubCard()
+                        InlineStatusBanner(message: errorMessage, style: .error)
                             .accessibilityIdentifier("admin.users.create.error")
                     }
 
@@ -405,43 +338,75 @@ private struct CreateUserSheet: View {
                         title: "Account Details",
                         footer: "Usernames must be 2–64 characters (letters, numbers, ., -, _). Passwords require at least 8 characters."
                     ) {
-                        VStack(spacing: 12) {
-                            TextField("Username", text: $username)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(12)
-                                .editorialInsetSubCard()
-                                .accessibilityIdentifier("admin.users.create.usernameField")
-
-                            SecureField("Password (min 8 characters)", text: $password)
-                                .padding(12)
-                                .editorialInsetSubCard()
-                                .accessibilityIdentifier("admin.users.create.passwordField")
-
-                            Picker("Role", selection: $role) {
-                                Text("User").tag(UserRole.user)
-                                Text("Admin").tag(UserRole.admin)
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Username")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("Username", text: $username)
+                                    .font(.subheadline)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .editorialInsetSubCard()
+                                    .accessibilityIdentifier("admin.users.create.usernameField")
                             }
-                            .pickerStyle(.segmented)
-                            .accessibilityIdentifier("admin.users.create.rolePicker")
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Password")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                SecureField("Password (min 8 characters)", text: $password)
+                                    .font(.subheadline)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .editorialInsetSubCard()
+                                    .accessibilityIdentifier("admin.users.create.passwordField")
+                            }
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Role")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Picker("Role", selection: $role) {
+                                    Text("User").tag(UserRole.user)
+                                    Text("Admin").tag(UserRole.admin)
+                                }
+                                .pickerStyle(.segmented)
+                                .accessibilityIdentifier("admin.users.create.rolePicker")
+                            }
                         }
                     }
-
-                    Button {
-                        Task { await submit() }
-                    } label: {
-                        Text(isSaving ? "Creating…" : "Create User")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.registry)
-                    .disabled(isSaving)
-                    .accessibilityIdentifier("admin.users.create.submitButton")
                 }
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle("Create User")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        if isSaving {
+                            ProgressView()
+                        } else {
+                            Text("Create")
+                        }
+                    }
+                    .disabled(!canCreate)
+                    .accessibilityIdentifier("admin.users.create.submitButton")
+                }
+            }
         }
+        .tint(Color.watchAccent)
         .interactiveDismissDisabled(isSaving)
     }
 
@@ -508,47 +473,26 @@ private struct EditUserSheet: View {
         _role = State(initialValue: target.role)
     }
 
+    private var canSave: Bool {
+        !isSaving && (role != target.role || !newPassword.isEmpty)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                    EditorialSheetHeader(
-                        title: "Edit \(target.username)",
-                        confirmTitle: isSaving ? "Saving…" : "Save",
-                        confirmEnabled: !isSaving,
-                        onCancel: { dismiss() },
-                        onConfirm: { Task { await submit() } }
-                    )
-
                     if let errorMessage {
-                        Text(errorMessage)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .editorialInsetSubCard()
+                        InlineStatusBanner(message: errorMessage, style: .error)
                             .accessibilityIdentifier("admin.users.edit.error")
                     }
 
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Active sessions will be revoked")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Text(
-                                isSelf
-                                    ? "Changing your own password or role revokes all your active sessions immediately and prompts you to sign in again."
-                                    : "Changing this user's role or resetting their password signs them out immediately across all devices."
-                            )
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .editorialInsetSubCard()
+                    InlineStatusBanner(
+                        title: "Active sessions will be revoked",
+                        message: isSelf
+                            ? "Changing your own password or role revokes all your active sessions immediately and prompts you to sign in again."
+                            : "Changing this user's role or resetting their password signs them out immediately across all devices.",
+                        style: .warning
+                    )
 
                     EditorialCardContainer(
                         title: "Role & Password",
@@ -556,37 +500,62 @@ private struct EditUserSheet: View {
                             ? "You are the sole remaining admin and cannot demote yourself."
                             : "Leave password blank to keep the existing password."
                     ) {
-                        VStack(spacing: 12) {
-                            Picker("Role", selection: $role) {
-                                Text("User").tag(UserRole.user)
-                                Text("Admin").tag(UserRole.admin)
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Role")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Picker("Role", selection: $role) {
+                                    Text("User").tag(UserRole.user)
+                                    Text("Admin").tag(UserRole.admin)
+                                }
+                                .pickerStyle(.segmented)
+                                .disabled(isSoleAdmin)
+                                .accessibilityIdentifier("admin.users.edit.rolePicker")
                             }
-                            .pickerStyle(.segmented)
-                            .disabled(isSoleAdmin)
-                            .accessibilityIdentifier("admin.users.edit.rolePicker")
 
-                            SecureField("New password (optional, min 8 chars)", text: $newPassword)
-                                .padding(12)
-                                .editorialInsetSubCard()
-                                .accessibilityIdentifier("admin.users.edit.passwordField")
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("New Password")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                SecureField("New password (optional, min 8 chars)", text: $newPassword)
+                                    .font(.subheadline)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .editorialInsetSubCard()
+                                    .accessibilityIdentifier("admin.users.edit.passwordField")
+                            }
                         }
                     }
-
-                    Button {
-                        Task { await submit() }
-                    } label: {
-                        Text(isSaving ? "Saving…" : "Save Changes")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.registry)
-                    .disabled(isSaving)
-                    .accessibilityIdentifier("admin.users.edit.submitButton")
                 }
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle("Edit \(target.username)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await submit() }
+                    } label: {
+                        if isSaving {
+                            ProgressView()
+                        } else {
+                            Text("Save")
+                        }
+                    }
+                    .disabled(!canSave)
+                    .accessibilityIdentifier("admin.users.edit.submitButton")
+                }
+            }
         }
+        .tint(Color.watchAccent)
         .interactiveDismissDisabled(isSaving)
     }
 

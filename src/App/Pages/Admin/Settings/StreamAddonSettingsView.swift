@@ -31,10 +31,18 @@ struct StreamAddonSettingsView: View {
         ScrollView {
             VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 if let errorMessage {
-                    statusBanner(message: errorMessage, isError: true)
+                    InlineStatusBanner(
+                        message: errorMessage,
+                        style: .error,
+                        onDismiss: { self.errorMessage = nil }
+                    )
                 }
                 if let successMessage {
-                    statusBanner(message: successMessage, isError: false)
+                    InlineStatusBanner(
+                        message: successMessage,
+                        style: .success,
+                        onDismiss: { self.successMessage = nil }
+                    )
                 }
 
                 EditorialCardContainer(
@@ -52,36 +60,38 @@ struct StreamAddonSettingsView: View {
                                     .monospaced()
                                     .foregroundStyle(.primary)
                                 Spacer()
-                                Text("WRITE-ONLY")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(Color.watchAccent)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.watchAccent.opacity(0.14), in: Capsule())
+                                StatusPillBadge("WRITE-ONLY", tint: Color.watchAccent)
                             }
                             .padding(10)
                             .editorialInsetSubCard()
                             .accessibilityIdentifier("admin.settings.addon.hostHintBadge")
                         }
 
-                        SecureField(
-                            hasConfiguredManifest
-                                ? "Replace manifest URL (leave blank to keep)"
-                                : "https://addon.example.com/manifest.json",
-                            text: $manifestUrlInput
-                        )
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .disabled(clearManifestUrl)
-                        .padding(12)
-                        .editorialInsetSubCard()
-                        .accessibilityIdentifier("admin.settings.addon.manifestField")
-                        .onChange(of: manifestUrlInput) { _, newValue in
-                            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                clearManifestUrl = false
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Manifest URL")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            SecureField(
+                                hasConfiguredManifest
+                                    ? "Replace manifest URL (leave blank to keep)"
+                                    : "https://addon.example.com/manifest.json",
+                                text: $manifestUrlInput
+                            )
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .disabled(clearManifestUrl)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .editorialInsetSubCard()
+                            .accessibilityIdentifier("admin.settings.addon.manifestField")
+                            .onChange(of: manifestUrlInput) { _, newValue in
+                                if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    clearManifestUrl = false
+                                }
+                                testResult = nil
+                                errorMessage = nil
                             }
-                            testResult = nil
-                            errorMessage = nil
                         }
 
                         if hasConfiguredManifest {
@@ -105,43 +115,63 @@ struct StreamAddonSettingsView: View {
                         }
 
                         Toggle("Cached-only filter default", isOn: $cachedOnlyDefault)
+                            .font(.subheadline.weight(.medium))
                             .tint(Color.watchAccent)
                             .accessibilityIdentifier("admin.settings.addon.cachedOnlyToggle")
+
+                        Button {
+                            Task { await runManifestTest() }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if isTesting {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Testing…")
+                                } else {
+                                    Label("Test Manifest", systemImage: "checkmark.shield")
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.registryOutline)
+                        .disabled(isTesting || isSaving || !canTestManifest)
+                        .accessibilityIdentifier("admin.settings.addon.testButton")
                     }
                 }
 
                 if let testResult {
                     testResultCard(testResult)
                 }
-
-                HStack(spacing: 10) {
-                    Button {
-                        Task { await runManifestTest() }
-                    } label: {
-                        Text(isTesting ? "Testing…" : "Test Manifest")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.registryOutline)
-                    .disabled(isTesting || isSaving || !canTestManifest)
-                    .accessibilityIdentifier("admin.settings.addon.testButton")
-
-                    Button {
-                        Task { await save() }
-                    } label: {
-                        Text(isSaving ? "Saving…" : "Save")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.registry)
-                    .disabled(isSaving || isTesting)
-                    .accessibilityIdentifier("admin.settings.addon.saveButton")
-                }
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Stream Addon")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            EditorialStickyFooterBar {
+                Button {
+                    Task { await save() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isSaving {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Saving…")
+                        } else {
+                            Label("Save Stream Addon", systemImage: "checkmark.circle.fill")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.registry)
+                .controlSize(.large)
+                .disabled(isSaving || isTesting)
+                .accessibilityIdentifier("admin.settings.addon.saveButton")
+            }
+        }
         .onAppear {
             hydrateIfNeeded()
         }
@@ -208,18 +238,6 @@ struct StreamAddonSettingsView: View {
             .editorialInsetSubCard(highlighted: result.ok)
         }
         .accessibilityIdentifier("admin.settings.addon.testResult")
-    }
-
-    private func statusBanner(message: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? .red : Color.watchAccent)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: !isError)
     }
 
     private func runManifestTest() async {

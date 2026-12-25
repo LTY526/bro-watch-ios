@@ -28,19 +28,39 @@ struct DownloadsView: View {
                 .accessibilityIdentifier("downloads.segmentPicker")
 
                 if let feedback = store.feedbackMessage {
-                    bannerRow(text: feedback, icon: "checkmark.circle.fill", tint: .green, identifier: "downloads.feedbackBanner")
+                    InlineStatusBanner(
+                        message: feedback,
+                        style: .success,
+                        onDismiss: { store.clearBanners() }
+                    )
+                    .accessibilityIdentifier("downloads.feedbackBanner")
                 }
 
                 if let actionError = store.actionError {
-                    bannerRow(text: actionError, icon: "exclamationmark.triangle.fill", tint: .red, identifier: "downloads.actionErrorBanner")
+                    InlineStatusBanner(
+                        message: actionError,
+                        style: .error,
+                        onDismiss: { store.clearBanners() }
+                    )
+                    .accessibilityIdentifier("downloads.actionErrorBanner")
                 }
 
                 if segment == .active, let activeError = store.activeError {
-                    bannerRow(text: activeError, icon: "exclamationmark.triangle.fill", tint: .red, identifier: "downloads.activeErrorBanner")
+                    InlineStatusBanner(
+                        message: activeError,
+                        style: .error,
+                        onDismiss: { store.clearBanners() }
+                    )
+                    .accessibilityIdentifier("downloads.activeErrorBanner")
                 }
 
                 if segment == .history, let historyError = store.historyError {
-                    bannerRow(text: historyError, icon: "exclamationmark.triangle.fill", tint: .red, identifier: "downloads.historyErrorBanner")
+                    InlineStatusBanner(
+                        message: historyError,
+                        style: .error,
+                        onDismiss: { store.clearBanners() }
+                    )
+                    .accessibilityIdentifier("downloads.historyErrorBanner")
                 }
 
                 if segment == .history && store.historyTotal > 0 {
@@ -94,7 +114,8 @@ struct DownloadsView: View {
                 }
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.top, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.bottom, EditorialLayoutMetrics.tabBarScrollClearance)
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Downloads")
@@ -157,18 +178,6 @@ struct DownloadsView: View {
             .accessibilityIdentifier("downloads.liveStatusPill")
 
             Spacer()
-
-            Button {
-                AppHaptics.selection()
-                Task { await store.refreshAll() }
-            } label: {
-                Label("Refresh", systemImage: "arrow.clockwise")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.watchAccent)
-            }
-            .buttonStyle(.plain)
-            .disabled(store.isLoadingActive || store.isLoadingHistory)
-            .accessibilityIdentifier("downloads.refreshButton")
         }
     }
 
@@ -200,20 +209,18 @@ struct DownloadsView: View {
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
                                     Image(systemName: "chevron.right")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(.secondary)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
                                 }
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("downloads.titleLink.\(dl.id)")
 
                             if dl.mediaType == .series && dl.seasonKey >= 0 && dl.episodeKey >= 0 {
-                                Text(WatchFormatting.episodeCode(season: dl.seasonKey, episode: dl.episodeKey))
-                                    .font(.caption2.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(Color.watchAccent)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color.watchAccent.opacity(0.14), in: Capsule())
+                                StatusPillBadge(
+                                    WatchFormatting.episodeCode(season: dl.seasonKey, episode: dl.episodeKey),
+                                    tint: Color.watchAccent
+                                )
                             }
                         }
 
@@ -231,19 +238,8 @@ struct DownloadsView: View {
                 }
 
                 if let errorMessage = dl.errorMessage, !errorMessage.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.octagon.fill")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .accessibilityIdentifier("downloads.error.\(dl.id)")
+                    InlineStatusBanner(message: errorMessage, style: .error)
+                        .accessibilityIdentifier("downloads.error.\(dl.id)")
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -284,7 +280,6 @@ struct DownloadsView: View {
                     }
                 } label: {
                     Label("Pause", systemImage: "pause.fill")
-                        .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.registryOutline)
                 .controlSize(.small)
@@ -301,7 +296,6 @@ struct DownloadsView: View {
                     }
                 } label: {
                     Label("Resume", systemImage: "play.fill")
-                        .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.registry)
                 .controlSize(.small)
@@ -318,9 +312,8 @@ struct DownloadsView: View {
                     }
                 } label: {
                     Label("Cancel", systemImage: "xmark.circle.fill")
-                        .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.registryDestructive)
+                .buttonStyle(.registryOutline)
                 .controlSize(.small)
                 .disabled(isBusy || store.busyDownloadID != nil)
                 .accessibilityIdentifier("downloads.cancel.\(dl.id)")
@@ -340,7 +333,6 @@ struct DownloadsView: View {
                     }
                 } label: {
                     Label("Retry", systemImage: "arrow.clockwise")
-                        .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.registry)
                 .controlSize(.small)
@@ -357,7 +349,6 @@ struct DownloadsView: View {
                     }
                 } label: {
                     Label("Delete", systemImage: "trash")
-                        .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.registryOutline)
                 .controlSize(.small)
@@ -384,12 +375,7 @@ struct DownloadsView: View {
         case .queued, .cancelled, .unknown: .secondary
         }
 
-        return Text(status.displayLabel.uppercased())
-            .font(.system(size: 10, weight: .bold, design: .rounded))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(tint.opacity(0.14), in: Capsule())
+        return StatusPillBadge(status.displayLabel.uppercased(), tint: tint)
     }
 
     private func progressTint(for status: DownloadStatus) -> Color {
@@ -402,48 +388,14 @@ struct DownloadsView: View {
     }
 
     private var emptyStateCard: some View {
-        EditorialCardContainer(
-            title: segment == .active ? "No Active Downloads" : "No Download History"
-        ) {
-            VStack(spacing: 10) {
-                Image(systemName: segment == .active ? "arrow.down.circle" : "clock.arrow.circlepath")
-                    .font(.title2)
-                    .foregroundStyle(Color.watchAccent)
-                Text(
-                    segment == .active
-                        ? "Queue a title from Discover or fulfill a pending request to monitor live aria2 transfers here."
-                        : "Completed, failed, and cancelled transfers will appear here."
-                )
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
-        }
+        EditorialEmptyStateCard(
+            systemImage: segment == .active ? "arrow.down.circle" : "clock.arrow.circlepath",
+            title: segment == .active ? "No Active Downloads" : "No Download History",
+            subtitle: segment == .active
+                ? "Queue a title from Discover or fulfill a pending request to monitor live aria2 transfers here."
+                : "Completed, failed, and cancelled transfers will appear here."
+        )
         .accessibilityIdentifier("downloads.emptyState")
-    }
-
-    private func bannerRow(text: String, icon: String, tint: Color, identifier: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(tint)
-            Text(text)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                store.clearBanners()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: tint == .orange)
-        .accessibilityIdentifier(identifier)
     }
 
     private var liveIndicatorColor: Color {

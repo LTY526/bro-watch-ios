@@ -127,18 +127,24 @@ struct CreateRequestSheet: View {
                                 ProgressView()
                             } else {
                                 Text("Submit")
-                                    .fontWeight(.semibold)
                             }
                         }
                         .disabled(!canSubmit)
                         .accessibilityIdentifier("requestSheet.submitButton")
                     }
-                } else {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if submittedResponse != nil {
+                    EditorialStickyFooterBar {
+                        Button {
                             dismiss()
+                        } label: {
+                            Label("Done", systemImage: "checkmark.circle.fill")
+                                .frame(maxWidth: .infinity)
                         }
-                        .fontWeight(.semibold)
+                        .buttonStyle(.registry)
+                        .controlSize(.large)
                         .accessibilityIdentifier("requestSheet.doneButton")
                     }
                 }
@@ -161,6 +167,7 @@ struct CreateRequestSheet: View {
                 _ = await (creditsRefresh, targetsLoad)
             }
         }
+        .tint(Color.watchAccent)
         .accessibilityIdentifier("requestSheet.root")
     }
 
@@ -191,6 +198,7 @@ struct CreateRequestSheet: View {
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var summarySection: some View {
@@ -335,12 +343,7 @@ struct CreateRequestSheet: View {
                                                         .font(.caption2)
                                                         .foregroundStyle(.secondary)
                                                     if ep.isUnreleased {
-                                                        Text("Unreleased")
-                                                            .font(.system(size: 9, weight: .bold, design: .rounded))
-                                                            .foregroundStyle(.orange)
-                                                            .padding(.horizontal, 5)
-                                                            .padding(.vertical, 1.5)
-                                                            .background(Color.orange.opacity(0.14), in: Capsule())
+                                                        StatusPillBadge("Unreleased", tint: .orange)
                                                     }
                                                 }
                                             }
@@ -411,16 +414,10 @@ struct CreateRequestSheet: View {
                         nextRefillAt: summary.nextRefillAt,
                         serverTimezone: summary.serverTimezone
                     )
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text("You have 0 of \(daily) daily credits remaining. Credits refill: \(refill).")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    InlineStatusBanner(
+                        message: "You have 0 of \(daily) daily credits remaining. Credits refill: \(refill).",
+                        style: .error
+                    )
                     .accessibilityIdentifier("requestSheet.insufficientCreditsBanner")
                 }
             }
@@ -438,8 +435,10 @@ struct CreateRequestSheet: View {
                 text: $note,
                 axis: .vertical
             )
+            .font(.subheadline)
             .lineLimit(3...6)
-            .padding(10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .editorialInsetSubCard()
             .onChange(of: note) { _, next in
                 if next.count > 1000 {
@@ -467,7 +466,7 @@ struct CreateRequestSheet: View {
                         }
                     }
                 ))
-                .font(.subheadline.weight(.semibold))
+                .font(.subheadline.weight(.medium))
                 .tint(Color.watchAccent)
                 .disabled(isSubmitting)
                 .accessibilityIdentifier("requestSheet.notifyToggle")
@@ -506,7 +505,7 @@ struct CreateRequestSheet: View {
                                         selectedEmails = RequestNotificationSelectionUtils.toggle(target.target, in: selectedEmails)
                                     } label: {
                                         HStack(spacing: 8) {
-                                            Image(systemName: selected ? "checkmark.square.fill" : "square")
+                                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                                 .foregroundStyle(selected ? Color.watchAccent : .secondary)
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(target.target)
@@ -547,9 +546,9 @@ struct CreateRequestSheet: View {
                                             .keyboardType(.emailAddress)
                                             .textInputAutocapitalization(.never)
                                             .autocorrectionDisabled()
-                                            .font(.caption)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 8)
+                                            .font(.subheadline)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 10)
                                             .editorialInsetSubCard()
                                             .disabled(isAddingInlineTarget || isSubmitting)
                                             .onChange(of: inlineEmailInput) { _, _ in
@@ -568,7 +567,6 @@ struct CreateRequestSheet: View {
                                                     .controlSize(.small)
                                             } else {
                                                 Text("Save")
-                                                    .font(.caption.weight(.semibold))
                                             }
                                         }
                                         .buttonStyle(.registry)
@@ -589,6 +587,8 @@ struct CreateRequestSheet: View {
                                                 Image(systemName: "xmark")
                                                     .font(.caption.weight(.bold))
                                                     .foregroundStyle(.secondary)
+                                                    .frame(minWidth: 44, minHeight: 44)
+                                                    .contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
                                             .disabled(isAddingInlineTarget)
@@ -643,22 +643,8 @@ struct CreateRequestSheet: View {
     }
 
     private func errorBanner(title: String, message: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.red)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(.red)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.red.opacity(0.3), lineWidth: 1)
-        )
-        .accessibilityIdentifier("requestSheet.errorBanner")
+        InlineStatusBanner(title: title, message: message, style: .error)
+            .accessibilityIdentifier("requestSheet.errorBanner")
     }
 
     // MARK: - Post-Submit Summary
@@ -686,13 +672,6 @@ struct CreateRequestSheet: View {
                     }
                 }
                 .accessibilityIdentifier("requestSheet.summaryCard")
-
-                Button("Done") {
-                    dismiss()
-                }
-                .buttonStyle(.registry)
-                .controlSize(.large)
-                .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)

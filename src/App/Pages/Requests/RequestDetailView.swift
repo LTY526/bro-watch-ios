@@ -46,30 +46,30 @@ struct RequestDetailView: View {
         ScrollView {
             VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 if let conflictBanner = store.conflictBanner {
-                    statusBanner(
-                        text: conflictBanner,
-                        icon: "exclamationmark.triangle.fill",
-                        tint: .orange,
-                        identifier: "requests.detail.conflictBanner"
+                    InlineStatusBanner(
+                        message: conflictBanner,
+                        style: .warning,
+                        onDismiss: { store.clearBanners() }
                     )
+                    .accessibilityIdentifier("requests.detail.conflictBanner")
                 }
 
                 if let feedbackBanner = store.feedbackBanner {
-                    statusBanner(
-                        text: feedbackBanner,
-                        icon: "checkmark.circle.fill",
-                        tint: .green,
-                        identifier: "requests.detail.feedbackBanner"
+                    InlineStatusBanner(
+                        message: feedbackBanner,
+                        style: .success,
+                        onDismiss: { store.clearBanners() }
                     )
+                    .accessibilityIdentifier("requests.detail.feedbackBanner")
                 }
 
                 if let detailError = store.detailError {
-                    statusBanner(
-                        text: detailError,
-                        icon: "xmark.octagon.fill",
-                        tint: .red,
-                        identifier: "requests.detail.errorBanner"
+                    InlineStatusBanner(
+                        message: detailError,
+                        style: .error,
+                        onDismiss: { store.clearBanners() }
                     )
+                    .accessibilityIdentifier("requests.detail.errorBanner")
                 }
 
                 if let request {
@@ -217,22 +217,15 @@ struct RequestDetailView: View {
                             .accessibilityIdentifier("requests.detail.viewTitleLink")
                         }
 
-                        HStack(spacing: 6) {
+                        FlowChipsLayout(spacing: 6) {
                             if let year = req.year, !year.isEmpty {
-                                Text(year)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
+                                StatusPillBadge(year, tint: .secondary)
                             }
 
-                            Text(req.mediaType.displayBadge)
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundStyle(req.mediaType == .series ? Color.watchAccent : .indigo)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(
-                                    (req.mediaType == .series ? Color.watchAccent : Color.indigo).opacity(0.12),
-                                    in: Capsule()
-                                )
+                            StatusPillBadge(
+                                req.mediaType.displayBadge,
+                                tint: req.mediaType == .series ? Color.watchAccent : .secondary
+                            )
 
                             RequestStatusPill(
                                 status: req.status,
@@ -384,6 +377,7 @@ struct RequestDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.registry)
+                        .controlSize(.large)
                         .disabled(store.isMutating)
                         .accessibilityIdentifier("requests.detail.fulfillDownloadButton")
                     }
@@ -398,7 +392,7 @@ struct RequestDetailView: View {
                                     Label("Fulfill Externally", systemImage: "checkmark.seal.fill")
                                         .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.registrySecondary)
+                                .buttonStyle(.registryOutline)
                                 .disabled(store.isMutating)
                                 .accessibilityIdentifier("requests.detail.fulfillExternalButton")
                             }
@@ -434,6 +428,7 @@ struct RequestDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.registryOutline)
+                        .controlSize(.large)
                         .disabled(store.isMutating)
                         .accessibilityIdentifier("requests.detail.reopenButton")
                     }
@@ -447,6 +442,7 @@ struct RequestDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.registryDestructive)
+                        .controlSize(.large)
                         .disabled(store.isMutating)
                         .accessibilityIdentifier("requests.detail.cancelButton")
                     }
@@ -542,10 +538,9 @@ struct RequestDetailView: View {
                         }
                     } label: {
                         Label("Reopen", systemImage: "arrow.uturn.backward")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(Color.watchAccent)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.registryOutline)
+                    .controlSize(.small)
                     .disabled(store.isMutating)
                     .accessibilityIdentifier("requests.detail.reopenItem.\(item.id)")
                 }
@@ -555,28 +550,6 @@ struct RequestDetailView: View {
         .editorialInsetSubCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("requests.detail.item.\(item.id)")
-    }
-
-    private func statusBanner(text: String, icon: String, tint: Color, identifier: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(tint)
-            Text(text)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                store.clearBanners()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: tint == .orange)
-        .accessibilityIdentifier(identifier)
     }
 
     private func timelineColor(_ tone: RequestTimelineEventTone) -> Color {

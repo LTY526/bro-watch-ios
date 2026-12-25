@@ -34,10 +34,18 @@ struct DownloaderSettingsView: View {
         ScrollView {
             VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 if let errorMessage {
-                    statusBanner(message: errorMessage, isError: true)
+                    InlineStatusBanner(
+                        message: errorMessage,
+                        style: .error,
+                        onDismiss: { self.errorMessage = nil }
+                    )
                 }
                 if let successMessage {
-                    statusBanner(message: successMessage, isError: false)
+                    InlineStatusBanner(
+                        message: successMessage,
+                        style: .success,
+                        onDismiss: { self.successMessage = nil }
+                    )
                 }
 
                 EditorialCardContainer(
@@ -85,16 +93,10 @@ struct DownloaderSettingsView: View {
                         )
 
                         if perFileExceedsTotal {
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "info.circle.fill")
-                                    .foregroundStyle(.orange)
-                                Text("Per-file speed limit exceeds the global speed limit — active downloads will still be capped at the global speed limit.")
-                                    .font(.caption)
-                                    .foregroundStyle(.primary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(10)
-                            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            InlineStatusBanner(
+                                message: "Per-file speed limit exceeds the global speed limit — active downloads will still be capped at the global speed limit.",
+                                style: .warning
+                            )
                             .accessibilityIdentifier("admin.settings.downloader.speedWarning")
                         }
                     }
@@ -105,28 +107,43 @@ struct DownloaderSettingsView: View {
                     footer: "Defaults new downloads to Jellyfin-friendly Title (Year) / Season XX naming."
                 ) {
                     Toggle("Jellyfin Naming Default", isOn: $jellyfinNamingEnabled)
+                        .font(.subheadline.weight(.medium))
                         .tint(Color.watchAccent)
                         .padding(12)
                         .editorialInsetSubCard()
                         .accessibilityIdentifier("admin.settings.downloader.namingToggle")
                 }
-
-                Button {
-                    Task { await save() }
-                } label: {
-                    Text(isSaving ? "Saving…" : "Save Downloader Settings")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.registry)
-                .disabled(isSaving)
-                .accessibilityIdentifier("admin.settings.downloader.saveButton")
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .keyboardDoneToolbar()
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Downloader")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            EditorialStickyFooterBar {
+                Button {
+                    Task { await save() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isSaving {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Saving…")
+                        } else {
+                            Label("Save Downloader Settings", systemImage: "checkmark.circle.fill")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.registry)
+                .controlSize(.large)
+                .disabled(isSaving)
+                .accessibilityIdentifier("admin.settings.downloader.saveButton")
+            }
+        }
         .onAppear {
             hydrateIfNeeded()
         }
@@ -140,12 +157,14 @@ struct DownloaderSettingsView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.caption.weight(.bold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 TextField("0 (unlimited)", text: value)
+                    .font(.subheadline)
                     .keyboardType(.numberPad)
-                    .padding(10)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
                     .editorialInsetSubCard()
                     .accessibilityIdentifier(identifier)
 
@@ -155,21 +174,9 @@ struct DownloaderSettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 128)
+                .fixedSize(horizontal: true, vertical: false)
             }
         }
-    }
-
-    private func statusBanner(message: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? .red : Color.watchAccent)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: !isError)
     }
 
     private func hydrateIfNeeded() {

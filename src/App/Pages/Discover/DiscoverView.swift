@@ -48,11 +48,13 @@ struct DiscoverView: View {
                     discoverContent
                 }
             }
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.top, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.bottom, EditorialLayoutMetrics.tabBarScrollClearance)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Color.watchPaper.ignoresSafeArea())
-        .navigationTitle("Discover")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(
             text: Binding(
                 get: { store.searchQuery },
@@ -73,6 +75,22 @@ struct DiscoverView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 8) {
+                    Image(systemName: "film.stack.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.watchAccent, Color.watchAccent.opacity(0.45))
+                        .accessibilityHidden(true)
+                    Text("bro-watch")
+                        .font(.title2.bold())
+                        .tracking(-0.8)
+                }
+                .fixedSize()
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .accessibilityAddTraits(.isHeader)
+            }
+            .sharedBackgroundVisibility(.hidden)
+
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     AppHaptics.selection()
                     showingCustomizeSheet = true
@@ -205,26 +223,33 @@ struct DiscoverView: View {
                     Text("Enable one or more catalog shelves to browse movies and TV series here, or restore the default shelves.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 10) {
+                    VStack(spacing: 10) {
                         Button {
                             showingCustomizeSheet = true
                         } label: {
                             Label("Customize Shelves", systemImage: "slider.horizontal.3")
+                                .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.registry)
+                        .controlSize(.large)
                         .disabled(store.isLoadingPreferences || store.preferences == nil || store.isResettingPreferences)
 
                         Button {
                             Task { await store.resetPreferencesToDefaults() }
                         } label: {
-                            if store.isResettingPreferences {
-                                ProgressView()
-                                    .controlSize(.small)
-                            } else {
-                                Label("Restore Default Shelves", systemImage: "arrow.counterclockwise")
+                            HStack(spacing: 8) {
+                                if store.isResettingPreferences {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Restoring…")
+                                } else {
+                                    Label("Restore Default Shelves", systemImage: "arrow.counterclockwise")
+                                }
                             }
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.registryOutline)
+                        .controlSize(.large)
                         .disabled(store.isResettingPreferences)
                         .accessibilityIdentifier("discover.restoreDefaultsButton")
                     }
@@ -265,13 +290,7 @@ struct DiscoverView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
-                Text(shelf.mediaType.pluralDisplayName)
-                    .font(.caption2.weight(.bold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(Color.watchAccent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.watchAccent.opacity(0.12), in: Capsule())
+                StatusPillBadge(shelf.mediaType.pluralDisplayName.uppercased(), tint: Color.watchAccent)
 
                 Spacer()
 
@@ -305,23 +324,13 @@ struct DiscoverView: View {
                     .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 }
             case .error(let message):
-                HStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                    Spacer()
-                    Button("Retry") {
-                        Task { await store.retryShelf(shelf) }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                InlineStatusBanner(
+                    message: message,
+                    style: .warning,
+                    actionTitle: "Retry"
+                ) {
+                    Task { await store.retryShelf(shelf) }
                 }
-                .padding(12)
-                .registrySurface()
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             case .loaded:
                 if state.items.isEmpty {
@@ -423,11 +432,13 @@ struct DiscoverView: View {
             RoundedRectangle(cornerRadius: 6)
                 .fill(Color.watchCard)
                 .frame(width: 150, height: 20)
-            HStack(spacing: 12) {
-                ForEach(0..<3, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.watchCard)
-                        .frame(width: 110, height: 165)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(0..<4, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.watchCard)
+                            .frame(width: 126, height: 189)
+                    }
                 }
             }
         }
@@ -540,13 +551,7 @@ struct DiscoverShelfGridView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
                 HStack(spacing: 8) {
-                    Text(shelf.mediaType.pluralDisplayName)
-                        .font(.caption2.weight(.bold))
-                        .textCase(.uppercase)
-                        .foregroundStyle(Color.watchAccent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.watchAccent.opacity(0.12), in: Capsule())
+                    StatusPillBadge(shelf.mediaType.pluralDisplayName.uppercased(), tint: Color.watchAccent)
 
                     if !state.items.isEmpty {
                         Text("Showing \(state.items.count) title\(state.items.count == 1 ? "" : "s")")
@@ -610,23 +615,13 @@ struct DiscoverShelfGridView: View {
                         }
 
                         if let loadMoreError = state.loadMoreError {
-                            HStack(spacing: 12) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(.orange)
-                                Text(loadMoreError)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                                Spacer()
-                                Button("Retry") {
-                                    Task { await store.loadMoreForShelf(shelf) }
-                                }
-                                .font(.caption.weight(.semibold))
-                                .buttonStyle(.registryOutline)
-                                .controlSize(.small)
+                            InlineStatusBanner(
+                                message: loadMoreError,
+                                style: .warning,
+                                actionTitle: "Retry"
+                            ) {
+                                Task { await store.loadMoreForShelf(shelf) }
                             }
-                            .padding(12)
-                            .registrySurface()
                             .accessibilityIdentifier("discover.seeAll.loadMoreError")
                         }
 
@@ -705,23 +700,18 @@ struct DiscoverPosterCardView: View {
                 )
 
                 if inLibrary {
-                    Text("In Library")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.green.opacity(0.88), in: Capsule())
+                    StatusPillBadge("In Library", tint: .green, filled: true)
                         .padding(6)
                         .accessibilityIdentifier("discover.inLibraryBadge.\(card.imdbId)")
                 } else if isRequested {
-                    Text("Requested")
-                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.watchOnAccent)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.watchAccent.opacity(0.92), in: Capsule())
-                        .padding(6)
-                        .accessibilityIdentifier("discover.requestedBadge.\(card.imdbId)")
+                    StatusPillBadge(
+                        "Requested",
+                        tint: Color.watchAccent,
+                        filled: true,
+                        filledForeground: Color.watchOnAccent
+                    )
+                    .padding(6)
+                    .accessibilityIdentifier("discover.requestedBadge.\(card.imdbId)")
                 }
             }
 
