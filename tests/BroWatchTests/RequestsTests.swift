@@ -534,17 +534,12 @@ final class RequestsTests: XCTestCase {
     // MARK: - SSE Request Event Triggers Page-1 Refresh & Pending Count Update
 
     func testSSERequestCreatedTriggersPageOneRefreshAndPendingCount() async {
-        let listCalls = LockedBox(0)
+        let sseEmitted = LockedBox(false)
 
         RequestsTestURLProtocol.handler = { request in
             let path = request.url?.path ?? ""
             if path == "/api/requests" {
-                var call = 0
-                listCalls.mutate {
-                    $0 += 1
-                    call = $0
-                }
-                let requests = call >= 2
+                let requests = sseEmitted.value
                     ? [
                         Self.makeRequest(id: 91, title: "New SSE Request", status: .pending, createdAt: 200),
                         Self.makeRequest(id: 90, title: "Initial Request", status: .pending, createdAt: 100),
@@ -610,6 +605,7 @@ final class RequestsTests: XCTestCase {
         XCTAssertEqual(store.requests.map(\.id), [90])
         XCTAssertEqual(liveStore.pendingRequestCount, 1)
 
+        sseEmitted.set(true)
         streamRef.value?.yield(.event(SSEEvent(
             event: "request.created",
             data: #"{"requestId":91,"title":"New SSE Request","mediaType":"movie"}"#,
@@ -623,6 +619,137 @@ final class RequestsTests: XCTestCase {
 
         XCTAssertEqual(store.requests.map(\.id), [91, 90])
         XCTAssertEqual(liveStore.pendingRequestCount, 2)
+
+        store.detach(from: liveStore)
+        liveStore.disconnect()
+    }
+
+    func testDownloadSSEEventsCoalesceAndRefreshRequestsListAndActiveDetail() async {
+        let listFetchCount = LockedBox(0)
+        let detailFetchCount = LockedBox(0)
+        let currentProgress = LockedBox(0)
+
+        RequestsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let path = url.path
+            let pageSize = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "pageSize" })?.value
+
+            if path == "/api/requests" {
+                if pageSize != "1" {
+                    listFetchCount.mutate { $0 += 1 }
+                }
+                let req = Self.makeRequest(
+                    id: 42,
+                    title: "Dune",
+                    status: currentProgress.value >= 100 ? .available : .downloading,
+                    createdAt: 100,
+                    version: max(1, currentProgress.value)
+                )
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: [req],
+                        pagination: PaginationMeta(page: 1, pageSize: 20, total: 1, totalPages: 1),
+                        statusCounts: RequestStatusCounts(all: 1, pending: 0, active: 1, partialFailed: 0, completed: 0, declined: 0)
+                    )
+                )
+            }
+            if path == "/api/requests/42" {
+                detailFetchCount.mutate { $0 += 1 }
+                let req = Self.makeRequest(
+                    id: 42,
+                    title: "Dune",
+                    status: currentProgress.value >= 100 ? .available : .downloading,
+                    createdAt: 100,
+                    version: max(1, currentProgress.value)
+                )
+                return Self.encodeResponse(url: url, status: 200, value: RequestResponse(request: req))
+            }
+            if path == "/api/credits/me" {
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: MyCreditsResponse(
+                        enabled: false, unlimited: true, balance: nil, dailyAllowance: nil,
+                        dailyAllowanceOverride: nil, defaultDailyCredits: 5, serverTimezone: "UTC",
+                        lastRefillDay: nil, nextRefillAt: nil, entries: [],
+                        pagination: PaginationMeta(page: 1, pageSize: 1, total: 0, totalPages: 1)
+                    )
+                )
+            }
+            return Self.encodeResponse(
+                url: url,
+                status: 200,
+                value: NotificationsListResponse(
+                    notifications: [], unreadCount: 0,
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: 0, totalPages: 1)
+                )
+            )
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let mockSSE = RequestsMockSSE()
+        let streamRef = LockedBox<AsyncThrowingStream<SSEStreamMessage, Error>.Continuation?>(nil)
+        let connected = expectation(description: "sse connected")
+        mockSSE.onStreamOpened = { _, continuation in
+            streamRef.set(continuation)
+            continuation.yield(.connected)
+            connected.fulfill()
+        }
+
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: mockSSE, sleep: { _ in })
+        liveStore.sync(user: adminUser, server: server, token: "admin-tok")
+        await fulfillment(of: [connected], timeout: 2)
+
+        let store = RequestsStore(
+            apiClient: apiClient,
+            lifecycleDebounceSeconds: 0.08,
+            progressThrottleSeconds: 0.15
+        )
+        store.attach(user: adminUser, server: server, token: "admin-tok", liveStore: liveStore)
+        await store.refreshPageOne()
+        await store.openDetail(id: 42)
+        XCTAssertEqual(listFetchCount.value, 1)
+        XCTAssertEqual(detailFetchCount.value, 1)
+
+        // Burst of 3 download.queued/completed events should coalesce into 1 list + 1 detail refresh
+        currentProgress.set(50)
+        streamRef.value?.yield(.event(SSEEvent(event: "download.queued", data: #"{"downloadId":1,"requestId":42}"#, id: nil)))
+        streamRef.value?.yield(.event(SSEEvent(event: "download.queued", data: #"{"downloadId":2,"requestId":42}"#, id: nil)))
+        streamRef.value?.yield(.event(SSEEvent(event: "download.completed", data: #"{"downloadId":1,"requestId":42}"#, id: nil)))
+
+        let deadline1 = Date().addingTimeInterval(2)
+        while Date() < deadline1 && listFetchCount.value < 2 {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        try? await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(listFetchCount.value, 2, "Burst of lifecycle events must coalesce into a single list refresh")
+        XCTAssertEqual(detailFetchCount.value, 2, "Burst of lifecycle events must coalesce into a single detail refresh")
+
+        // Burst of download.progress events with requestId=42 throttles to 1 refresh
+        currentProgress.set(100)
+        for _ in 0..<5 {
+            streamRef.value?.yield(.event(SSEEvent(event: "download.progress", data: #"{"downloadId":2,"requestId":42}"#, id: nil)))
+        }
+
+        let deadline2 = Date().addingTimeInterval(2)
+        while Date() < deadline2 && store.activeDetail?.status != .available {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        try? await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(store.activeDetail?.status, .available)
+        XCTAssertEqual(listFetchCount.value, 3, "Burst of download.progress events must throttle into a single refresh")
+
+        // Observed manual requestsRevision bump refreshes RequestsStore
+        liveStore.bumpRequestsRevision()
+        store.handleObservedRequestsRevision(liveStore.requestsRevision)
+        let deadline3 = Date().addingTimeInterval(2)
+        while Date() < deadline3 && listFetchCount.value < 4 {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(listFetchCount.value, 4)
 
         store.detach(from: liveStore)
         liveStore.disconnect()

@@ -50,7 +50,11 @@ final class AuthSessionStoreTests: XCTestCase {
         try tokenStore.saveToken("expired-token", for: server.id)
 
         StubURLProtocol.setHandler { request in
-            StubURLProtocol.jsonResponse(url: request.url!, status: 401, body: #"{"error":"Authentication required"}"#)
+            let url = request.url!
+            if url.path == "/api/auth/status" {
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            }
+            return StubURLProtocol.jsonResponse(url: url, status: 401, body: #"{"error":"Authentication required"}"#)
         }
         await store.bootstrap()
         if case .login(let active, let notice) = store.route {
@@ -123,6 +127,9 @@ final class AuthSessionStoreTests: XCTestCase {
 
         StubURLProtocol.setHandler { request in
             let url = request.url!
+            if url.path == "/api/auth/status" {
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            }
             if url.host == "a.example.com" {
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer token-A")
                 return StubURLProtocol.jsonResponse(
@@ -259,6 +266,7 @@ final class AuthSessionStoreTests: XCTestCase {
             )
         }
         await store.submitLogin(username: "alice", password: "wrong")
+        XCTAssertTrue(store.isRateLimited)
         XCTAssertEqual(store.retryAfterSeconds, 45)
         XCTAssertTrue(store.inlineError?.contains("45 seconds") == true)
     }
@@ -282,5 +290,169 @@ final class AuthSessionStoreTests: XCTestCase {
         XCTAssertNil(tokenStore.readToken(for: server.id))
         XCTAssertTrue(registry.servers.isEmpty)
         XCTAssertEqual(store.route, .selectServer)
+    }
+
+    func testBootstrapWithTokenChecksAuthStatusFirstAndRoutesToSetupWhenNeedsSetup() async throws {
+        let (store, registry, tokenStore, _) = makeStack()
+        let server = registry.upsert(baseURL: "https://reset.example.com", displayName: "Reset")
+        try tokenStore.saveToken("stale-token", for: server.id)
+
+        let paths = AuthTestLockedArray<String>()
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            paths.append(url.path)
+            if url.path == "/api/auth/status" {
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":true}"#)
+            }
+            XCTFail("Should not call \(url.path) when needsSetup is true")
+            return StubURLProtocol.jsonResponse(url: url, status: 500, body: #"{"error":"Unexpected"}"#)
+        }
+
+        await store.bootstrap()
+        XCTAssertEqual(store.route, .setup(server))
+        XCTAssertNil(tokenStore.readToken(for: server.id))
+        XCTAssertEqual(paths.items, ["/api/auth/status"])
+    }
+
+    func testSignOutInvokesWillSignOutBeforeAwaitingLogout() async throws {
+        let (store, registry, tokenStore, _) = makeStack()
+        let server = registry.upsert(baseURL: "https://watch.example.com", displayName: "Home")
+        try tokenStore.saveToken("live-tok", for: server.id)
+
+        let events = AuthTestLockedArray<String>()
+        store.onWillSignOut = {
+            events.append("willSignOut")
+        }
+
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            if url.path == "/api/auth/status" {
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            }
+            if url.path == "/api/auth/me" {
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"user":{"id":1,"username":"admin","role":"admin"}}"#
+                )
+            }
+            if url.path == "/api/auth/logout" {
+                events.append("logoutRequest")
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"ok":true}"#)
+            }
+            throw URLError(.badURL)
+        }
+
+        await store.bootstrap()
+        guard case .authenticated = store.route else {
+            return XCTFail("Expected authenticated")
+        }
+
+        await store.signOut()
+        XCTAssertEqual(events.items, ["willSignOut", "logoutRequest"])
+        XCTAssertNil(tokenStore.readToken(for: server.id))
+    }
+
+    func testConnectServerReusesExistingKeychainTokenAndNoTokenBootstrapHandlesOffline() async throws {
+        let (store, registry, tokenStore, _) = makeStack()
+        let existing = registry.upsert(baseURL: "https://watch.example.com", displayName: "Home")
+        try tokenStore.saveToken("saved-token", for: existing.id)
+
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/info":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"app":"bro-watch","version":"0.2.0","apiVersion":1}"#)
+            case "/api/auth/status":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            case "/api/auth/me":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer saved-token")
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"user":{"id":2,"username":"alex","role":"user"}}"#)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+
+        await store.connectServer(rawURL: "https://watch.example.com", displayName: "Home")
+        if case .authenticated(let user, _) = store.route {
+            XCTAssertEqual(user.username, "alex")
+        } else {
+            XCTFail("Expected reconnect with existing token to authenticate, got \(store.route)")
+        }
+
+        // Expired token on connectServer clears stale token and falls back cleanly to login
+        try tokenStore.saveToken("expired-reconnect-token", for: existing.id)
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/info":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"app":"bro-watch","version":"0.2.0","apiVersion":1}"#)
+            case "/api/auth/status":
+                return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"needsSetup":false}"#)
+            case "/api/auth/me":
+                return StubURLProtocol.jsonResponse(url: url, status: 401, body: #"{"error":"Authentication required"}"#)
+            default:
+                throw URLError(.badURL)
+            }
+        }
+        await store.connectServer(rawURL: "https://watch.example.com", displayName: "Home")
+        if case .login(let active, let notice) = store.route {
+            XCTAssertEqual(active.id, existing.id)
+            XCTAssertNotNil(notice)
+            XCTAssertNil(tokenStore.readToken(for: existing.id))
+        } else {
+            XCTFail("Expected login fallback when reconnect token is expired, got \(store.route)")
+        }
+
+        // No-token bootstrap routes to offlineRetry on network/5xx errors
+        let (store2, registry2, _, _) = makeStack()
+        let offlineServer = registry2.upsert(baseURL: "https://down.example.com", displayName: "Down")
+        StubURLProtocol.setHandler { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        await store2.bootstrap()
+        if case .offlineRetry(let active, _) = store2.route {
+            XCTAssertEqual(active.id, offlineServer.id)
+        } else {
+            XCTFail("Expected offlineRetry on no-token network error, got \(store2.route)")
+        }
+
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(url: request.url!, status: 503, body: #"{"error":"Unavailable"}"#)
+        }
+        await store2.retryOfflineSession()
+        if case .offlineRetry(let active, _) = store2.route {
+            XCTAssertEqual(active.id, offlineServer.id)
+        } else {
+            XCTFail("Expected offlineRetry on no-token 503 error, got \(store2.route)")
+        }
+    }
+
+    func testSetupFormValidatorAndRateLimitFlag() {
+        XCTAssertNotNil(AuthFormValidator.validateSetup(username: "a", password: "password123", confirmPassword: "password123"))
+        XCTAssertNotNil(AuthFormValidator.validateSetup(username: "bad user!", password: "password123", confirmPassword: "password123"))
+        XCTAssertNotNil(AuthFormValidator.validateSetup(username: String(repeating: "a", count: 65), password: "password123", confirmPassword: "password123"))
+        XCTAssertNotNil(AuthFormValidator.validateSetup(username: "admin_1.2-3", password: "short", confirmPassword: "short"))
+        let tooLongPassword = String(repeating: "x", count: 1025)
+        XCTAssertNotNil(AuthFormValidator.validateSetup(username: "admin_1.2-3", password: tooLongPassword, confirmPassword: tooLongPassword))
+        XCTAssertNotNil(AuthFormValidator.validateSetup(username: "admin_1.2-3", password: "password123", confirmPassword: "otherpassword"))
+        XCTAssertNil(AuthFormValidator.validateSetup(username: "admin_1.2-3", password: "password123", confirmPassword: "password123"))
+    }
+}
+
+private final class AuthTestLockedArray<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [T] = []
+
+    var items: [T] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func append(_ value: T) {
+        lock.lock()
+        storage.append(value)
+        lock.unlock()
     }
 }

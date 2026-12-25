@@ -332,6 +332,19 @@ enum EmailTargetValidationError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
+struct NotificationReadEventRecord: Equatable, Sendable {
+    let sequence: Int
+    let notificationId: Int?
+    let all: Bool
+    let readAt: Int64
+}
+
+enum NotificationNavigationDestination: Equatable, Sendable {
+    case requestDetail(Int)
+    case requestsList
+    case downloads
+}
+
 enum NotificationUtils: Sendable {
     static let defaultMaxPerChannel = 5
     static let defaultInboxPageSize = 20
@@ -344,6 +357,35 @@ enum NotificationUtils: Sendable {
     static func formatUnreadBadge(_ count: Int) -> String {
         guard count > 0 else { return "" }
         return count > 99 ? "99+" : "\(count)"
+    }
+
+    static func formatFullTimestamp(
+        epochMs: Int64,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
+        guard epochMs > 0 else { return "" }
+        let date = Date(timeIntervalSince1970: TimeInterval(epochMs) / 1000.0)
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .medium
+        return formatter.string(from: date)
+    }
+
+    static func resolveNavigation(
+        category: NotificationCategory,
+        requestId: Int?,
+        isAdmin: Bool
+    ) -> NotificationNavigationDestination {
+        if let requestId, requestId > 0 {
+            return .requestDetail(requestId)
+        }
+        if category == .downloadFailed, isAdmin {
+            return .downloads
+        }
+        return .requestsList
     }
 
     static func validateEmailTargetInput(

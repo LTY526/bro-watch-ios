@@ -63,7 +63,13 @@ final class URLNormalizerTests: XCTestCase {
         XCTAssertTrue(URLNormalizer.isLocalNetworkHost("10.0.0.5"))
         XCTAssertTrue(URLNormalizer.isLocalNetworkHost("172.16.4.1"))
         XCTAssertTrue(URLNormalizer.isLocalNetworkHost("unraid.local"))
+        XCTAssertTrue(URLNormalizer.isLocalNetworkHost("[fd00::1]"))
+        XCTAssertTrue(URLNormalizer.isLocalNetworkHost("fc00::dead:beef"))
+        XCTAssertTrue(URLNormalizer.isLocalNetworkHost("fe80::1"))
         XCTAssertFalse(URLNormalizer.isLocalNetworkHost("172.32.0.1"))
         XCTAssertFalse(URLNormalizer.isLocalNetworkHost("watch.example.com"))
+        XCTAssertFalse(URLNormalizer.isLocalNetworkHost("fc.example.com"))
+        XCTAssertFalse(URLNormalizer.isLocalNetworkHost("fd00.example.org"))
+        XCTAssertFalse(URLNormalizer.isLocalNetworkHost("fe80.example.com"))
     }
 }

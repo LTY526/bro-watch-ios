@@ -369,4 +369,118 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(ok.ok)
         XCTAssertEqual(seenIdempotencyKey.value, "idem-123")
     }
+
+    func testStructuredInsufficientCreditsAndErrorMessageFallbacks() async {
+        let client = makeClient()
+
+        // 1. Structured 409 INSUFFICIENT_CREDITS preserves credit metadata
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(
+                url: request.url!,
+                status: 409,
+                body: #"{"error":"Insufficient request credits","code":"INSUFFICIENT_CREDITS","balance":0,"required":1,"dailyAllowance":5,"nextRefillAt":1798243200000}"#
+            )
+        }
+        do {
+            let _: OkResponse = try await client.request(
+                baseURL: "https://watch.example.com",
+                path: "/api/requests",
+                method: "POST",
+                token: "tok",
+                serverID: UUID(),
+                requiresAuth: true
+            )
+            XCTFail("Expected 409 INSUFFICIENT_CREDITS")
+        } catch let error as APIError {
+            let parsed = CreditUtils.parseInsufficientCreditsError(error)
+            XCTAssertEqual(
+                parsed,
+                InsufficientCreditsInfo(
+                    message: "Insufficient request credits",
+                    balance: 0,
+                    required: 1,
+                    dailyAllowance: 5,
+                    nextRefillAt: 1_798_243_200_000
+                )
+            )
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        // 2. JSON {"message": ...} fallback when "error" is absent
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(
+                url: request.url!,
+                status: 400,
+                body: #"{"message":"Fallback JSON message"}"#
+            )
+        }
+        do {
+            let _: OkResponse = try await client.request(
+                baseURL: "https://watch.example.com",
+                path: "/api/test",
+                method: "GET",
+                requiresAuth: false
+            )
+            XCTFail("Expected 400")
+        } catch let error as APIError {
+            XCTAssertEqual(error.localizedDescription, "Fallback JSON message")
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        // 3. Plain-text error body fallback
+        StubURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 502,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "text/plain"]
+            )!
+            return (response, Data("Upstream gateway timeout".utf8))
+        }
+        do {
+            let _: OkResponse = try await client.request(
+                baseURL: "https://watch.example.com",
+                path: "/api/test",
+                method: "GET",
+                requiresAuth: false
+            )
+            XCTFail("Expected 502")
+        } catch let error as APIError {
+            XCTAssertEqual(error.localizedDescription, "Upstream gateway timeout")
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testFetchMeWithNotifySessionExpiredFalseSuppressesCallback() async {
+        let expiredServerIDs = LockedBox<[UUID]>([])
+        let client = makeClient()
+        await client.setSessionExpiredHandler { serverID in
+            expiredServerIDs.value.append(serverID)
+        }
+
+        StubURLProtocol.setHandler { request in
+            StubURLProtocol.jsonResponse(
+                url: request.url!,
+                status: 401,
+                body: #"{"error":"Authentication required"}"#
+            )
+        }
+        do {
+            _ = try await client.fetchMe(
+                baseURL: "https://watch.example.com",
+                token: "tok",
+                serverID: UUID(),
+                notifySessionExpired: false
+            )
+            XCTFail("Expected 401")
+        } catch let error as APIError {
+            XCTAssertTrue(error.isGenuineSessionExpired)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        XCTAssertTrue(expiredServerIDs.value.isEmpty)
+    }
 }

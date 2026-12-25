@@ -99,17 +99,20 @@ struct EditorialSheetHeader: View {
 struct EditorialCardContainer<Content: View>: View {
     let title: String
     let trailing: String?
+    let trailingColor: Color
     let footer: String?
     private let content: Content
 
     init(
         title: String,
         trailing: String? = nil,
+        trailingColor: Color = Color.watchAccent,
         footer: String? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.trailing = trailing
+        self.trailingColor = trailingColor
         self.footer = footer
         self.content = content()
     }
@@ -127,7 +130,7 @@ struct EditorialCardContainer<Content: View>: View {
                     Spacer(minLength: 8)
                     Text(trailing)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(trailingColor)
                         .multilineTextAlignment(.trailing)
                 }
             }

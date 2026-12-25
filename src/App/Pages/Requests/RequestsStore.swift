@@ -23,6 +23,8 @@ final class RequestsStore {
 
     let apiClient: BroWatchAPIClient
     let pageSize: Int
+    let lifecycleDebounceSeconds: TimeInterval
+    let progressThrottleSeconds: TimeInterval
 
     private(set) var activeFilter: RequestFilterTab = .all
     private(set) var requests: [RequestDTO] = []
@@ -53,22 +55,40 @@ final class RequestsStore {
     @ObservationIgnored private var detailGeneration: Int = 0
     @ObservationIgnored private var hasLoadedOnce: Bool = false
     @ObservationIgnored private var idempotencyTracker = RequestMutationIdempotencyTracker()
+    @ObservationIgnored private var lifecycleRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var progressRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingLifecycleDetailRefreshAll: Bool = false
+    @ObservationIgnored private var pendingLifecycleDetailIDs: Set<Int> = []
+    @ObservationIgnored private var pendingProgressDetailIDs: Set<Int> = []
+    @ObservationIgnored private var lastHandledRequestsRevision: Int = 0
     @ObservationIgnored private let decoder = JSONDecoder()
 
     var hasMorePages: Bool {
         currentPage < totalPages
     }
 
-    init(apiClient: BroWatchAPIClient, pageSize: Int = RequestUtils.defaultPageSize) {
+    init(
+        apiClient: BroWatchAPIClient,
+        pageSize: Int = RequestUtils.defaultPageSize,
+        lifecycleDebounceSeconds: TimeInterval = 0.12,
+        progressThrottleSeconds: TimeInterval = 0.8
+    ) {
         self.apiClient = apiClient
         self.pageSize = max(1, pageSize)
+        self.lifecycleDebounceSeconds = max(0, lifecycleDebounceSeconds)
+        self.progressThrottleSeconds = max(0, progressThrottleSeconds)
     }
 
     // MARK: - LiveSessionStore Attachment
 
     func attach(user: AuthUser, server: ServerProfile, token: String, liveStore: LiveSessionStore) {
         let next = SessionContext(user: user, server: server, token: token)
-        if context == next && self.liveStore === liveStore && sliceHandlerID != nil {
+        if context == next,
+           self.liveStore === liveStore,
+           let sliceID = sliceHandlerID,
+           let refresherID = reconnectRefresherID,
+           liveStore.isSliceHandlerRegistered(sliceID),
+           liveStore.isReconnectRefresherRegistered(refresherID) {
             return
         }
 
@@ -86,6 +106,7 @@ final class RequestsStore {
 
         context = next
         self.liveStore = liveStore
+        lastHandledRequestsRevision = liveStore.requestsRevision
 
         sliceHandlerID = liveStore.registerSliceHandler { [weak self] event in
             self?.handleSSEEvent(event)
@@ -104,10 +125,17 @@ final class RequestsStore {
             liveStore.unregisterReconnectRefresher(reconnectRefresherID)
             self.reconnectRefresherID = nil
         }
+        cancelPendingRefreshTasks()
         listGeneration += 1
         detailGeneration += 1
         self.liveStore = nil
         context = nil
+    }
+
+    func handleObservedRequestsRevision(_ revision: Int) {
+        guard context != nil, revision != lastHandledRequestsRevision else { return }
+        lastHandledRequestsRevision = revision
+        scheduleLifecycleRefresh(targetRequestID: nil)
     }
 
     // MARK: - List Loading & Pagination
@@ -577,21 +605,96 @@ final class RequestsStore {
     private func handleSSEEvent(_ event: SSEEvent) {
         switch event.event {
         case "request.created", "request.updated", "request.fulfilled", "request.declined":
-            let payload = try? decoder.decode(RequestSSEEventPayload.self, from: Data(event.data.utf8))
-            Task { [weak self] in
-                guard let self else { return }
-                await self.refreshPageOne(silent: true)
-                if let activeID = self.activeDetail?.id {
-                    if payload?.requestId == nil || payload?.requestId == activeID {
-                        self.detailGeneration += 1
-                        let gen = self.detailGeneration
-                        await self.refreshDetail(id: activeID, silent: true, expectedGeneration: gen)
-                    }
-                }
+            if let liveStore {
+                lastHandledRequestsRevision = liveStore.requestsRevision
             }
+            let payload = try? decoder.decode(RequestSSEEventPayload.self, from: Data(event.data.utf8))
+            scheduleLifecycleRefresh(targetRequestID: payload?.requestId)
+
+        case "download.queued", "download.completed", "download.failed", "download.cancelled":
+            guard context?.user.role == .admin else { return }
+            if let liveStore {
+                lastHandledRequestsRevision = liveStore.requestsRevision
+            }
+            let payload = try? decoder.decode(RequestSSEEventPayload.self, from: Data(event.data.utf8))
+            scheduleLifecycleRefresh(targetRequestID: payload?.requestId)
+
+        case "download.progress":
+            guard context?.user.role == .admin else { return }
+            let payload = try? decoder.decode(RequestSSEEventPayload.self, from: Data(event.data.utf8))
+            guard let requestId = payload?.requestId else { return }
+            if let liveStore {
+                lastHandledRequestsRevision = liveStore.requestsRevision
+            }
+            scheduleProgressRefresh(requestId: requestId)
+
         default:
             break
         }
+    }
+
+    private func scheduleLifecycleRefresh(targetRequestID: Int?) {
+        guard context != nil else { return }
+        if let targetRequestID {
+            pendingLifecycleDetailIDs.insert(targetRequestID)
+        } else {
+            pendingLifecycleDetailRefreshAll = true
+        }
+        guard lifecycleRefreshTask == nil else { return }
+        let delay = lifecycleDebounceSeconds
+        lifecycleRefreshTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            guard let self, !Task.isCancelled, self.context != nil else { return }
+            self.lifecycleRefreshTask = nil
+            let refreshAllDetail = self.pendingLifecycleDetailRefreshAll
+            let targetIDs = self.pendingLifecycleDetailIDs
+            self.pendingLifecycleDetailRefreshAll = false
+            self.pendingLifecycleDetailIDs.removeAll()
+
+            await self.refreshPageOne(silent: true)
+            if let activeID = self.activeDetail?.id,
+               refreshAllDetail || targetIDs.contains(activeID) {
+                self.detailGeneration += 1
+                let gen = self.detailGeneration
+                await self.refreshDetail(id: activeID, silent: true, expectedGeneration: gen)
+            }
+        }
+    }
+
+    private func scheduleProgressRefresh(requestId: Int) {
+        guard context != nil else { return }
+        pendingProgressDetailIDs.insert(requestId)
+        guard progressRefreshTask == nil else { return }
+        let delay = progressThrottleSeconds
+        progressRefreshTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            guard let self, !Task.isCancelled, self.context != nil else { return }
+            self.progressRefreshTask = nil
+            let targetIDs = self.pendingProgressDetailIDs
+            self.pendingProgressDetailIDs.removeAll()
+
+            await self.refreshPageOne(silent: true)
+            if let activeID = self.activeDetail?.id,
+               targetIDs.contains(activeID) {
+                self.detailGeneration += 1
+                let gen = self.detailGeneration
+                await self.refreshDetail(id: activeID, silent: true, expectedGeneration: gen)
+            }
+        }
+    }
+
+    private func cancelPendingRefreshTasks() {
+        lifecycleRefreshTask?.cancel()
+        lifecycleRefreshTask = nil
+        progressRefreshTask?.cancel()
+        progressRefreshTask = nil
+        pendingLifecycleDetailRefreshAll = false
+        pendingLifecycleDetailIDs.removeAll()
+        pendingProgressDetailIDs.removeAll()
     }
 
     private func handleReconnectRefresh() async {
@@ -600,6 +703,9 @@ final class RequestsStore {
             detailGeneration += 1
             let gen = detailGeneration
             await refreshDetail(id: activeID, silent: true, expectedGeneration: gen)
+        }
+        if let liveStore {
+            lastHandledRequestsRevision = liveStore.requestsRevision
         }
     }
 
@@ -625,6 +731,7 @@ final class RequestsStore {
     }
 
     private func resetState() {
+        cancelPendingRefreshTasks()
         listGeneration += 1
         detailGeneration += 1
         activeFilter = .all

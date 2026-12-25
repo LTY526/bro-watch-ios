@@ -8,6 +8,7 @@ struct NotificationInboxSheet: View {
     let user: AuthUser
     let server: ServerProfile
     let onSelectRequest: (Int) -> Void
+    let onSelectRequestsTab: (() -> Void)?
     let onSelectDownloads: (() -> Void)?
 
     @State private var items: [NotificationDTO] = []
@@ -15,19 +16,23 @@ struct NotificationInboxSheet: View {
     @State private var totalPages: Int = 1
     @State private var isLoading: Bool = false
     @State private var isLoadingMore: Bool = false
+    @State private var loadGeneration: Int = 0
     @State private var isMarkingAll: Bool = false
     @State private var markingIDs: Set<Int> = []
     @State private var errorMessage: String?
+    @State private var lastAppliedReadEventSequence: Int = 0
 
     init(
         user: AuthUser,
         server: ServerProfile,
         onSelectRequest: @escaping (Int) -> Void,
+        onSelectRequestsTab: (() -> Void)? = nil,
         onSelectDownloads: (() -> Void)? = nil
     ) {
         self.user = user
         self.server = server
         self.onSelectRequest = onSelectRequest
+        self.onSelectRequestsTab = onSelectRequestsTab
         self.onSelectDownloads = onSelectDownloads
     }
 
@@ -63,6 +68,9 @@ struct NotificationInboxSheet: View {
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
             .background(Color.watchPaper.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom) {
+                inboxFooterBar
+            }
             .refreshable {
                 await loadPage(1, replace: true)
             }
@@ -93,10 +101,57 @@ struct NotificationInboxSheet: View {
         .accessibilityIdentifier("notifications.sheet")
         .task {
             items = liveStore.notifications
+            lastAppliedReadEventSequence = liveStore.recentReadEvents.last?.sequence ?? 0
             await loadPage(1, replace: true)
         }
         .onChange(of: liveStore.notificationsRevision) { _, _ in
             syncFromLiveStore()
+        }
+    }
+
+    private var inboxFooterBar: some View {
+        let dotColor: Color = switch liveStore.connectionState {
+        case .connected: .green
+        case .connecting, .reconnecting: .orange
+        case .paused: .yellow
+        case .disconnected: .secondary
+        }
+        let statusText = liveStore.connectionState == .connected
+            ? "Live updates active"
+            : liveStore.connectionState.statusLabel
+
+        return HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 7, height: 7)
+                Text(statusText)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("notifications.footerStatus")
+
+            Spacer()
+
+            if let onSelectRequestsTab {
+                Button {
+                    AppHaptics.selection()
+                    dismiss()
+                    onSelectRequestsTab()
+                } label: {
+                    Text("View Requests")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.watchAccent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("notifications.viewRequestsButton")
+            }
+        }
+        .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+        .padding(.vertical, 10)
+        .background(Color.watchCard)
+        .overlay(alignment: .top) {
+            Divider()
         }
     }
 
@@ -157,10 +212,11 @@ struct NotificationInboxSheet: View {
         let isUnread = !notification.isRead
         let isBusy = markingIDs.contains(notification.id)
         let date = Date(timeIntervalSince1970: TimeInterval(notification.createdAt) / 1000.0)
+        let fullTimestamp = NotificationUtils.formatFullTimestamp(epochMs: notification.createdAt)
 
         return VStack(alignment: .leading, spacing: 8) {
             Button {
-                Task { await handleTap(notification) }
+                handleTap(notification)
             } label: {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: notification.category.systemImage)
@@ -188,6 +244,12 @@ struct NotificationInboxSheet: View {
                             Text(WatchFormatting.relativeTimestamp(date))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                                .accessibilityLabel(fullTimestamp.isEmpty ? WatchFormatting.relativeTimestamp(date) : fullTimestamp)
+                                .contextMenu {
+                                    if !fullTimestamp.isEmpty {
+                                        Label(fullTimestamp, systemImage: "clock")
+                                    }
+                                }
                         }
 
                         Text(notification.body)
@@ -251,6 +313,8 @@ struct NotificationInboxSheet: View {
 
     private func loadPage(_ page: Int, replace: Bool) async {
         guard let token = session.activeToken else { return }
+        loadGeneration += 1
+        let gen = loadGeneration
         errorMessage = nil
         if replace {
             isLoading = true
@@ -258,18 +322,28 @@ struct NotificationInboxSheet: View {
             isLoadingMore = true
         }
         defer {
-            isLoading = false
-            isLoadingMore = false
+            if gen == loadGeneration {
+                isLoading = false
+                isLoadingMore = false
+            }
         }
 
         do {
-            let response = try await session.apiClient.fetchNotifications(
-                baseURL: server.baseURL,
-                token: token,
-                serverID: server.id,
-                page: page,
-                pageSize: NotificationUtils.defaultInboxPageSize
-            )
+            let response: NotificationsListResponse
+            if page == 1 {
+                response = try await liveStore.fetchNotificationsPageOne(
+                    pageSize: NotificationUtils.defaultInboxPageSize
+                )
+            } else {
+                response = try await session.apiClient.fetchNotifications(
+                    baseURL: server.baseURL,
+                    token: token,
+                    serverID: server.id,
+                    page: page,
+                    pageSize: NotificationUtils.defaultInboxPageSize
+                )
+            }
+            guard gen == loadGeneration else { return }
             currentPage = response.pagination.page
             totalPages = max(1, response.pagination.totalPages)
             if replace {
@@ -278,13 +352,29 @@ struct NotificationInboxSheet: View {
                 items = NotificationUtils.mergePaginated(existing: items, incoming: response.notifications)
             }
         } catch {
+            guard gen == loadGeneration else { return }
             errorMessage = error.localizedDescription
         }
     }
 
     private func syncFromLiveStore() {
+        var nextItems = items
+
+        let pendingReadEvents = liveStore.recentReadEvents.filter {
+            $0.sequence > lastAppliedReadEventSequence
+        }
+        for readEvent in pendingReadEvents {
+            nextItems = NotificationUtils.applyRead(
+                to: nextItems,
+                notificationId: readEvent.notificationId,
+                all: readEvent.all,
+                readAt: readEvent.readAt
+            )
+            lastAppliedReadEventSequence = readEvent.sequence
+        }
+
         let liveByID = Dictionary(uniqueKeysWithValues: liveStore.notifications.map { ($0.id, $0) })
-        let updatedExisting = items.map { item -> NotificationDTO in
+        let updatedExisting = nextItems.map { item -> NotificationDTO in
             if let liveMatch = liveByID[item.id] {
                 return liveMatch
             }
@@ -332,18 +422,36 @@ struct NotificationInboxSheet: View {
         }
     }
 
-    private func handleTap(_ notification: NotificationDTO) async {
-        if !notification.isRead {
-            await markSingleRead(notification.id)
+    private func handleTap(_ notification: NotificationDTO) {
+        AppHaptics.selection()
+        let destination = NotificationUtils.resolveNavigation(
+            category: notification.category,
+            requestId: notification.requestId,
+            isAdmin: user.role == .admin
+        )
+        let shouldMarkRead = !notification.isRead
+        let notificationID = notification.id
+        let store = liveStore
+
+        dismiss()
+
+        if shouldMarkRead {
+            Task {
+                _ = try? await store.markNotificationRead(id: notificationID)
+            }
         }
-        if let requestId = notification.requestId, requestId > 0 {
-            AppHaptics.selection()
-            dismiss()
+
+        switch destination {
+        case .requestDetail(let requestId):
             onSelectRequest(requestId)
-        } else if notification.category == .downloadFailed, user.role == .admin, let onSelectDownloads {
-            AppHaptics.selection()
-            dismiss()
-            onSelectDownloads()
+        case .downloads:
+            if let onSelectDownloads {
+                onSelectDownloads()
+            } else {
+                onSelectRequestsTab?()
+            }
+        case .requestsList:
+            onSelectRequestsTab?()
         }
     }
 }

@@ -13,6 +13,7 @@ struct UserCreditsSheet: View {
     @State private var pagination: PaginationMeta?
     @State private var isLoading: Bool = false
     @State private var isLoadingMore: Bool = false
+    @State private var loadGeneration: Int = 0
     @State private var loadError: String?
 
     @State private var adjustDeltaInput: String = ""
@@ -76,9 +77,23 @@ struct UserCreditsSheet: View {
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
             .background(Color.watchPaper.ignoresSafeArea())
+            .refreshable {
+                await loadPage(1, replace: true)
+            }
             .navigationTitle("\(targetUser.username) Credits")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        AppHaptics.selection()
+                        Task { await loadPage(1, replace: true) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(isLoading)
+                    .accessibilityLabel("Refresh Credits")
+                    .accessibilityIdentifier("admin.userCredits.refreshButton")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("admin.userCredits.doneButton")
@@ -119,12 +134,19 @@ struct UserCreditsSheet: View {
                     }
 
                     if !summary.unlimited {
-                        Text(CreditUtils.formatRefillCountdown(
-                            nextRefillAt: summary.nextRefillAt,
-                            serverTimezone: summary.serverTimezone
-                        ))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                            Text(CreditUtils.formatRefillCountdown(
+                                nextRefillAt: summary.nextRefillAt,
+                                serverTimezone: summary.serverTimezone,
+                                now: timeline.date
+                            ))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
+                        let daily = summary.dailyAllowance ?? summary.defaultDailyCredits
+                        Text("Tops up to \(daily) if below daily allowance.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .padding(12)
@@ -275,8 +297,18 @@ struct UserCreditsSheet: View {
                                 .frame(minWidth: 44, alignment: .leading)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.reason.displayLabel)
-                                    .font(.caption.weight(.semibold))
+                                HStack(spacing: 6) {
+                                    Text(entry.reason.displayLabel)
+                                        .font(.caption.weight(.semibold))
+                                    if let requestId = entry.requestId {
+                                        Text("Request #\(requestId)")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(Color.watchAccent)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.watchAccent.opacity(0.12), in: Capsule())
+                                    }
+                                }
                                 if let note = entry.note, !note.isEmpty {
                                     Text(note)
                                         .font(.caption2)
@@ -284,7 +316,7 @@ struct UserCreditsSheet: View {
                                 }
                                 HStack(spacing: 6) {
                                     Text("Balance: \(entry.balanceAfter)")
-                                    if let actor = entry.actorUsername {
+                                    if entry.reason == .adminAdjust, let actor = entry.actorUsername {
                                         Text("· by \(actor)")
                                     }
                                     Text("· \(CreditUtils.formatLedgerTimestamp(epochMs: entry.createdAt, serverTimezone: summary?.serverTimezone))")
@@ -317,10 +349,14 @@ struct UserCreditsSheet: View {
 
     private func loadPage(_ page: Int, replace: Bool) async {
         guard let token = session.activeToken else { return }
+        loadGeneration += 1
+        let gen = loadGeneration
         if replace { isLoading = true } else { isLoadingMore = true }
         defer {
-            isLoading = false
-            isLoadingMore = false
+            if gen == loadGeneration {
+                isLoading = false
+                isLoadingMore = false
+            }
         }
 
         do {
@@ -331,6 +367,7 @@ struct UserCreditsSheet: View {
                 userId: targetUser.id,
                 page: page
             )
+            guard gen == loadGeneration else { return }
             summary = response.summary
             onSummaryUpdated(response.summary)
             if replace {
@@ -342,6 +379,7 @@ struct UserCreditsSheet: View {
             pagination = response.pagination
             loadError = nil
         } catch {
+            guard gen == loadGeneration else { return }
             loadError = error.localizedDescription
         }
     }

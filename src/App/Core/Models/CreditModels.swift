@@ -121,8 +121,20 @@ struct MyCreditsResponse: Codable, Equatable, Sendable {
     }
 }
 
+struct InsufficientCreditsInfo: Equatable, Sendable {
+    let message: String
+    let balance: Int
+    let required: Int
+    let dailyAllowance: Int?
+    let nextRefillAt: Int64?
+}
+
 enum CreditUtils: Sendable {
     static let defaultLedgerPageSize = 20
+
+    static func isBalanceDepleted(_ summary: CreditSummaryDTO) -> Bool {
+        !summary.unlimited && (summary.balance ?? 0) == 0
+    }
 
     static func formatBalancePill(_ summary: CreditSummaryDTO) -> String {
         if summary.unlimited {
@@ -137,10 +149,68 @@ enum CreditUtils: Sendable {
         delta > 0 ? "+\(delta)" : "\(delta)"
     }
 
+    static func parseInsufficientCreditsError(_ error: Error) -> InsufficientCreditsInfo? {
+        guard let apiError = error as? APIError,
+              case .http(_, let message, let code, _, let details) = apiError,
+              code == "INSUFFICIENT_CREDITS" else {
+            return nil
+        }
+
+        let balance = max(0, details?.balance ?? 0)
+        let required = max(1, details?.required ?? 1)
+        let dailyAllowance = details?.dailyAllowance.map { max(0, $0) }
+        let nextRefillAt = details?.nextRefillAt
+        let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return InsufficientCreditsInfo(
+            message: trimmedMessage.isEmpty ? "Insufficient request credits" : trimmedMessage,
+            balance: balance,
+            required: required,
+            dailyAllowance: dailyAllowance,
+            nextRefillAt: nextRefillAt
+        )
+    }
+
+    static func formatInsufficientCreditsDetail(
+        _ info: InsufficientCreditsInfo,
+        serverTimezone: String?,
+        now: Date = Date()
+    ) -> String {
+        var parts: [String] = []
+        if let daily = info.dailyAllowance {
+            parts.append("Balance: \(info.balance) / \(daily) (requires \(info.required))")
+        } else {
+            parts.append("Balance: \(info.balance) (requires \(info.required))")
+        }
+        if let nextRefillAt = info.nextRefillAt, nextRefillAt > 0 {
+            let refill = formatRefillCountdown(
+                nextRefillAt: nextRefillAt,
+                serverTimezone: serverTimezone,
+                now: now
+            )
+            parts.append("Next refill: \(refill)")
+        }
+        let baseMessage = info.message.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return "\(baseMessage). \(parts.joined(separator: " · "))."
+    }
+
+    static func resolvedCurrentPage(
+        existingPage: Int,
+        responsePage: Int,
+        totalPages: Int,
+        replace: Bool
+    ) -> Int {
+        let clampedTotal = max(1, totalPages)
+        let candidate = replace ? responsePage : max(existingPage, responsePage)
+        return min(max(1, candidate), clampedTotal)
+    }
+
     static func formatRefillCountdown(
         nextRefillAt: Int64?,
         serverTimezone: String?,
-        now: Date = Date()
+        now: Date = Date(),
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
     ) -> String {
         guard let nextRefillAt, nextRefillAt > 0 else {
             return "Next daily reset"
@@ -164,16 +234,17 @@ enum CreditUtils: Sendable {
         }
 
         let formatter = DateFormatter()
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        let localTime = formatter.string(from: targetDate)
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate("MMM d, j:mm")
+        let localDateTime = formatter.string(from: targetDate)
 
         if let tz = serverTimezone?.trimmingCharacters(in: .whitespacesAndNewlines),
            !tz.isEmpty,
            TimeZone(identifier: tz) != nil {
-            return "\(countdown) · \(localTime) (\(tz) midnight)"
+            return "\(countdown) · \(localDateTime) (\(tz) midnight)"
         }
-        return "\(countdown) · \(localTime)"
+        return "\(countdown) · \(localDateTime)"
     }
 
     static func formatLedgerTimestamp(

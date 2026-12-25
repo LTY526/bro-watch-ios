@@ -43,6 +43,10 @@ private struct CreditsConfigUpdatedSSEPayload: Decodable, Sendable {
     let enabled: Bool?
 }
 
+private struct DownloadProgressRequestRefPayload: Decodable, Sendable {
+    let requestId: Int?
+}
+
 @MainActor
 @Observable
 final class LiveSessionStore {
@@ -77,6 +81,7 @@ final class LiveSessionStore {
     private(set) var isLoadingNotifications: Bool = false
     private(set) var notificationsError: String?
     private(set) var notificationsRevision: Int = 0
+    private(set) var recentReadEvents: [NotificationReadEventRecord] = []
 
     private(set) var pendingRequestCount: Int = 0
     private(set) var activeDownloadCount: Int = 0
@@ -86,7 +91,10 @@ final class LiveSessionStore {
 
     @ObservationIgnored private var activeContext: ActiveSessionContext?
     @ObservationIgnored private var generation: Int = 0
+    @ObservationIgnored private var readEventSequence: Int = 0
     @ObservationIgnored private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingRequestsRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private let pendingRequestsDebounceSeconds: TimeInterval
     @ObservationIgnored private var isPausedForBackground: Bool = false
     @ObservationIgnored private var needsReconnectRefresh: Bool = false
 
@@ -100,6 +108,7 @@ final class LiveSessionStore {
     init(
         apiClient: BroWatchAPIClient,
         sseClient: any SSEStreaming,
+        pendingRequestsDebounceSeconds: TimeInterval = 0.12,
         sleep: @escaping SleepFunction = { seconds in
             try await Task.sleep(for: .seconds(seconds))
         },
@@ -107,6 +116,7 @@ final class LiveSessionStore {
     ) {
         self.apiClient = apiClient
         self.sseClient = sseClient
+        self.pendingRequestsDebounceSeconds = max(0, pendingRequestsDebounceSeconds)
         self.sleep = sleep
         self.onSessionExpired = onSessionExpired
     }
@@ -119,9 +129,12 @@ final class LiveSessionStore {
             return
         }
 
-        let switchedIdentity = activeContext?.user.id != user.id
+        let hadPreviousContext = activeContext != nil
+        let switchedIdentity = hadPreviousContext && (
+            activeContext?.user.id != user.id
             || activeContext?.user.role != user.role
             || activeContext?.server.id != server.id
+        )
 
         disconnect(clearData: switchedIdentity)
         activeContext = nextContext
@@ -140,6 +153,8 @@ final class LiveSessionStore {
         generation += 1
         streamTask?.cancel()
         streamTask = nil
+        pendingRequestsRefreshTask?.cancel()
+        pendingRequestsRefreshTask = nil
         activeContext = nil
         isPausedForBackground = false
         needsReconnectRefresh = false
@@ -152,8 +167,11 @@ final class LiveSessionStore {
             unreadNotificationCount = 0
             isLoadingNotifications = false
             notificationsError = nil
+            recentReadEvents = []
             pendingRequestCount = 0
             activeDownloadCount = 0
+            sliceHandlers.removeAll()
+            reconnectRefreshers.removeAll()
         }
     }
 
@@ -206,6 +224,10 @@ final class LiveSessionStore {
         sliceHandlers.removeAll { $0.id == id }
     }
 
+    func isSliceHandlerRegistered(_ id: UUID) -> Bool {
+        sliceHandlers.contains { $0.id == id }
+    }
+
     @discardableResult
     func registerReconnectRefresher(_ refresher: @escaping ReconnectRefresher) -> UUID {
         let id = UUID()
@@ -215,6 +237,10 @@ final class LiveSessionStore {
 
     func unregisterReconnectRefresher(_ id: UUID) {
         reconnectRefreshers.removeAll { $0.id == id }
+    }
+
+    func isReconnectRefresherRegistered(_ id: UUID) -> Bool {
+        reconnectRefreshers.contains { $0.id == id }
     }
 
     func setPendingRequestCount(_ count: Int) {
@@ -245,12 +271,13 @@ final class LiveSessionStore {
 
         async let creditsTask: Void = refreshCredits()
         async let notificationsTask: Void = refreshNotifications()
+        async let pendingRequestsTask: Void = refreshPendingRequestCount()
         let sliceTasks = refreshers.map { refresher in
             Task { @MainActor in
                 await refresher()
             }
         }
-        _ = await (creditsTask, notificationsTask)
+        _ = await (creditsTask, notificationsTask, pendingRequestsTask)
         for task in sliceTasks {
             await task.value
         }
@@ -262,6 +289,26 @@ final class LiveSessionStore {
         if context.user.role == .admin {
             downloadsRevision += 1
             downloadsHistoryRevision += 1
+        }
+    }
+
+    func refreshPendingRequestCount() async {
+        guard let context = activeContext else { return }
+        let gen = generation
+        do {
+            let response = try await apiClient.fetchRequests(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                page: 1,
+                pageSize: 1
+            )
+            guard gen == generation else { return }
+            if let pending = response.statusCounts?.pending {
+                pendingRequestCount = max(0, pending)
+            }
+        } catch {
+            // Retain last known count on transient failure.
         }
     }
 
@@ -290,8 +337,18 @@ final class LiveSessionStore {
         }
     }
 
-    func refreshNotifications(pageSize: Int = NotificationUtils.defaultInboxPageSize) async {
-        guard let context = activeContext else { return }
+    @discardableResult
+    func fetchNotificationsPageOne(
+        pageSize: Int = NotificationUtils.defaultInboxPageSize
+    ) async throws -> NotificationsListResponse {
+        guard let context = activeContext else {
+            throw APIError.http(
+                statusCode: 401,
+                message: APIError.sessionExpiredServerMessage,
+                code: nil,
+                retryAfterSeconds: nil
+            )
+        }
         let gen = generation
         isLoadingNotifications = true
         defer {
@@ -300,18 +357,24 @@ final class LiveSessionStore {
             }
         }
 
+        let response = try await apiClient.fetchNotifications(
+            baseURL: context.server.baseURL,
+            token: context.token,
+            serverID: context.server.id,
+            page: 1,
+            pageSize: pageSize
+        )
+        guard gen == generation else { return response }
+        notifications = NotificationUtils.mergePaginated(existing: [], incoming: response.notifications)
+        unreadNotificationCount = max(0, response.unreadCount)
+        notificationsError = nil
+        return response
+    }
+
+    func refreshNotifications(pageSize: Int = NotificationUtils.defaultInboxPageSize) async {
+        let gen = generation
         do {
-            let response = try await apiClient.fetchNotifications(
-                baseURL: context.server.baseURL,
-                token: context.token,
-                serverID: context.server.id,
-                page: 1,
-                pageSize: pageSize
-            )
-            guard gen == generation else { return }
-            notifications = NotificationUtils.mergePaginated(existing: [], incoming: response.notifications)
-            unreadNotificationCount = max(0, response.unreadCount)
-            notificationsError = nil
+            _ = try await fetchNotificationsPageOne(pageSize: pageSize)
         } catch {
             guard gen == generation else { return }
             notificationsError = error.localizedDescription
@@ -340,6 +403,11 @@ final class LiveSessionStore {
             item.id == response.notification.id ? response.notification : item
         }
         unreadNotificationCount = max(0, response.unreadCount)
+        recordReadEvent(
+            notificationId: response.notification.id,
+            all: false,
+            readAt: response.notification.readAt ?? Int64(Date().timeIntervalSince1970 * 1000)
+        )
         notificationsRevision += 1
         return response
     }
@@ -368,6 +436,7 @@ final class LiveSessionStore {
             readAt: response.readAt
         )
         unreadNotificationCount = max(0, response.unreadCount)
+        recordReadEvent(notificationId: nil, all: true, readAt: response.readAt)
         notificationsRevision += 1
         return response
     }
@@ -451,6 +520,10 @@ final class LiveSessionStore {
     }
 
     private func handleSSEEvent(_ event: SSEEvent, for user: AuthUser) {
+        if event.event.hasPrefix("download."), user.role != .admin {
+            return
+        }
+
         switch event.event {
         case "notification.created":
             handleNotificationCreated(event.data, for: user)
@@ -462,11 +535,24 @@ final class LiveSessionStore {
             handleCreditsConfigUpdated(event.data)
         case "request.created", "request.updated", "request.fulfilled", "request.declined":
             requestsRevision += 1
-        case "download.queued", "download.progress":
+            schedulePendingRequestsRefresh()
+        case "download.queued":
             downloadsRevision += 1
+            requestsRevision += 1
+            schedulePendingRequestsRefresh()
+        case "download.progress":
+            downloadsRevision += 1
+            if let payload = try? decoder.decode(
+                DownloadProgressRequestRefPayload.self,
+                from: Data(event.data.utf8)
+            ), payload.requestId != nil {
+                requestsRevision += 1
+            }
         case "download.completed", "download.failed", "download.cancelled":
             downloadsRevision += 1
             downloadsHistoryRevision += 1
+            requestsRevision += 1
+            schedulePendingRequestsRefresh()
         default:
             break
         }
@@ -474,6 +560,35 @@ final class LiveSessionStore {
         let handlersSnapshot = sliceHandlers.map(\.handler)
         for handler in handlersSnapshot {
             handler(event)
+        }
+    }
+
+    private func schedulePendingRequestsRefresh() {
+        guard activeContext != nil, pendingRequestsRefreshTask == nil else { return }
+        let gen = generation
+        let delay = pendingRequestsDebounceSeconds
+        pendingRequestsRefreshTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            guard let self, !Task.isCancelled, gen == self.generation else { return }
+            self.pendingRequestsRefreshTask = nil
+            await self.refreshPendingRequestCount()
+        }
+    }
+
+    private func recordReadEvent(notificationId: Int?, all: Bool, readAt: Int64) {
+        readEventSequence += 1
+        recentReadEvents.append(
+            NotificationReadEventRecord(
+                sequence: readEventSequence,
+                notificationId: notificationId,
+                all: all,
+                readAt: readAt
+            )
+        )
+        if recentReadEvents.count > 50 {
+            recentReadEvents.removeFirst(recentReadEvents.count - 50)
         }
     }
 
@@ -512,6 +627,7 @@ final class LiveSessionStore {
                 all: all,
                 readAt: readAt
             )
+            recordReadEvent(notificationId: payload.notificationId, all: all, readAt: readAt)
         }
         if let unreadCount = payload.unreadCount {
             unreadNotificationCount = max(0, unreadCount)

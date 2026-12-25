@@ -354,7 +354,7 @@ struct CreateRequestSheet: View {
                         )
                 }
 
-                if blockedByCredits {
+                if blockedByCredits && insufficientCreditsMessage == nil {
                     let daily = summary.dailyAllowance ?? summary.defaultDailyCredits
                     let refill = CreditUtils.formatRefillCountdown(
                         nextRefillAt: summary.nextRefillAt,
@@ -632,11 +632,12 @@ struct CreateRequestSheet: View {
         } catch let apiError as APIError {
             idempotencyCoordinator.recordFailure(apiError)
             AppHaptics.error()
-            if case .http(let statusCode, let message, let code, _) = apiError,
-               statusCode == 409,
-               code == "INSUFFICIENT_CREDITS" {
+            if let insufficient = CreditUtils.parseInsufficientCreditsError(apiError) {
                 await liveStore.refreshCredits()
-                insufficientCreditsMessage = message
+                insufficientCreditsMessage = CreditUtils.formatInsufficientCreditsDetail(
+                    insufficient,
+                    serverTimezone: creditSummary?.serverTimezone
+                )
             } else {
                 submitError = apiError.localizedDescription
             }

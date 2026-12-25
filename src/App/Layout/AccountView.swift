@@ -12,6 +12,8 @@ struct AccountView: View {
     @State private var targets: [NotificationTargetDTO] = []
     @State private var maxPerChannel: Int = NotificationUtils.defaultMaxPerChannel
     @State private var isLoadingTargets: Bool = false
+    @State private var targetsLoadGeneration: Int = 0
+    @State private var hasAttemptedTargetsLoad: Bool = false
     @State private var targetError: String?
     @State private var busyTargetIDs: Set<Int> = []
 
@@ -33,10 +35,18 @@ struct AccountView: View {
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
         }
         .background(Color.watchPaper.ignoresSafeArea())
+        .refreshable {
+            await loadTargets()
+        }
         .navigationTitle("Account")
         .navigationBarTitleDisplayMode(.large)
         .task {
             await loadTargets()
+        }
+        .onAppear {
+            if hasAttemptedTargetsLoad, (targets.isEmpty || targetError != nil), !isLoadingTargets {
+                Task { await loadTargets() }
+            }
         }
         .sheet(isPresented: $showingAddTargetSheet) {
             AddNotificationTargetSheet(
@@ -123,11 +133,39 @@ struct AccountView: View {
         EditorialCardContainer(
             title: "Email Notifications",
             trailing: "\(targets.count) / \(maxPerChannel)",
+            trailingColor: canAddMoreTargets ? Color.watchAccent : theme.negative,
             footer: isAdmin
                 ? "Saved email addresses for request updates and optional admin alerts."
                 : "Saved email addresses you can select when submitting media requests."
         ) {
             VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                HStack {
+                    Text("Saved addresses")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        AppHaptics.selection()
+                        Task { await loadTargets() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isLoadingTargets {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            Text(isLoadingTargets ? "Refreshing…" : "Refresh")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(Color.watchAccent)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoadingTargets)
+                    .accessibilityIdentifier("account.refreshTargetsButton")
+                }
+
                 if let targetError {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -136,6 +174,14 @@ struct AccountView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Retry") {
+                            AppHaptics.selection()
+                            Task { await loadTargets() }
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.watchAccent)
+                        .disabled(isLoadingTargets)
+                        .accessibilityIdentifier("account.targetsRetryButton")
                     }
                     .padding(10)
                     .editorialInsetSubCard()
@@ -344,8 +390,15 @@ struct AccountView: View {
 
     private func loadTargets() async {
         guard let token = session.activeToken else { return }
+        targetsLoadGeneration += 1
+        let gen = targetsLoadGeneration
         isLoadingTargets = true
-        defer { isLoadingTargets = false }
+        defer {
+            if gen == targetsLoadGeneration {
+                isLoadingTargets = false
+                hasAttemptedTargetsLoad = true
+            }
+        }
 
         do {
             let response = try await session.apiClient.fetchNotificationTargets(
@@ -354,10 +407,12 @@ struct AccountView: View {
                 serverID: server.id,
                 channel: "email"
             )
+            guard gen == targetsLoadGeneration else { return }
             targets = response.targets
             maxPerChannel = max(1, response.maxPerChannel)
             targetError = nil
         } catch {
+            guard gen == targetsLoadGeneration else { return }
             targetError = error.localizedDescription
         }
     }

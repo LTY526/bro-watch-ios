@@ -73,6 +73,10 @@ struct SetupView: View {
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .onChange(of: username) { _, _ in
+                            localValidationError = nil
+                            session.clearError()
+                        }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
                         .editorialInsetSubCard()
@@ -85,6 +89,10 @@ struct SetupView: View {
                         .foregroundStyle(.secondary)
                     SecureField("At least 8 characters", text: $password)
                         .textContentType(.newPassword)
+                        .onChange(of: password) { _, _ in
+                            localValidationError = nil
+                            session.clearError()
+                        }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
                         .editorialInsetSubCard()
@@ -99,6 +107,10 @@ struct SetupView: View {
                         .textContentType(.newPassword)
                         .submitLabel(.go)
                         .onSubmit(submit)
+                        .onChange(of: confirmPassword) { _, _ in
+                            localValidationError = nil
+                            session.clearError()
+                        }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
                         .editorialInsetSubCard()
@@ -140,23 +152,17 @@ struct SetupView: View {
 
     private func submit() {
         localValidationError = nil
-        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else {
-            localValidationError = "Username must be at least 2 characters."
-            AppHaptics.error()
-            return
-        }
-        guard password.count >= 8 else {
-            localValidationError = "Password must be at least 8 characters."
-            AppHaptics.error()
-            return
-        }
-        guard password == confirmPassword else {
-            localValidationError = "Passwords do not match."
+        if let validationError = AuthFormValidator.validateSetup(
+            username: username,
+            password: password,
+            confirmPassword: confirmPassword
+        ) {
+            localValidationError = validationError
             AppHaptics.error()
             return
         }
 
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
         AppHaptics.selection()
         Task {
             await session.submitSetup(username: trimmed, password: password)

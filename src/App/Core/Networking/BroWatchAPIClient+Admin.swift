@@ -184,7 +184,7 @@ extension BroWatchAPIClient {
             if error.isGenuineSessionExpired {
                 throw error
             }
-            if case .http(_, let message, _, _) = error {
+            if case .http(_, let message, _, _, _) = error {
                 return ManifestTestResult(
                     ok: false,
                     addonName: nil,

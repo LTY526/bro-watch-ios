@@ -10,25 +10,32 @@ struct RequestsView: View {
 
     let user: AuthUser
     let server: ServerProfile
+    let externalStore: RequestsStore?
     @Binding var navigationPath: NavigationPath
     @Binding var deepLinkRequestID: Int?
     let onFulfillWithDownload: ((RequestDTO) -> Void)?
 
-    @State private var store: RequestsStore?
+    @State private var ownedStore: RequestsStore?
+
+    private var activeStore: RequestsStore? {
+        externalStore ?? ownedStore
+    }
 
     private var sessionKey: String {
-        "\(server.id.uuidString)-\(user.id)-\(user.role.rawValue)"
+        "\(server.id.uuidString)-\(user.id)-\(user.role.rawValue)-\(session.activeToken ?? "")"
     }
 
     init(
         user: AuthUser,
         server: ServerProfile,
+        store: RequestsStore? = nil,
         navigationPath: Binding<NavigationPath>,
         deepLinkRequestID: Binding<Int?>,
         onFulfillWithDownload: ((RequestDTO) -> Void)? = nil
     ) {
         self.user = user
         self.server = server
+        self.externalStore = store
         _navigationPath = navigationPath
         _deepLinkRequestID = deepLinkRequestID
         self.onFulfillWithDownload = onFulfillWithDownload
@@ -36,7 +43,7 @@ struct RequestsView: View {
 
     var body: some View {
         Group {
-            if let store {
+            if let store = activeStore {
                 requestsScrollContent(store: store)
             } else {
                 VStack(spacing: 12) {
@@ -53,7 +60,7 @@ struct RequestsView: View {
         .navigationTitle(user.role == .admin ? "All Requests" : "Requests")
         .navigationBarTitleDisplayMode(.large)
         .navigationDestination(for: RequestDetailRoute.self) { route in
-            if let store {
+            if let store = activeStore {
                 RequestDetailView(
                     requestID: route.requestID,
                     initialRequest: store.requests.first(where: { $0.id == route.requestID }) ?? store.activeDetail,
@@ -78,18 +85,26 @@ struct RequestsView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("requests.root")
         .task(id: sessionKey) {
-            let activeStore = ensureStore()
+            let store = ensureStore()
             if let token = session.activeToken {
-                activeStore.attach(user: user, server: server, token: token, liveStore: liveStore)
-                async let listLoad: Void = activeStore.loadInitialIfNeeded()
-                await consumePendingDeepLinkIfNeeded(using: activeStore)
+                store.attach(user: user, server: server, token: token, liveStore: liveStore)
+                async let listLoad: Void = store.loadInitialIfNeeded()
+                await consumePendingDeepLinkIfNeeded(using: store)
                 await listLoad
             }
         }
         .onChange(of: deepLinkRequestID) { _, newValue in
-            guard newValue != nil, let activeStore = store else { return }
+            guard newValue != nil, let store = activeStore else { return }
             Task {
-                await consumePendingDeepLinkIfNeeded(using: activeStore)
+                await consumePendingDeepLinkIfNeeded(using: store)
+            }
+        }
+        .onChange(of: liveStore.requestsRevision) { _, newRevision in
+            activeStore?.handleObservedRequestsRevision(newRevision)
+        }
+        .onDisappear {
+            if externalStore == nil, let ownedStore {
+                ownedStore.detach(from: liveStore)
             }
         }
     }
@@ -184,7 +199,7 @@ struct RequestsView: View {
 
             Spacer()
 
-            if let total = store?.total, total > 0 {
+            if let total = activeStore?.total, total > 0 {
                 Text("\(total) total")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -313,11 +328,14 @@ struct RequestsView: View {
     }
 
     private func ensureStore() -> RequestsStore {
-        if let existing = store {
+        if let externalStore {
+            return externalStore
+        }
+        if let existing = ownedStore {
             return existing
         }
         let created = RequestsStore(apiClient: session.apiClient)
-        store = created
+        ownedStore = created
         return created
     }
 

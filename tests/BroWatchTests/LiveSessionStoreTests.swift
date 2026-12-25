@@ -279,7 +279,7 @@ final class LiveSessionStoreTests: XCTestCase {
         XCTAssertEqual(store.notifications[0].readAt, 1700000300000)
         XCTAssertEqual(store.unreadNotificationCount, 0)
         XCTAssertEqual(store.creditSummary?.balance, 3)
-        XCTAssertEqual(store.requestsRevision, 1)
+        XCTAssertEqual(store.requestsRevision, 2)
         XCTAssertEqual(store.downloadsRevision, 2)
         XCTAssertEqual(store.downloadsHistoryRevision, 1)
 
@@ -292,7 +292,7 @@ final class LiveSessionStoreTests: XCTestCase {
         // Unregister slice handler stops future delivery
         store.unregisterSliceHandler(sliceID)
         streamRef.value?.yield(.event(SSEEvent(event: "request.created", data: #"{"requestId":43}"#, id: nil)))
-        await waitUntil { store.requestsRevision == 2 }
+        await waitUntil { store.requestsRevision == 3 }
         XCTAssertEqual(sliceEvents.count, 8)
 
         store.disconnect()
@@ -374,6 +374,156 @@ final class LiveSessionStoreTests: XCTestCase {
 
         store.applyCreditSummary(summary, bumpRevision: true)
         XCTAssertEqual(store.creditsRevision, initialRev + 1)
+    }
+
+    func testDownloadSSERefreshesRequestsForAdminOnlyAndEagerPendingCountAndCleanTeardown() async throws {
+        let pendingCountBox = LockedBox(4)
+        LiveStoreTestURLProtocol.handler = { request in
+            let url = request.url!
+            switch url.path {
+            case "/api/credits/me":
+                let body = #"{"enabled":true,"unlimited":true,"balance":null,"dailyAllowance":null,"dailyAllowanceOverride":null,"defaultDailyCredits":5,"serverTimezone":"UTC","lastRefillDay":null,"nextRefillAt":null,"entries":[],"pagination":{"page":1,"pageSize":1,"total":0,"totalPages":1}}"#
+                return Self.jsonResponse(url: url, status: 200, body: body)
+            case "/api/notifications":
+                let body = #"{"notifications":[{"id":77,"userId":1,"category":"request_created","requestId":12,"title":"Fresh","body":"Body","metadata":{},"readAt":null,"createdAt":900}],"unreadCount":1,"pagination":{"page":1,"pageSize":20,"total":1,"totalPages":1}}"#
+                return Self.jsonResponse(url: url, status: 200, body: body)
+            case "/api/requests":
+                let pending = pendingCountBox.value
+                let body = #"{"requests":[],"pagination":{"page":1,"pageSize":1,"total":\#(pending),"totalPages":1},"statusCounts":{"all":\#(pending),"pending":\#(pending),"active":0,"partialFailed":0,"completed":0,"declined":0}}"#
+                return Self.jsonResponse(url: url, status: 200, body: body)
+            default:
+                return Self.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+        }
+
+        let mockSSE = MockSSEStreamer()
+        let apiClient = BroWatchAPIClient(protocolClasses: [LiveStoreTestURLProtocol.self])
+        let store = LiveSessionStore(
+            apiClient: apiClient,
+            sseClient: mockSSE,
+            pendingRequestsDebounceSeconds: 0.02,
+            sleep: { _ in }
+        )
+
+        var sliceEventCount = 0
+        var reconnectCallCount = 0
+        _ = store.registerSliceHandler { _ in sliceEventCount += 1 }
+        _ = store.registerReconnectRefresher { reconnectCallCount += 1 }
+
+        let streamRef = LockedBox<AsyncThrowingStream<SSEStreamMessage, Error>.Continuation?>(nil)
+        let adminConnected = expectation(description: "admin connected")
+        mockSSE.onStreamOpened = { _, continuation in
+            streamRef.set(continuation)
+            continuation.yield(.connected)
+            adminConnected.fulfill()
+        }
+
+        // H10: eager pendingRequestCount populated on initial sync
+        store.sync(user: adminUser, server: server, token: "admin-tok")
+        await fulfillment(of: [adminConnected], timeout: 2)
+        await waitUntil { store.pendingRequestCount == 4 && reconnectCallCount == 1 }
+        XCTAssertEqual(store.pendingRequestCount, 4)
+
+        // H11: fetchNotificationsPageOne syncs liveStore.notifications & unreadNotificationCount
+        let pageOne = try await store.fetchNotificationsPageOne()
+        XCTAssertEqual(pageOne.unreadCount, 1)
+        XCTAssertEqual(store.unreadNotificationCount, 1)
+        XCTAssertEqual(store.notifications.map(\.id), [77])
+
+        // H9: download.progress with requestId bumps requestsRevision; without requestId does not
+        let revBefore = store.requestsRevision
+        streamRef.value?.yield(.event(SSEEvent(event: "download.progress", data: #"{"downloadId":1}"#, id: nil)))
+        streamRef.value?.yield(.event(SSEEvent(event: "download.progress", data: #"{"downloadId":1,"requestId":12}"#, id: nil)))
+        streamRef.value?.yield(.event(SSEEvent(event: "download.queued", data: #"{"downloadId":2,"requestId":12}"#, id: nil)))
+        pendingCountBox.set(2)
+        streamRef.value?.yield(.event(SSEEvent(event: "download.failed", data: #"{"downloadId":2,"requestId":12}"#, id: nil)))
+        await waitUntil { store.requestsRevision == revBefore + 3 && store.pendingRequestCount == 2 }
+        XCTAssertEqual(store.requestsRevision, revBefore + 3)
+        XCTAssertEqual(store.pendingRequestCount, 2)
+
+        // M17: single-item notification.read records read event even for page 2+ item ID not in top 20
+        let page2Read = #"{"userId":1,"notificationId":999,"all":false,"readAt":1700000999000,"unreadCount":1}"#
+        streamRef.value?.yield(.event(SSEEvent(event: "notification.read", data: page2Read, id: nil)))
+        await waitUntil { store.recentReadEvents.last?.notificationId == 999 }
+        XCTAssertEqual(store.recentReadEvents.last?.readAt, 1_700_000_999_000)
+
+        // H15: disconnect(clearData: true) clears sliceHandlers & reconnectRefreshers
+        let sliceBeforeDisconnect = sliceEventCount
+        store.disconnect(clearData: true)
+        XCTAssertTrue(store.recentReadEvents.isEmpty)
+
+        // Re-sync as non-admin user: old handlers must NOT fire, and download.* must be gated out
+        let userConnected = expectation(description: "user connected")
+        mockSSE.onStreamOpened = { _, continuation in
+            streamRef.set(continuation)
+            continuation.yield(.connected)
+            userConnected.fulfill()
+        }
+        store.sync(user: standardUser, server: server, token: "user-tok")
+        await fulfillment(of: [userConnected], timeout: 2)
+        await waitUntil { store.connectionState == .connected }
+
+        let userRevBefore = store.requestsRevision
+        let userDownloadsRevBefore = store.downloadsRevision
+        streamRef.value?.yield(.event(SSEEvent(event: "download.queued", data: #"{"downloadId":9,"requestId":12}"#, id: nil)))
+        streamRef.value?.yield(.event(SSEEvent(event: "download.progress", data: #"{"downloadId":9,"requestId":12}"#, id: nil)))
+        streamRef.value?.yield(.event(SSEEvent(event: "request.updated", data: #"{"requestId":12}"#, id: nil)))
+        await waitUntil { store.requestsRevision == userRevBefore + 1 }
+        try? await Task.sleep(for: .milliseconds(40))
+
+        XCTAssertEqual(store.requestsRevision, userRevBefore + 1, "Non-admin should ignore download.* events")
+        XCTAssertEqual(store.downloadsRevision, userDownloadsRevBefore, "Non-admin should ignore download.* events")
+        XCTAssertEqual(sliceEventCount, sliceBeforeDisconnect, "Cleared slice handler must not fire after disconnect(clearData: true)")
+        XCTAssertEqual(reconnectCallCount, 1, "Cleared reconnect refresher must not fire after disconnect(clearData: true)")
+
+        // H15 re-attach invariant: RequestsStore & DownloadsStore must re-register after disconnect(clearData: true) even with identical context
+        let requestsStore = RequestsStore(apiClient: apiClient, lifecycleDebounceSeconds: 0, progressThrottleSeconds: 0)
+        let downloadsStore = DownloadsStore(apiClient: apiClient, sseDebounceSeconds: 0)
+        requestsStore.attach(user: adminUser, server: server, token: "admin-tok", liveStore: store)
+        downloadsStore.attach(user: adminUser, server: server, token: "admin-tok", liveStore: store)
+
+        store.disconnect(clearData: true)
+        XCTAssertFalse(store.isSliceHandlerRegistered(UUID()))
+
+        let reattachedConnected = expectation(description: "reattached connected")
+        mockSSE.onStreamOpened = { _, continuation in
+            streamRef.set(continuation)
+            continuation.yield(.connected)
+            reattachedConnected.fulfill()
+        }
+
+        // Re-attach with the exact same context after disconnect(clearData: true)
+        requestsStore.attach(user: adminUser, server: server, token: "admin-tok", liveStore: store)
+        downloadsStore.attach(user: adminUser, server: server, token: "admin-tok", liveStore: store)
+        store.sync(user: adminUser, server: server, token: "admin-tok")
+        await fulfillment(of: [reattachedConnected], timeout: 2)
+        await waitUntil { store.connectionState == .connected }
+
+        let beforeReattachSSE = store.requestsRevision
+        streamRef.value?.yield(.event(SSEEvent(event: "request.updated", data: #"{"requestId":42}"#, id: nil)))
+        await waitUntil { store.requestsRevision == beforeReattachSSE + 1 }
+        XCTAssertEqual(store.requestsRevision, beforeReattachSSE + 1)
+        // Verify slice handler was re-registered (not silently skipped on identical context)
+        let requestsReattachedHandlerCheck = expectation(description: "requests store refreshed after re-attach")
+        requestsReattachedHandlerCheck.assertForOverFulfill = false
+        let previousHandler = LiveStoreTestURLProtocol.handler
+        LiveStoreTestURLProtocol.handler = { request in
+            if request.url?.path == "/api/requests", request.url?.query?.contains("pageSize=20") == true {
+                requestsReattachedHandlerCheck.fulfill()
+                return Self.jsonResponse(
+                    url: request.url!,
+                    status: 200,
+                    body: #"{"requests":[],"pagination":{"page":1,"pageSize":20,"total":0,"totalPages":1},"statusCounts":{"all":0,"pending":0,"active":0,"partialFailed":0,"completed":0,"declined":0}}"#
+                )
+            }
+            return previousHandler?(request) ?? Self.jsonResponse(url: request.url!, status: 404, body: #"{"error":"Not found"}"#)
+        }
+        streamRef.value?.yield(.event(SSEEvent(event: "request.created", data: #"{"requestId":43}"#, id: nil)))
+        await fulfillment(of: [requestsReattachedHandlerCheck], timeout: 2)
+
+        requestsStore.detach(from: store)
+        downloadsStore.detach(from: store)
+        store.disconnect()
     }
 
     // MARK: - Helpers
