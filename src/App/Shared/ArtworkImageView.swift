@@ -4,7 +4,20 @@ import SwiftUI
 import UIKit
 
 actor ArtworkImageCache {
-    static let shared = ArtworkImageCache()
+    static let shared: ArtworkImageCache = {
+        #if DEBUG
+        let env = ProcessInfo.processInfo.environment
+        if let scenario = env["BRO_WATCH_UI_MOCK_SCENARIO"], !scenario.isEmpty {
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("bro-watch-uitest-artwork-\(UUID().uuidString)", isDirectory: true)
+            return ArtworkImageCache(
+                diskDirectory: tempDir,
+                protocolClasses: [DebugMockURLProtocol.self]
+            )
+        }
+        #endif
+        return ArtworkImageCache()
+    }()
 
     static let defaultMemoryCountLimit = 150
     static let defaultMemoryCostLimit = 50 * 1024 * 1024
