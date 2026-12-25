@@ -19,6 +19,7 @@ struct AppShell: View {
     @State private var showingNotifications: Bool = false
     @State private var showingCredits: Bool = false
     @State private var pendingDeepLinkRequestID: Int?
+    @State private var requestsNavigationPath = NavigationPath()
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -40,15 +41,12 @@ struct AppShell: View {
                 Label("Discover", systemImage: "safari")
             }
 
-            NavigationStack {
-                ShellStubTabView(
-                    title: "Requests",
-                    subtitle: pendingDeepLinkRequestID.map {
-                        "Queued deep link for Request #\($0) (full detail view arrives in T06)."
-                    } ?? "Track your media requests, status updates, and fulfillment history.",
-                    milestone: "Arriving in T06",
-                    systemImage: "tray.full.fill",
-                    identifier: "shell.stub.requests"
+            NavigationStack(path: $requestsNavigationPath) {
+                RequestsView(
+                    user: user,
+                    server: server,
+                    navigationPath: $requestsNavigationPath,
+                    deepLinkRequestID: $pendingDeepLinkRequestID
                 )
                 .globalShellToolbar(
                     onOpenNotifications: { showingNotifications = true },

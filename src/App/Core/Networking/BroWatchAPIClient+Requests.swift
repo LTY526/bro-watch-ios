@@ -1,0 +1,121 @@
+import Foundation
+
+extension BroWatchAPIClient {
+    func fetchRequests(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        status: String? = nil,
+        page: Int = 1,
+        pageSize: Int = RequestUtils.defaultPageSize
+    ) async throws -> RequestsListResponse {
+        var queryItems = [
+            URLQueryItem(name: "page", value: String(max(1, page))),
+            URLQueryItem(name: "pageSize", value: String(max(1, pageSize))),
+        ]
+        if let status, !status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            queryItems.append(URLQueryItem(name: "status", value: status))
+        }
+        return try await request(
+            baseURL: baseURL,
+            path: "/api/requests",
+            method: "GET",
+            queryItems: queryItems,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func fetchRequest(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int
+    ) async throws -> RequestResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/requests/\(id)",
+            method: "GET",
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func cancelRequest(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int
+    ) async throws -> RequestResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/requests/\(id)",
+            method: "DELETE",
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func fulfillRequestExternal(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int,
+        payload: FulfillExternalPayload,
+        idempotencyKey: String?
+    ) async throws -> RequestResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/requests/\(id)/fulfill-external",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            idempotencyKey: idempotencyKey
+        )
+    }
+
+    func declineRequest(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int,
+        payload: DeclineRequestPayload,
+        idempotencyKey: String?
+    ) async throws -> RequestResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/requests/\(id)/decline",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            idempotencyKey: idempotencyKey
+        )
+    }
+
+    func reopenRequest(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: Int,
+        payload: ReopenRequestPayload
+    ) async throws -> RequestResponse {
+        // Server ignores Idempotency-Key on /reopen; explicitly omit it.
+        try await request(
+            baseURL: baseURL,
+            path: "/api/requests/\(id)/reopen",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            idempotencyKey: nil
+        )
+    }
+}

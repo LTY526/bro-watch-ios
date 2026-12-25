@@ -1,0 +1,631 @@
+import Foundation
+import Observation
+
+struct RequestMutationFailure: Error, Equatable, LocalizedError, Sendable {
+    let message: String
+    let conflictKind: RequestConflictKind?
+
+    var errorDescription: String? { message }
+}
+
+private struct RequestSSEEventPayload: Decodable, Sendable {
+    let requestId: Int?
+}
+
+@MainActor
+@Observable
+final class RequestsStore {
+    private struct SessionContext: Equatable {
+        let user: AuthUser
+        let server: ServerProfile
+        let token: String
+    }
+
+    let apiClient: BroWatchAPIClient
+    let pageSize: Int
+
+    private(set) var activeFilter: RequestFilterTab = .all
+    private(set) var requests: [RequestDTO] = []
+    private(set) var statusCounts: RequestStatusCounts = .zero
+    private(set) var currentPage: Int = 1
+    private(set) var totalPages: Int = 1
+    private(set) var total: Int = 0
+
+    private(set) var isLoading: Bool = false
+    private(set) var isLoadingMore: Bool = false
+    private(set) var loadError: String?
+
+    private(set) var missingDeepLinkRequestID: Int?
+    private(set) var activeDetail: RequestDTO?
+    private(set) var isLoadingDetail: Bool = false
+    private(set) var detailError: String?
+
+    private(set) var conflictBanner: String?
+    private(set) var lastConflictKind: RequestConflictKind?
+    private(set) var feedbackBanner: String?
+    private(set) var isMutating: Bool = false
+
+    @ObservationIgnored private var context: SessionContext?
+    @ObservationIgnored private weak var liveStore: LiveSessionStore?
+    @ObservationIgnored private var sliceHandlerID: UUID?
+    @ObservationIgnored private var reconnectRefresherID: UUID?
+    @ObservationIgnored private var listGeneration: Int = 0
+    @ObservationIgnored private var detailGeneration: Int = 0
+    @ObservationIgnored private var hasLoadedOnce: Bool = false
+    @ObservationIgnored private var idempotencyTracker = RequestMutationIdempotencyTracker()
+    @ObservationIgnored private let decoder = JSONDecoder()
+
+    var hasMorePages: Bool {
+        currentPage < totalPages
+    }
+
+    init(apiClient: BroWatchAPIClient, pageSize: Int = RequestUtils.defaultPageSize) {
+        self.apiClient = apiClient
+        self.pageSize = max(1, pageSize)
+    }
+
+    // MARK: - LiveSessionStore Attachment
+
+    func attach(user: AuthUser, server: ServerProfile, token: String, liveStore: LiveSessionStore) {
+        let next = SessionContext(user: user, server: server, token: token)
+        if context == next && self.liveStore === liveStore && sliceHandlerID != nil {
+            return
+        }
+
+        if let existingLive = self.liveStore {
+            detach(from: existingLive)
+        }
+
+        let switchedIdentity = context?.user.id != user.id
+            || context?.user.role != user.role
+            || context?.server.id != server.id
+
+        if switchedIdentity {
+            resetState()
+        }
+
+        context = next
+        self.liveStore = liveStore
+
+        sliceHandlerID = liveStore.registerSliceHandler { [weak self] event in
+            self?.handleSSEEvent(event)
+        }
+        reconnectRefresherID = liveStore.registerReconnectRefresher { [weak self] in
+            await self?.handleReconnectRefresh()
+        }
+    }
+
+    func detach(from liveStore: LiveSessionStore) {
+        if let sliceHandlerID {
+            liveStore.unregisterSliceHandler(sliceHandlerID)
+            self.sliceHandlerID = nil
+        }
+        if let reconnectRefresherID {
+            liveStore.unregisterReconnectRefresher(reconnectRefresherID)
+            self.reconnectRefresherID = nil
+        }
+        listGeneration += 1
+        detailGeneration += 1
+        self.liveStore = nil
+        context = nil
+    }
+
+    // MARK: - List Loading & Pagination
+
+    func loadInitialIfNeeded() async {
+        guard !hasLoadedOnce else { return }
+        await refreshPageOne(silent: false)
+    }
+
+    func selectFilter(_ filter: RequestFilterTab) async {
+        guard activeFilter != filter || !hasLoadedOnce else { return }
+        activeFilter = filter
+        listGeneration += 1
+        currentPage = 1
+        totalPages = 1
+        total = 0
+        requests = []
+        loadError = nil
+        isLoadingMore = false
+        await fetchPage(1, replace: true, silent: false, expectedGeneration: listGeneration)
+    }
+
+    func refreshPageOne(silent: Bool = false) async {
+        listGeneration += 1
+        await fetchPage(1, replace: false, silent: silent, expectedGeneration: listGeneration)
+    }
+
+    func loadNextPage() async {
+        guard hasMorePages, !isLoading, !isLoadingMore else { return }
+        let targetPage = currentPage + 1
+        let gen = listGeneration
+        isLoadingMore = true
+        defer {
+            if gen == listGeneration {
+                isLoadingMore = false
+            }
+        }
+
+        guard let context else { return }
+        do {
+            let response = try await apiClient.fetchRequests(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                status: activeFilter.statusQuery,
+                page: targetPage,
+                pageSize: pageSize
+            )
+            guard gen == listGeneration else { return }
+
+            applyStatusCounts(response.statusCounts)
+            requests = RequestUtils.mergePaginated(existing: requests, incoming: response.requests)
+            if let pagination = response.pagination {
+                currentPage = pagination.page
+                totalPages = max(1, pagination.totalPages)
+                total = pagination.total
+            } else {
+                currentPage = targetPage
+                totalPages = max(currentPage, totalPages)
+                total = requests.count
+            }
+            loadError = nil
+        } catch {
+            guard gen == listGeneration else { return }
+            loadError = error.localizedDescription
+        }
+    }
+
+    // MARK: - Detail & Deep-Link
+
+    func openDetail(id: Int, initial: RequestDTO? = nil) async {
+        detailGeneration += 1
+        let gen = detailGeneration
+        clearBanners()
+        detailError = nil
+        if let initial {
+            activeDetail = initial
+        } else if let existing = requests.first(where: { $0.id == id }) {
+            activeDetail = existing
+        }
+        await refreshDetail(id: id, silent: activeDetail != nil, expectedGeneration: gen)
+    }
+
+    func closeDetail() {
+        detailGeneration += 1
+        activeDetail = nil
+        detailError = nil
+        clearBanners()
+        idempotencyTracker.reset()
+    }
+
+    func resolveDeepLink(requestID: Int) async -> RequestDTO? {
+        guard let context else { return nil }
+        detailGeneration += 1
+        let gen = detailGeneration
+        isLoadingDetail = true
+        detailError = nil
+        clearBanners()
+        defer {
+            if gen == detailGeneration {
+                isLoadingDetail = false
+            }
+        }
+
+        do {
+            let response = try await apiClient.fetchRequest(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                id: requestID
+            )
+            guard gen == detailGeneration else { return nil }
+            missingDeepLinkRequestID = nil
+            loadError = nil
+            activeDetail = response.request
+            upsertInListIfMatching(response.request)
+            return response.request
+        } catch {
+            guard gen == detailGeneration else { return nil }
+            if RequestUtils.isMissingRequestError(error) {
+                missingDeepLinkRequestID = requestID
+                loadError = nil
+            } else {
+                loadError = error.localizedDescription
+            }
+            return nil
+        }
+    }
+
+    func dismissMissingDeepLinkBanner() {
+        missingDeepLinkRequestID = nil
+    }
+
+    func clearBanners() {
+        conflictBanner = nil
+        lastConflictKind = nil
+        feedbackBanner = nil
+    }
+
+    func resetIdempotency() {
+        idempotencyTracker.reset()
+    }
+
+    // MARK: - Mutations
+
+    func cancelRequest(id: Int) async -> Bool {
+        guard let context, !isMutating else { return false }
+        isMutating = true
+        clearBanners()
+        defer { isMutating = false }
+
+        do {
+            let response = try await apiClient.cancelRequest(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                id: id
+            )
+            applyUpdatedRequest(response.request)
+            feedbackBanner = context.user.role == .admin
+                ? "Request cancelled."
+                : "Request cancelled and eligible credits refunded."
+            await liveStore?.refreshCredits()
+            await refreshPageOne(silent: true)
+            return true
+        } catch {
+            if let conflict = RequestConflictKind.classify(error) {
+                await handleConflict(conflict, requestID: id)
+            } else {
+                detailError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
+    func fulfillExternal(
+        request: RequestDTO,
+        itemIds: [Int],
+        note: String?,
+        triggerJellyfinRefresh: Bool
+    ) async -> Result<RequestDTO, RequestMutationFailure> {
+        guard let context else {
+            return .failure(RequestMutationFailure(message: "Session unavailable.", conflictKind: nil))
+        }
+        guard !itemIds.isEmpty else {
+            return .failure(RequestMutationFailure(message: "Select at least one item.", conflictKind: nil))
+        }
+
+        let sortedIDs = Array(Set(itemIds)).sorted()
+        let trimmedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedNote = (trimmedNote?.isEmpty == false) ? trimmedNote : nil
+
+        let signature = RequestMutationSignature(
+            action: .fulfillExternal,
+            requestId: request.id,
+            expectedVersion: request.version,
+            sortedItemIds: sortedIDs,
+            text: normalizedNote,
+            triggerJellyfinRefresh: triggerJellyfinRefresh
+        )
+        let idempotencyKey = idempotencyTracker.key(for: signature)
+        let payload = FulfillExternalPayload(
+            expectedVersion: request.version,
+            requestItemIds: sortedIDs,
+            note: normalizedNote,
+            triggerJellyfinRefresh: triggerJellyfinRefresh
+        )
+
+        isMutating = true
+        clearBanners()
+        defer { isMutating = false }
+
+        do {
+            let response = try await apiClient.fulfillRequestExternal(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                id: request.id,
+                payload: payload,
+                idempotencyKey: idempotencyKey
+            )
+            idempotencyTracker.finish(with: nil)
+            applyUpdatedRequest(response.request)
+            feedbackBanner = "Marked \(sortedIDs.count) item(s) externally fulfilled."
+            await refreshPageOne(silent: true)
+            return .success(response.request)
+        } catch {
+            idempotencyTracker.finish(with: error)
+            if let conflict = RequestConflictKind.classify(error) {
+                await handleConflict(conflict, requestID: request.id)
+                return .failure(RequestMutationFailure(message: conflict.message, conflictKind: conflict))
+            }
+            return .failure(RequestMutationFailure(message: error.localizedDescription, conflictKind: nil))
+        }
+    }
+
+    func declineRequest(
+        request: RequestDTO,
+        itemIds: [Int],
+        reason: String
+    ) async -> Result<RequestDTO, RequestMutationFailure> {
+        guard let context else {
+            return .failure(RequestMutationFailure(message: "Session unavailable.", conflictKind: nil))
+        }
+        guard !itemIds.isEmpty else {
+            return .failure(RequestMutationFailure(message: "Select at least one item.", conflictKind: nil))
+        }
+        let trimmedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedReason.isEmpty else {
+            return .failure(RequestMutationFailure(message: "A decline reason is required.", conflictKind: nil))
+        }
+
+        let sortedIDs = Array(Set(itemIds)).sorted()
+        let signature = RequestMutationSignature(
+            action: .decline,
+            requestId: request.id,
+            expectedVersion: request.version,
+            sortedItemIds: sortedIDs,
+            text: trimmedReason,
+            triggerJellyfinRefresh: nil
+        )
+        let idempotencyKey = idempotencyTracker.key(for: signature)
+        let payload = DeclineRequestPayload(
+            expectedVersion: request.version,
+            requestItemIds: sortedIDs,
+            reason: trimmedReason
+        )
+
+        isMutating = true
+        clearBanners()
+        defer { isMutating = false }
+
+        do {
+            let response = try await apiClient.declineRequest(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                id: request.id,
+                payload: payload,
+                idempotencyKey: idempotencyKey
+            )
+            idempotencyTracker.finish(with: nil)
+            applyUpdatedRequest(response.request)
+            feedbackBanner = "Declined \(sortedIDs.count) item(s)."
+            await refreshPageOne(silent: true)
+            return .success(response.request)
+        } catch {
+            idempotencyTracker.finish(with: error)
+            if let conflict = RequestConflictKind.classify(error) {
+                await handleConflict(conflict, requestID: request.id)
+                return .failure(RequestMutationFailure(message: conflict.message, conflictKind: conflict))
+            }
+            return .failure(RequestMutationFailure(message: error.localizedDescription, conflictKind: nil))
+        }
+    }
+
+    func reopenRequest(
+        request: RequestDTO,
+        itemIds: [Int]? = nil
+    ) async -> Result<RequestDTO, RequestMutationFailure> {
+        guard let context else {
+            return .failure(RequestMutationFailure(message: "Session unavailable.", conflictKind: nil))
+        }
+
+        let normalizedIDs: [Int]? = itemIds.flatMap { ids in
+            let unique = Array(Set(ids)).sorted()
+            return unique.isEmpty ? nil : unique
+        }
+        let payload = ReopenRequestPayload(
+            expectedVersion: request.version,
+            requestItemIds: normalizedIDs
+        )
+
+        isMutating = true
+        clearBanners()
+        defer { isMutating = false }
+
+        do {
+            let response = try await apiClient.reopenRequest(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                id: request.id,
+                payload: payload
+            )
+            applyUpdatedRequest(response.request)
+            feedbackBanner = "Reopened declined item(s)."
+            await refreshPageOne(silent: true)
+            return .success(response.request)
+        } catch {
+            if let conflict = RequestConflictKind.classify(error) {
+                await handleConflict(conflict, requestID: request.id)
+                return .failure(RequestMutationFailure(message: conflict.message, conflictKind: conflict))
+            }
+            detailError = error.localizedDescription
+            return .failure(RequestMutationFailure(message: error.localizedDescription, conflictKind: nil))
+        }
+    }
+
+    // MARK: - Private Helpers
+
+    private func fetchPage(
+        _ targetPage: Int,
+        replace: Bool,
+        silent: Bool,
+        expectedGeneration gen: Int
+    ) async {
+        guard let context else { return }
+        if !silent {
+            isLoading = true
+        }
+        defer {
+            if gen == listGeneration && !silent {
+                isLoading = false
+            }
+        }
+
+        do {
+            let response = try await apiClient.fetchRequests(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                status: activeFilter.statusQuery,
+                page: targetPage,
+                pageSize: pageSize
+            )
+            guard gen == listGeneration else { return }
+
+            hasLoadedOnce = true
+            applyStatusCounts(response.statusCounts)
+
+            if replace {
+                requests = RequestUtils.mergePaginated(existing: [], incoming: response.requests)
+                currentPage = response.pagination?.page ?? targetPage
+            } else {
+                requests = RequestUtils.mergePageOneRefresh(
+                    existing: requests,
+                    pageOne: response.requests,
+                    currentPage: currentPage,
+                    filter: activeFilter
+                )
+                currentPage = max(currentPage, response.pagination?.page ?? 1)
+            }
+
+            if let pagination = response.pagination {
+                totalPages = max(1, pagination.totalPages)
+                total = pagination.total
+                if currentPage > totalPages {
+                    currentPage = totalPages
+                }
+            } else {
+                totalPages = 1
+                total = requests.count
+            }
+            loadError = nil
+        } catch {
+            guard gen == listGeneration else { return }
+            if !silent {
+                loadError = error.localizedDescription
+            }
+        }
+    }
+
+    private func refreshDetail(id: Int, silent: Bool, expectedGeneration gen: Int) async {
+        guard let context else { return }
+        if !silent {
+            isLoadingDetail = true
+        }
+        defer {
+            if gen == detailGeneration && !silent {
+                isLoadingDetail = false
+            }
+        }
+
+        do {
+            let response = try await apiClient.fetchRequest(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                id: id
+            )
+            guard gen == detailGeneration else { return }
+            activeDetail = response.request
+            detailError = nil
+            upsertInListIfMatching(response.request)
+        } catch {
+            guard gen == detailGeneration else { return }
+            if RequestUtils.isMissingRequestError(error) {
+                missingDeepLinkRequestID = id
+            }
+            if !silent {
+                detailError = error.localizedDescription
+            }
+        }
+    }
+
+    private func handleConflict(_ conflict: RequestConflictKind, requestID: Int) async {
+        lastConflictKind = conflict
+        switch conflict {
+        case .idempotencyConflict(let message):
+            conflictBanner = "Duplicate submission conflict: \(message). Try submitting again."
+        case .versionConflict(let message), .transitionConflict(let message):
+            conflictBanner = "\(message) Latest request details were reloaded."
+            detailGeneration += 1
+            let gen = detailGeneration
+            await refreshDetail(id: requestID, silent: true, expectedGeneration: gen)
+            await refreshPageOne(silent: true)
+        }
+    }
+
+    private func handleSSEEvent(_ event: SSEEvent) {
+        switch event.event {
+        case "request.created", "request.updated", "request.fulfilled", "request.declined":
+            let payload = try? decoder.decode(RequestSSEEventPayload.self, from: Data(event.data.utf8))
+            Task { [weak self] in
+                guard let self else { return }
+                await self.refreshPageOne(silent: true)
+                if let activeID = self.activeDetail?.id {
+                    if payload?.requestId == nil || payload?.requestId == activeID {
+                        self.detailGeneration += 1
+                        let gen = self.detailGeneration
+                        await self.refreshDetail(id: activeID, silent: true, expectedGeneration: gen)
+                    }
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleReconnectRefresh() async {
+        await refreshPageOne(silent: true)
+        if let activeID = activeDetail?.id {
+            detailGeneration += 1
+            let gen = detailGeneration
+            await refreshDetail(id: activeID, silent: true, expectedGeneration: gen)
+        }
+    }
+
+    private func applyStatusCounts(_ counts: RequestStatusCounts?) {
+        guard let counts else { return }
+        statusCounts = counts
+        liveStore?.setPendingRequestCount(counts.pending)
+    }
+
+    private func applyUpdatedRequest(_ updated: RequestDTO) {
+        if activeDetail == nil || activeDetail?.id == updated.id {
+            activeDetail = updated
+        }
+        upsertInListIfMatching(updated)
+    }
+
+    private func upsertInListIfMatching(_ updated: RequestDTO) {
+        if activeFilter.matches(updated.status) {
+            requests = RequestUtils.mergePaginated(existing: requests, incoming: [updated])
+        } else {
+            requests.removeAll { $0.id == updated.id }
+        }
+    }
+
+    private func resetState() {
+        listGeneration += 1
+        detailGeneration += 1
+        activeFilter = .all
+        requests = []
+        statusCounts = .zero
+        currentPage = 1
+        totalPages = 1
+        total = 0
+        isLoading = false
+        isLoadingMore = false
+        loadError = nil
+        missingDeepLinkRequestID = nil
+        activeDetail = nil
+        isLoadingDetail = false
+        detailError = nil
+        clearBanners()
+        hasLoadedOnce = false
+        idempotencyTracker.reset()
+    }
+}

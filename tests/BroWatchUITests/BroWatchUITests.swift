@@ -212,4 +212,63 @@ final class BroWatchUITests: XCTestCase {
         signOutButton.tap()
         XCTAssertTrue(app.descendants(matching: .any)["login.hero"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testRequestsListFilteringAdminActionsAndDeepLink() {
+        let app = launchApp(appearance: "dark", scenario: "admin")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("admin")
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        // Tap notification row #101 -> deep-links directly into Request #42 detail view
+        let bellButton = app.buttons["toolbar.notificationsButton"]
+        XCTAssertTrue(bellButton.waitForExistence(timeout: 5))
+        bellButton.tap()
+
+        let notifRow = app.buttons["notifications.row.101"]
+        XCTAssertTrue(notifRow.waitForExistence(timeout: 5))
+        notifRow.tap()
+
+        // Detail view for Request #42 opens with overlap warning and admin actions
+        XCTAssertTrue(app.descendants(matching: .any)["requests.detail.headerCard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["requests.detail.overlapsCard"].waitForExistence(timeout: 5))
+
+        // Open Fulfill Externally sheet and mark fulfilled
+        let fulfillExternalButton = app.buttons["requests.detail.fulfillExternalButton"]
+        XCTAssertTrue(fulfillExternalButton.waitForExistence(timeout: 5))
+        fulfillExternalButton.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["requests.externalSheet"].waitForExistence(timeout: 5))
+        app.buttons["requests.externalSheet.submitButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["requests.detail.feedbackBanner"].waitForExistence(timeout: 5))
+
+        // Navigate back to Requests list, filter to Partial / Failed, open Severance (#41), and Reopen declined episode
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        let partialFilter = app.buttons["requests.filter.partial_failed"]
+        XCTAssertTrue(partialFilter.waitForExistence(timeout: 5))
+        partialFilter.tap()
+
+        let severanceCard = app.buttons["requests.card.41"]
+        XCTAssertTrue(severanceCard.waitForExistence(timeout: 5))
+        severanceCard.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["requests.detail.timelineCard"].waitForExistence(timeout: 5))
+        let reopenButton = app.buttons["requests.detail.reopenButton"]
+        XCTAssertTrue(reopenButton.waitForExistence(timeout: 5))
+        reopenButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["requests.detail.feedbackBanner"].waitForExistence(timeout: 5))
+    }
 }
