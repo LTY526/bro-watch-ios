@@ -242,10 +242,22 @@ struct DownloadsListResponse: Codable, Equatable, Sendable {
 
 struct DownloadResponse: Codable, Equatable, Sendable {
     let download: DownloadDTO
+    let subtitleWarnings: [SubtitleWarningDTO]?
+
+    init(download: DownloadDTO, subtitleWarnings: [SubtitleWarningDTO]? = nil) {
+        self.download = download
+        self.subtitleWarnings = subtitleWarnings
+    }
 }
 
 struct BatchDownloadResponse: Codable, Equatable, Sendable {
     let downloads: [DownloadDTO]
+    let subtitleWarnings: [SubtitleWarningDTO]?
+
+    init(downloads: [DownloadDTO], subtitleWarnings: [SubtitleWarningDTO]? = nil) {
+        self.downloads = downloads
+        self.subtitleWarnings = subtitleWarnings
+    }
 }
 
 // MARK: - Enqueue & Retry Payloads
@@ -270,12 +282,57 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
     let smartNaming: Bool?
     let collisionPolicy: CollisionPolicy?
     let expectedBytes: Int64?
+    let subtitles: [SubtitleSelectionInput]?
+
+    init(
+        requestId: Int?,
+        requestItemId: Int?,
+        mediaType: CatalogMediaType,
+        imdbId: String,
+        title: String,
+        year: String?,
+        season: Int?,
+        episode: Int?,
+        episodeTitle: String?,
+        sourceUrl: String,
+        sourceHeaders: [String: String]?,
+        sourceFingerprint: [String: JSONValue]?,
+        destinationBaseDir: String,
+        originalFilename: String?,
+        extension: String?,
+        useJellyfinNaming: Bool?,
+        smartNaming: Bool?,
+        collisionPolicy: CollisionPolicy?,
+        expectedBytes: Int64?,
+        subtitles: [SubtitleSelectionInput]? = nil
+    ) {
+        self.requestId = requestId
+        self.requestItemId = requestItemId
+        self.mediaType = mediaType
+        self.imdbId = imdbId
+        self.title = title
+        self.year = year
+        self.season = season
+        self.episode = episode
+        self.episodeTitle = episodeTitle
+        self.sourceUrl = sourceUrl
+        self.sourceHeaders = sourceHeaders
+        self.sourceFingerprint = sourceFingerprint
+        self.destinationBaseDir = destinationBaseDir
+        self.originalFilename = originalFilename
+        self.extension = `extension`
+        self.useJellyfinNaming = useJellyfinNaming
+        self.smartNaming = smartNaming
+        self.collisionPolicy = collisionPolicy
+        self.expectedBytes = expectedBytes
+        self.subtitles = subtitles
+    }
 
     private enum CodingKeys: String, CodingKey {
         case requestId, requestItemId, mediaType, imdbId, title, year
         case season, episode, episodeTitle, sourceUrl, sourceHeaders, sourceFingerprint
         case destinationBaseDir, originalFilename, `extension`
-        case useJellyfinNaming, smartNaming, collisionPolicy, expectedBytes
+        case useJellyfinNaming, smartNaming, collisionPolicy, expectedBytes, subtitles
     }
 
     func encode(to encoder: Encoder) throws {
@@ -299,6 +356,7 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         if let smartNaming { try container.encode(smartNaming, forKey: .smartNaming) }
         if let collisionPolicy { try container.encode(collisionPolicy, forKey: .collisionPolicy) }
         if let expectedBytes, expectedBytes > 0 { try container.encode(expectedBytes, forKey: .expectedBytes) }
+        if let subtitles, !subtitles.isEmpty { try container.encode(subtitles, forKey: .subtitles) }
     }
 }
 

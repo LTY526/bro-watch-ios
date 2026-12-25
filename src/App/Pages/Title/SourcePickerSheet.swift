@@ -17,8 +17,8 @@ struct SourcePickerContext: Identifiable, Equatable, Sendable {
 }
 
 enum SourcePickerCompletionResult: Sendable {
-    case directSingle(DownloadDTO)
-    case directBatch([DownloadDTO])
+    case directSingle(DownloadDTO, subtitleWarnings: [SubtitleWarningDTO])
+    case directBatch([DownloadDTO], subtitleWarnings: [SubtitleWarningDTO])
     case fulfilledRequest(FulfillRequestResponse)
 }
 
@@ -85,6 +85,25 @@ struct SourcePickerSheet: View {
     @State private var triggerJellyfinRefresh: Bool = false
     @State private var fulfillIdempotencyTracker = FulfillDownloadIdempotencyTracker()
     @FocusState private var isSearchFocused: Bool
+
+    // Optional Subtitle Attachment State (Step 1 single & Step 2 batch)
+    @State private var isSubtitleSectionExpanded: Bool = false
+    @State private var subtitleLanguages: [String] = SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
+    @State private var subtitleSearchQuery: String = ""
+    @State private var subtitleMatchImdb: Bool = true
+    @State private var singleSubtitleResults: [SubtitleCandidateDTO] = []
+    @State private var selectedSingleSubtitles: [SubtitleCandidateDTO] = []
+    @State private var hasSearchedSingleSubtitles: Bool = false
+    @State private var isSearchingSingleSubtitles: Bool = false
+    @State private var singleSubtitleError: String?
+
+    @State private var batchSubtitleReleaseHint: String = ""
+    @State private var batchSubtitleMatchImdb: Bool = true
+    @State private var batchSubtitleRows: [BatchSubtitleRow] = []
+    @State private var batchSubtitleMatchedLanguages: [String] = []
+    @State private var isBatchMatchingSubtitles: Bool = false
+    @State private var batchSubtitleError: String?
+    @State private var subtitleQuotaInfo: SubtitleQuotaInfo?
 
     init(
         server: ServerProfile,
@@ -283,12 +302,19 @@ struct SourcePickerSheet: View {
 
                     destinationSummaryCard
 
+                    if step == .anchor && !isMultiEpisode {
+                        singleSubtitleAttachmentCard
+                    } else if step == .review {
+                        batchSubtitleAttachmentCard
+                    }
+
                     if let submitError {
                         errorBanner(submitError)
                     }
                 }
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.top, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.bottom, EditorialLayoutMetrics.sectionSpacing + 12)
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
@@ -985,6 +1011,21 @@ struct SourcePickerSheet: View {
                     .foregroundStyle(.orange)
             }
 
+            if let matchedSubRow = batchSubtitleRows.first(where: { $0.season == row.season && $0.episode == row.episode }) {
+                let activeLangs = batchSubtitleMatchedLanguages.isEmpty ? subtitleLanguages : batchSubtitleMatchedLanguages
+                let picked = SubtitlePickerUtils.selectedCandidates(for: matchedSubRow, languages: activeLangs)
+                if !picked.isEmpty {
+                    FlowChipsLayout(spacing: 5) {
+                        ForEach(picked) { sub in
+                            StatusPillBadge(
+                                "SUB: \(SubtitlePickerUtils.formatLanguageCode(sub.language))",
+                                tint: .teal
+                            )
+                        }
+                    }
+                }
+            }
+
             HStack(spacing: 8) {
                 if SourcePickerUtils.shouldShowAlternativeSelector(row) {
                     Menu {
@@ -1384,7 +1425,452 @@ struct SourcePickerSheet: View {
         var parts = ["\(batchDownloadCount) Download"]
         if batchExternalCount > 0 { parts.append("\(batchExternalCount) Ext") }
         if batchDeclineCount > 0 { parts.append("\(batchDeclineCount) Decline") }
+        let subCount = activeBatchSubtitleCount
+        if subCount > 0 { parts.append("\(subCount) Sub\(subCount == 1 ? "" : "s")") }
         return "Apply (\(parts.joined(separator: " · ")))"
+    }
+
+    // MARK: - Optional Subtitle Attachment Cards (Step 1 & Step 2)
+
+    private var hasConfiguredSubtitleProvider: Bool {
+        settings?.hasOpensubtitlesApiKey ?? false
+    }
+
+    private var availableSubtitleLanguageChoices: [String] {
+        SubtitlePickerUtils.resolveAvailableLanguageChoices(
+            preferredLanguages: settings?.subtitlePreferredLanguages,
+            selectedLanguages: subtitleLanguages
+        )
+    }
+
+    private var activeBatchSubtitleLanguages: [String] {
+        batchSubtitleMatchedLanguages.isEmpty ? subtitleLanguages : batchSubtitleMatchedLanguages
+    }
+
+    private var activeBatchSubtitleCount: Int {
+        let downloadRowKeys = Set(allBatchRows.filter { $0.action == .download && $0.selectedStream?.url != nil }.map(\.id))
+        let eligibleRows = batchSubtitleRows.filter { downloadRowKeys.contains("\($0.season):\($0.episode)") }
+        return SubtitlePickerUtils.countBatchSelectedSubtitles(rows: eligibleRows, languages: activeBatchSubtitleLanguages)
+    }
+
+    private var singleSubtitleAttachmentCard: some View {
+        let trailingText: String = if !selectedSingleSubtitles.isEmpty {
+            "\(selectedSingleSubtitles.count) attached"
+        } else if !hasConfiguredSubtitleProvider {
+            "Not Configured"
+        } else {
+            isSubtitleSectionExpanded ? "Hide" : "Optional"
+        }
+
+        return EditorialCardContainer(
+            title: "Also Find Subtitles (Optional)",
+            trailing: trailingText
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    AppHaptics.selection()
+                    withAnimation(.snappy(duration: 0.2)) {
+                        isSubtitleSectionExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "captions.bubble")
+                            .foregroundStyle(Color.watchAccent)
+                        Text(
+                            selectedSingleSubtitles.isEmpty
+                                ? "Attach OpenSubtitles sidecar files to this download"
+                                : "\(selectedSingleSubtitles.count) subtitle\(selectedSingleSubtitles.count == 1 ? "" : "s") will be staged with this download"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: isSubtitleSectionExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .editorialInsetSubCard(highlighted: !selectedSingleSubtitles.isEmpty)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("sourcePicker.subtitles.toggleButton")
+
+                if isSubtitleSectionExpanded {
+                    if !hasConfiguredSubtitleProvider {
+                        InlineStatusBanner(
+                            message: "OpenSubtitles is not configured yet. Add an API key in Admin → Server Settings → Subtitles.",
+                            style: .info
+                        )
+                        .accessibilityIdentifier("sourcePicker.subtitles.unconfiguredBanner")
+                    } else {
+                        TextField("Optional search term (leave blank for IMDb match)", text: $subtitleSearchQuery)
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                            .onSubmit { Task { await searchSingleSubtitles() } }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .editorialInsetSubCard()
+                            .accessibilityIdentifier("sourcePicker.subtitles.searchField")
+
+                        Toggle("Match IMDb ID", isOn: $subtitleMatchImdb)
+                            .font(.subheadline.weight(.medium))
+                            .tint(Color.watchAccent)
+                            .accessibilityIdentifier("sourcePicker.subtitles.matchImdbToggle")
+
+                        subtitleLanguageChipsRow
+
+                        HStack(spacing: 8) {
+                            Button {
+                                Task { await searchSingleSubtitles() }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if isSearchingSingleSubtitles {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                        Text("Searching…")
+                                    } else {
+                                        Label("Search Subtitles", systemImage: "magnifyingglass")
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.registryOutline)
+                            .controlSize(.small)
+                            .disabled(isSearchingSingleSubtitles || isSubmitting)
+                            .accessibilityIdentifier("sourcePicker.subtitles.searchButton")
+
+                            if !selectedSingleSubtitles.isEmpty {
+                                Button("Clear (\(selectedSingleSubtitles.count))") {
+                                    AppHaptics.selection()
+                                    selectedSingleSubtitles = []
+                                }
+                                .buttonStyle(.registryOutline)
+                                .controlSize(.small)
+                            }
+                        }
+
+                        if let singleSubtitleError {
+                            InlineStatusBanner(message: singleSubtitleError, style: .error)
+                        }
+
+                        if hasSearchedSingleSubtitles && singleSubtitleResults.isEmpty && !isSearchingSingleSubtitles {
+                            Text("No subtitles matched. Try editing the search term, adding languages, or turning off Match IMDb ID.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else if !singleSubtitleResults.isEmpty {
+                            VStack(spacing: 8) {
+                                ForEach(singleSubtitleResults.prefix(15)) { candidate in
+                                    sourcePickerSubtitleCandidateRow(candidate)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sourcePicker.subtitles.section")
+    }
+
+    private func sourcePickerSubtitleCandidateRow(_ candidate: SubtitleCandidateDTO) -> some View {
+        let isSelected = selectedSingleSubtitles.contains {
+            SubtitlePickerUtils.candidateSelectionKey($0) == SubtitlePickerUtils.candidateSelectionKey(candidate)
+        }
+
+        return Button {
+            AppHaptics.selection()
+            selectedSingleSubtitles = SubtitlePickerUtils.toggleCandidateSelection(
+                current: selectedSingleSubtitles,
+                candidate: candidate
+            )
+        } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .top, spacing: 6) {
+                    FlowChipsLayout(spacing: 5) {
+                        StatusPillBadge(SubtitlePickerUtils.formatLanguageCode(candidate.language), tint: Color.watchAccent)
+                        if candidate.bestMatch {
+                            StatusPillBadge("BEST MATCH", tint: .green, filled: true)
+                        }
+                        if candidate.fromTrusted {
+                            StatusPillBadge("TRUSTED", tint: .teal)
+                        }
+                        if candidate.hearingImpaired {
+                            StatusPillBadge("HI", tint: .indigo)
+                        }
+                        if candidate.foreignPartsOnly {
+                            StatusPillBadge("FORCED", tint: .orange)
+                        }
+                        if candidate.aiTranslated {
+                            StatusPillBadge("AI", tint: .purple)
+                        } else if candidate.machineTranslated {
+                            StatusPillBadge("MT", tint: .purple)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.subheadline)
+                        .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                }
+
+                Text(candidate.release.isEmpty ? candidate.fileName : candidate.release)
+                    .font(.caption2.weight(.semibold).monospaced())
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+
+                HStack(spacing: 8) {
+                    if candidate.downloadCount > 0 {
+                        Label("\(candidate.downloadCount)", systemImage: "arrow.down.circle")
+                    }
+                    if candidate.rating > 0 {
+                        Label(String(format: "%.1f", candidate.rating), systemImage: "star.fill")
+                    }
+                    if candidate.matchScore > 0 {
+                        Text("Score \(Int(candidate.matchScore.rounded()))")
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .editorialInsetSubCard(highlighted: isSelected)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("sourcePicker.subtitles.candidate.\(candidate.providerFileId)")
+    }
+
+    private var batchSubtitleAttachmentCard: some View {
+        let count = activeBatchSubtitleCount
+        let trailingText: String = if count > 0 {
+            "\(count) attached"
+        } else if !hasConfiguredSubtitleProvider {
+            "Not Configured"
+        } else {
+            isSubtitleSectionExpanded ? "Hide" : "Optional"
+        }
+
+        return EditorialCardContainer(
+            title: "Batch Match Subtitles (Optional)",
+            trailing: trailingText
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    AppHaptics.selection()
+                    withAnimation(.snappy(duration: 0.2)) {
+                        isSubtitleSectionExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "captions.bubble")
+                            .foregroundStyle(Color.watchAccent)
+                        Text(
+                            count == 0
+                                ? "Auto-match OpenSubtitles across queued episodes"
+                                : "\(count) subtitle\(count == 1 ? "" : "s") matched for queued episodes"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: isSubtitleSectionExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .editorialInsetSubCard(highlighted: count > 0)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("sourcePicker.batchSubtitles.toggleButton")
+
+                if isSubtitleSectionExpanded {
+                    if !hasConfiguredSubtitleProvider {
+                        InlineStatusBanner(
+                            message: "OpenSubtitles is not configured yet. Add an API key in Admin → Server Settings → Subtitles.",
+                            style: .info
+                        )
+                    } else {
+                        subtitleLanguageChipsRow
+
+                        TextField("Optional release hint (e.g. WEB-DL FLUX)", text: $batchSubtitleReleaseHint)
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .editorialInsetSubCard()
+                            .accessibilityIdentifier("sourcePicker.batchSubtitles.releaseHintField")
+
+                        Toggle("Match IMDb ID", isOn: $batchSubtitleMatchImdb)
+                            .font(.subheadline.weight(.medium))
+                            .tint(Color.watchAccent)
+
+                        Button {
+                            Task { await runBatchSubtitleMatch() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isBatchMatchingSubtitles {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                    Text("Matching Subtitles…")
+                                } else {
+                                    Label(
+                                        "Match Subtitles (\(batchDownloadCount) ep\(batchDownloadCount == 1 ? "" : "s"))",
+                                        systemImage: "wand.and.stars"
+                                    )
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.registryOutline)
+                        .controlSize(.small)
+                        .disabled(isBatchMatchingSubtitles || isSubmitting || batchDownloadCount == 0)
+                        .accessibilityIdentifier("sourcePicker.batchSubtitles.matchButton")
+
+                        if let batchSubtitleError {
+                            InlineStatusBanner(message: batchSubtitleError, style: .error)
+                        }
+
+                        if !batchSubtitleRows.isEmpty {
+                            let guardState = SubtitlePickerUtils.evaluateQuotaGuard(
+                                selectedCount: count,
+                                quota: subtitleQuotaInfo
+                            )
+                            let guardStyle: InlineStatusBanner.Style = switch guardState.severity {
+                            case .danger: .error
+                            case .warning: .warning
+                            case .ok: .success
+                            case .unknown: .info
+                            }
+                            InlineStatusBanner(
+                                title: "Daily Quota Guard",
+                                message: guardState.summaryText,
+                                style: guardStyle
+                            )
+                            .accessibilityIdentifier("sourcePicker.batchSubtitles.quotaBanner")
+
+                            VStack(spacing: 8) {
+                                ForEach(batchSubtitleRows) { subRow in
+                                    batchSubtitleRowEditor(subRow)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sourcePicker.batchSubtitles.section")
+    }
+
+    private func batchSubtitleRowEditor(_ subRow: BatchSubtitleRow) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(WatchFormatting.episodeCode(season: subRow.season, episode: subRow.episode))
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(Color.watchAccent)
+                Text(subRow.episodeTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer()
+            }
+
+            if let error = subRow.error, !error.isEmpty {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+
+            ForEach(activeBatchSubtitleLanguages, id: \.self) { lang in
+                let selected = subRow.selectedByLanguage[lang]
+                let alternatives = SubtitlePickerUtils.alternativesForLanguage(row: subRow, language: lang)
+
+                HStack(spacing: 8) {
+                    StatusPillBadge(SubtitlePickerUtils.formatLanguageCode(lang), tint: Color.watchAccent)
+
+                    if let selected {
+                        Text(selected.release.isEmpty ? selected.fileName : selected.release)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    } else {
+                        Text("Skipped / No match")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if !alternatives.isEmpty {
+                        Menu {
+                            Button("Skip (\(SubtitlePickerUtils.formatLanguageCode(lang)))") {
+                                AppHaptics.selection()
+                                batchSubtitleRows = SubtitlePickerUtils.swapBatchSelection(
+                                    rows: batchSubtitleRows,
+                                    rowKey: subRow.rowKey,
+                                    language: lang,
+                                    providerFileId: nil
+                                )
+                            }
+                            ForEach(alternatives) { alt in
+                                Button {
+                                    AppHaptics.selection()
+                                    batchSubtitleRows = SubtitlePickerUtils.swapBatchSelection(
+                                        rows: batchSubtitleRows,
+                                        rowKey: subRow.rowKey,
+                                        language: lang,
+                                        providerFileId: alt.providerFileId
+                                    )
+                                } label: {
+                                    let name = alt.release.isEmpty ? alt.fileName : alt.release
+                                    if selected?.providerFileId == alt.providerFileId {
+                                        Label(name, systemImage: "checkmark")
+                                    } else {
+                                        Text(name)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Swap", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.watchAccent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .editorialInsetSubCard()
+                        }
+                        .accessibilityIdentifier("sourcePicker.batchSubtitles.swap.\(subRow.season).\(subRow.episode).\(lang)")
+                    }
+                }
+            }
+        }
+        .padding(9)
+        .editorialInsetSubCard()
+    }
+
+    private var subtitleLanguageChipsRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(availableSubtitleLanguageChoices, id: \.self) { code in
+                    EditorialFilterChip(
+                        title: SubtitlePickerUtils.formatLanguageCode(code),
+                        isSelected: subtitleLanguages.contains(code)
+                    ) {
+                        AppHaptics.selection()
+                        subtitleLanguages = SubtitlePickerUtils.toggleLanguageSelection(
+                            current: subtitleLanguages,
+                            code: code
+                        )
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 
     // MARK: - Helpers & Badges
@@ -1516,6 +2002,19 @@ struct SourcePickerSheet: View {
         rememberedDestinationDir = nil
         smartNaming = context.mediaType == .series
         fulfillIdempotencyTracker.reset()
+        isSubtitleSectionExpanded = false
+        subtitleSearchQuery = ""
+        subtitleMatchImdb = true
+        singleSubtitleResults = []
+        selectedSingleSubtitles = []
+        hasSearchedSingleSubtitles = false
+        singleSubtitleError = nil
+        batchSubtitleReleaseHint = ""
+        batchSubtitleMatchImdb = true
+        batchSubtitleRows = []
+        batchSubtitleMatchedLanguages = []
+        batchSubtitleError = nil
+        subtitleQuotaInfo = nil
 
         let groups = seasonGroups
         if let first = groups.first {
@@ -1582,6 +2081,7 @@ struct SourcePickerSheet: View {
             syncFilterStateFromCoordinator()
             useJellyfinNaming = s.jellyfinNamingEnabled
             triggerJellyfinRefresh = s.jellyfinEnabled
+            subtitleLanguages = SubtitlePickerUtils.resolveInitialSubtitleLanguages(s.subtitlePreferredLanguages)
         } else {
             prefsCoordinator.applySettingsFallback(cachedOnlyDefault: true)
             syncFilterStateFromCoordinator()
@@ -1831,6 +2331,130 @@ struct SourcePickerSheet: View {
         }
     }
 
+    private func searchSingleSubtitles() async {
+        guard let token = session.activeToken, !isSearchingSingleSubtitles else { return }
+        singleSubtitleError = nil
+
+        if let validationError = SubtitlePickerUtils.validateSearchInput(
+            matchImdb: subtitleMatchImdb,
+            imdbId: context.imdbId,
+            query: subtitleSearchQuery,
+            languages: subtitleLanguages
+        ) {
+            singleSubtitleError = validationError
+            return
+        }
+
+        let payload = SubtitlePickerUtils.buildSearchPayload(
+            mediaType: context.mediaType,
+            imdbId: context.imdbId,
+            season: context.mediaType == .series ? (context.episodes.first?.season ?? activeSeason) : nil,
+            episode: context.mediaType == .series ? (context.episodes.first?.episode ?? currentAnchorEpisode) : nil,
+            query: subtitleSearchQuery,
+            matchImdb: subtitleMatchImdb,
+            languages: subtitleLanguages,
+            videoFilename: selectedStream?.filename
+        )
+
+        isSearchingSingleSubtitles = true
+        defer { isSearchingSingleSubtitles = false }
+
+        do {
+            let response = try await session.apiClient.searchSubtitles(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id,
+                payload: payload
+            )
+            singleSubtitleResults = response.results
+            hasSearchedSingleSubtitles = true
+        } catch {
+            singleSubtitleError = error.localizedDescription
+            hasSearchedSingleSubtitles = true
+        }
+    }
+
+    private func runBatchSubtitleMatch() async {
+        guard let token = session.activeToken, !isBatchMatchingSubtitles else { return }
+        batchSubtitleError = nil
+
+        let downloadableRows = allBatchRows.filter { $0.action == .download && $0.selectedStream?.url != nil }
+        if let validationError = SubtitlePickerUtils.validateBatchMatchInput(
+            imdbId: context.imdbId,
+            languages: subtitleLanguages,
+            matchImdb: batchSubtitleMatchImdb,
+            releaseHint: batchSubtitleReleaseHint,
+            episodesCount: downloadableRows.count
+        ) {
+            batchSubtitleError = validationError
+            return
+        }
+
+        isBatchMatchingSubtitles = true
+        defer { isBatchMatchingSubtitles = false }
+
+        do {
+            var rowsBySeason: [Int: [BatchReviewRow]] = [:]
+            for row in downloadableRows {
+                rowsBySeason[row.season, default: []].append(row)
+            }
+            let sortedSeasons = rowsBySeason.keys.sorted { lhs, rhs in
+                if lhs == 0 && rhs != 0 { return false }
+                if rhs == 0 && lhs != 0 { return true }
+                return lhs < rhs
+            }
+
+            var combinedRows: [BatchSubtitleRow] = []
+            var lastLanguages = subtitleLanguages
+            var latestQuota: SubtitleQuotaInfo?
+
+            for season in sortedSeasons {
+                let seasonRows = rowsBySeason[season] ?? []
+                let descriptors = seasonRows.map { row in
+                    BatchSubtitleEpisodeDescriptor(
+                        season: row.season,
+                        episode: row.episode,
+                        episodeTitle: row.episodeTitle,
+                        targetKey: nil,
+                        downloadId: nil,
+                        videoPath: nil,
+                        videoFilename: row.selectedStream?.filename
+                    )
+                }
+                let payload = SubtitlePickerUtils.buildBatchMatchPayload(
+                    imdbId: context.imdbId,
+                    season: season,
+                    languages: subtitleLanguages,
+                    releaseHint: batchSubtitleReleaseHint,
+                    matchImdb: batchSubtitleMatchImdb,
+                    episodes: descriptors
+                )
+                let response = try await session.apiClient.batchMatchSubtitles(
+                    baseURL: server.baseURL,
+                    token: token,
+                    serverID: server.id,
+                    payload: payload
+                )
+                lastLanguages = response.languages
+                latestQuota = response.quota
+                combinedRows.append(
+                    contentsOf: SubtitlePickerUtils.createBatchSubtitleRows(
+                        descriptors: descriptors,
+                        response: response
+                    )
+                )
+            }
+
+            batchSubtitleMatchedLanguages = lastLanguages
+            batchSubtitleRows = combinedRows
+            subtitleQuotaInfo = latestQuota
+            AppHaptics.success()
+        } catch {
+            AppHaptics.error()
+            batchSubtitleError = error.localizedDescription
+        }
+    }
+
     private func submitSingle() async {
         guard let token = session.activeToken,
               let stream = selectedStream,
@@ -1842,6 +2466,8 @@ struct SourcePickerSheet: View {
         isSubmitting = true
         submitError = nil
         defer { isSubmitting = false }
+
+        let attachedSubtitles = SubtitlePickerUtils.toSelectionInputs(selectedSingleSubtitles)
 
         do {
             if let requestId = context.requestId {
@@ -1872,7 +2498,8 @@ struct SourcePickerSheet: View {
                     useJellyfinNaming: useJellyfinNaming,
                     smartNaming: context.mediaType == .series ? smartNaming : nil,
                     collisionPolicy: collisionPolicy,
-                    triggerJellyfinRefresh: nil
+                    triggerJellyfinRefresh: nil,
+                    subtitlesByRowKey: attachedSubtitles.isEmpty ? [:] : [row.id: attachedSubtitles]
                 )
                 let idempotencyKey = fulfillIdempotencyTracker.key(for: requestId, payload: payload)
                 let response = try await session.apiClient.fulfillRequestWithDownload(
@@ -1909,23 +2536,23 @@ struct SourcePickerSheet: View {
                     useJellyfinNaming: useJellyfinNaming,
                     smartNaming: context.mediaType == .series ? smartNaming : nil,
                     collisionPolicy: collisionPolicy,
-                    expectedBytes: stream.sizeBytes
+                    expectedBytes: stream.sizeBytes,
+                    subtitles: attachedSubtitles.isEmpty ? nil : attachedSubtitles
                 )
 
-                let download: DownloadDTO
+                let response: DownloadResponse
                 if let downloadsStore {
-                    download = try await downloadsStore.enqueueDirectSingle(payload)
+                    response = try await downloadsStore.enqueueDirectSingleResponse(payload)
                 } else {
-                    let response = try await session.apiClient.enqueueDownload(
+                    response = try await session.apiClient.enqueueDownload(
                         baseURL: server.baseURL,
                         token: token,
                         serverID: server.id,
                         payload: payload
                     )
-                    download = response.download
                 }
                 AppHaptics.success()
-                onCompleted(.directSingle(download))
+                onCompleted(.directSingle(response.download, subtitleWarnings: response.subtitleWarnings ?? []))
                 dismiss()
             }
         } catch {
@@ -1941,6 +2568,11 @@ struct SourcePickerSheet: View {
         submitError = nil
         defer { isSubmitting = false }
 
+        let subtitlesMap = SubtitlePickerUtils.buildBatchSelectionsMap(
+            rows: batchSubtitleRows,
+            languages: activeBatchSubtitleLanguages
+        )
+
         do {
             let rows = allBatchRows
             if let requestId = context.requestId {
@@ -1951,7 +2583,8 @@ struct SourcePickerSheet: View {
                     useJellyfinNaming: useJellyfinNaming,
                     smartNaming: context.mediaType == .series ? smartNaming : nil,
                     collisionPolicy: collisionPolicy,
-                    triggerJellyfinRefresh: batchExternalCount > 0 ? triggerJellyfinRefresh : nil
+                    triggerJellyfinRefresh: batchExternalCount > 0 ? triggerJellyfinRefresh : nil,
+                    subtitlesByRowKey: subtitlesMap
                 )
                 let idempotencyKey = fulfillIdempotencyTracker.key(for: requestId, payload: payload)
                 let response = try await session.apiClient.fulfillRequestWithDownload(
@@ -1978,27 +2611,27 @@ struct SourcePickerSheet: View {
                     destinationDir: destinationDir,
                     useJellyfinNaming: useJellyfinNaming,
                     smartNaming: context.mediaType == .series ? smartNaming : nil,
-                    collisionPolicy: collisionPolicy
+                    collisionPolicy: collisionPolicy,
+                    subtitlesByRowKey: subtitlesMap
                 )
                 guard !items.isEmpty else {
                     submitError = "Select at least one episode with a playable stream."
                     return
                 }
 
-                let downloads: [DownloadDTO]
+                let response: BatchDownloadResponse
                 if let downloadsStore {
-                    downloads = try await downloadsStore.enqueueDirectBatch(items)
+                    response = try await downloadsStore.enqueueDirectBatchResponse(items)
                 } else {
-                    let response = try await session.apiClient.enqueueDownloadsBatch(
+                    response = try await session.apiClient.enqueueDownloadsBatch(
                         baseURL: server.baseURL,
                         token: token,
                         serverID: server.id,
                         items: items
                     )
-                    downloads = response.downloads
                 }
                 AppHaptics.success()
-                onCompleted(.directBatch(downloads))
+                onCompleted(.directBatch(response.downloads, subtitleWarnings: response.subtitleWarnings ?? []))
                 dismiss()
             }
         } catch {

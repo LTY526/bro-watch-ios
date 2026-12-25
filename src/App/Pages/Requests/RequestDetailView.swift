@@ -73,6 +73,15 @@ struct RequestDetailView: View {
                     .accessibilityIdentifier("requests.detail.feedbackBanner")
                 }
 
+                if let warningBanner = store.warningBanner {
+                    InlineStatusBanner(
+                        message: warningBanner,
+                        style: .warning,
+                        onDismiss: { store.clearBanners() }
+                    )
+                    .accessibilityIdentifier("requests.detail.warningBanner")
+                }
+
                 if let detailError = store.detailError {
                     InlineStatusBanner(
                         message: detailError,

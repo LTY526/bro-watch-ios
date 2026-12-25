@@ -27,6 +27,10 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         var nextUserID: Int = 10
         var settings: PublicSettings = MockState.defaultSettings
         var outboxJobs: [OutboxJobDTO] = []
+        var subtitleRemainingQuota: Int = 20
+        var extraSavedSubtitlesByTarget: [String: [ExistingSidecarSubtitleDTO]] = [:]
+        var extraStagedSubtitlesByDownload: [Int: [StagedSubtitleDTO]] = [:]
+        var nextStagedSubtitleID: Int = 900
 
         static let defaultSettings = PublicSettings(
             hasAIOStreamsUrl: true,
@@ -62,7 +66,11 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             adminDigest: SettingsPayloadBuilder.defaultAdminDigest,
             userDigest: SettingsPayloadBuilder.defaultUserDigest,
             suppressEmailIfReadInApp: true,
-            notifyAdminOnDownloadFailed: false
+            notifyAdminOnDownloadFailed: false,
+            hasOpensubtitlesApiKey: true,
+            opensubtitlesUsername: "subs-admin",
+            hasOpensubtitlesPassword: true,
+            subtitlePreferredLanguages: ["en", "zh-cn", "zh-tw"]
         )
 
         static let defaultShelves: [UserCatalogShelf] = [
@@ -151,7 +159,11 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             users: Self.initialUsers(),
             nextUserID: 10,
             settings: settings,
-            outboxJobs: Self.initialOutboxJobs()
+            outboxJobs: Self.initialOutboxJobs(),
+            subtitleRemainingQuota: 20,
+            extraSavedSubtitlesByTarget: [:],
+            extraStagedSubtitlesByDownload: [:],
+            nextStagedSubtitleID: 900
         )
         lock.unlock()
     }
@@ -986,7 +998,218 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             return encodeJSON(url: url, status: 200, value: SettingsResponse(settings: state.settings))
 
         case ("PUT", "/api/settings"):
+            let bodyData = Data(readBody(from: request).utf8)
+            if let obj = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
+                let s = state.settings
+                let nextHasOSKey: Bool = if (obj["clearOpensubtitlesApiKey"] as? Bool) == true {
+                    false
+                } else if let key = obj["opensubtitlesApiKey"] as? String, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    true
+                } else {
+                    s.hasOpensubtitlesApiKey
+                }
+                let nextOSUser: String? = if obj.keys.contains("opensubtitlesUsername") {
+                    obj["opensubtitlesUsername"] as? String
+                } else {
+                    s.opensubtitlesUsername
+                }
+                let nextHasOSPass: Bool = if (obj["clearOpensubtitlesPassword"] as? Bool) == true {
+                    false
+                } else if let pass = obj["opensubtitlesPassword"] as? String, !pass.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    true
+                } else {
+                    s.hasOpensubtitlesPassword
+                }
+                let nextLangs = (obj["subtitlePreferredLanguages"] as? [String]) ?? s.subtitlePreferredLanguages
+                state.settings = PublicSettings(
+                    hasAIOStreamsUrl: s.hasAIOStreamsUrl,
+                    aiostreamsHostHint: s.aiostreamsHostHint,
+                    jellyfinEnabled: s.jellyfinEnabled,
+                    jellyfinUrl: s.jellyfinUrl,
+                    hasJellyfinApiKey: s.hasJellyfinApiKey,
+                    jellyfinNamingEnabled: s.jellyfinNamingEnabled,
+                    jellyfinExcludedLibraryIds: s.jellyfinExcludedLibraryIds,
+                    jellyfinExcludedTags: s.jellyfinExcludedTags,
+                    libraryRoots: s.libraryRoots,
+                    maxConcurrentDownloads: s.maxConcurrentDownloads,
+                    downloadSplit: s.downloadSplit,
+                    downloadSpeedLimit: s.downloadSpeedLimit,
+                    downloadPerFileSpeedLimit: s.downloadPerFileSpeedLimit,
+                    cachedOnlyDefault: s.cachedOnlyDefault,
+                    creditsEnabled: s.creditsEnabled,
+                    defaultDailyCredits: s.defaultDailyCredits,
+                    serverTimezone: s.serverTimezone,
+                    emailEnabled: s.emailEnabled,
+                    emailProvider: s.emailProvider,
+                    emailFromAddress: s.emailFromAddress,
+                    emailFromName: s.emailFromName,
+                    hasResendApiKey: s.hasResendApiKey,
+                    smtpHost: s.smtpHost,
+                    smtpPort: s.smtpPort,
+                    smtpSecure: s.smtpSecure,
+                    smtpUser: s.smtpUser,
+                    hasSmtpPassword: s.hasSmtpPassword,
+                    adminEmailRecipients: s.adminEmailRecipients,
+                    adminDigest: s.adminDigest,
+                    userDigest: s.userDigest,
+                    suppressEmailIfReadInApp: s.suppressEmailIfReadInApp,
+                    notifyAdminOnDownloadFailed: s.notifyAdminOnDownloadFailed,
+                    hasOpensubtitlesApiKey: nextHasOSKey,
+                    opensubtitlesUsername: nextOSUser,
+                    hasOpensubtitlesPassword: nextHasOSPass,
+                    subtitlePreferredLanguages: nextLangs
+                )
+            }
             return encodeJSON(url: url, status: 200, value: SettingsResponse(settings: state.settings))
+
+        case ("POST", "/api/settings/test-opensubtitles"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            if (obj["clearOpensubtitlesApiKey"] as? Bool) == true {
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: OpenSubtitlesTestResult(
+                        ok: false,
+                        authenticated: false,
+                        remaining: nil,
+                        allowedDownloads: nil,
+                        userLevel: nil,
+                        error: "OpenSubtitles API key is required."
+                    )
+                )
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: OpenSubtitlesTestResult(
+                    ok: true,
+                    authenticated: true,
+                    remaining: state.subtitleRemainingQuota,
+                    allowedDownloads: 20,
+                    userLevel: "Sub leecher",
+                    error: nil
+                )
+            )
+
+        case ("GET", "/api/subtitles/targets"):
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let mediaTypeRaw = components?.queryItems?.first(where: { $0.name == "mediaType" })?.value ?? "movie"
+            let mediaType: CatalogMediaType = mediaTypeRaw == "series" ? .series : .movie
+            let imdbId = components?.queryItems?.first(where: { $0.name == "imdbId" })?.value ?? "tt0133093"
+            let targets = Self.mockSubtitleTargets(mediaType: mediaType, imdbId: imdbId)
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: SubtitleTargetsResponse(
+                    mediaType: mediaType,
+                    imdbId: imdbId,
+                    hasConfiguredProvider: state.settings.hasOpensubtitlesApiKey,
+                    preferredLanguages: state.settings.subtitlePreferredLanguages,
+                    targets: targets,
+                    jellyfinWarning: nil
+                )
+            )
+
+        case ("POST", "/api/subtitles/search"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let langs = (obj["languages"] as? [String]) ?? state.settings.subtitlePreferredLanguages
+            let matchImdb = (obj["matchImdb"] as? Bool) ?? true
+            let queryUsed = obj["query"] as? String
+            let candidates = Self.mockSubtitleCandidates(languages: langs)
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: SubtitleSearchResponse(
+                    provider: "opensubtitles",
+                    languages: langs,
+                    matchImdb: matchImdb,
+                    queryUsed: queryUsed,
+                    results: candidates
+                )
+            )
+
+        case ("POST", "/api/subtitles/batch-match"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let imdbId = (obj["imdbId"] as? String) ?? "tt11280740"
+            let season = (obj["season"] as? Int) ?? 1
+            let langs = (obj["languages"] as? [String]) ?? state.settings.subtitlePreferredLanguages
+            let epObjs = (obj["episodes"] as? [[String: Any]]) ?? []
+            var results: [BatchSubtitleEpisodeResult] = []
+            for epObj in epObjs {
+                let epNum = (epObj["episode"] as? Int) ?? 1
+                let targetKey = epObj["targetKey"] as? String
+                let alts = Self.mockSubtitleCandidates(languages: langs, episodeSuffix: "S\(String(format: "%02d", season))E\(String(format: "%02d", epNum))")
+                var matchedByLang: [String: SubtitleCandidateDTO?] = [:]
+                for lang in langs {
+                    matchedByLang[lang] = alts.first(where: { $0.language == lang })
+                }
+                results.append(
+                    BatchSubtitleEpisodeResult(
+                        episode: epNum,
+                        targetKey: targetKey,
+                        matchedSubtitle: alts.first,
+                        matchedByLanguage: matchedByLang,
+                        alternatives: alts,
+                        error: nil
+                    )
+                )
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: BatchSubtitleMatchResponse(
+                    provider: "opensubtitles",
+                    imdbId: imdbId,
+                    season: season,
+                    languages: langs,
+                    results: results,
+                    totalMatched: results.count,
+                    quota: SubtitleQuotaInfo(
+                        remaining: state.subtitleRemainingQuota,
+                        resetTimeUtc: "2026-12-26T00:00:00Z",
+                        allowedDownloads: 20,
+                        userLevel: "Sub leecher"
+                    )
+                )
+            )
+
+        case ("POST", "/api/subtitles/download"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            if let items = obj["items"] as? [[String: Any]] {
+                var results: [DownloadSubtitleItemResult] = []
+                for item in items {
+                    results.append(Self.applyMockSubtitleDownload(item: item))
+                }
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: DownloadSubtitleBatchResponse(
+                        results: results,
+                        warnings: [],
+                        quota: SubtitleQuotaInfo(
+                            remaining: state.subtitleRemainingQuota,
+                            resetTimeUtc: "2026-12-26T00:00:00Z"
+                        )
+                    )
+                )
+            } else {
+                let result = Self.applyMockSubtitleDownload(item: obj)
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: DownloadSubtitleSingleResponse(
+                        result: result,
+                        quota: SubtitleQuotaInfo(
+                            remaining: state.subtitleRemainingQuota,
+                            resetTimeUtc: "2026-12-26T00:00:00Z"
+                        )
+                    )
+                )
+            }
 
         case ("POST", "/api/settings/test-aiostreams"):
             return encodeJSON(
@@ -1853,6 +2076,190 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         copy.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
         state.downloads[idx] = copy
         return copy
+    }
+
+    private static func mockSubtitleTargets(mediaType: CatalogMediaType, imdbId: String) -> [SubtitleTargetDTO] {
+        var targets: [SubtitleTargetDTO] = []
+
+        for dl in state.downloads where dl.imdbId.lowercased() == imdbId.lowercased() && dl.mediaType == mediaType && dl.status.isActive {
+            let key = mediaType == .series
+                ? "series:\(max(0, dl.seasonKey)):\(max(0, dl.episodeKey)):download:\(dl.id)"
+                : "movie:download:\(dl.id)"
+            let staged = state.extraStagedSubtitlesByDownload[dl.id] ?? (
+                dl.id == 601
+                    ? [
+                        StagedSubtitleDTO(
+                            id: 801,
+                            provider: "opensubtitles",
+                            providerFileId: "55002",
+                            language: "zh-cn",
+                            extension: ".srt",
+                            releaseName: "Severance.S02E02.WEB-DL.zh-cn",
+                            status: .staged
+                        )
+                    ]
+                    : []
+            )
+            targets.append(
+                SubtitleTargetDTO(
+                    targetKey: key,
+                    mediaType: mediaType,
+                    imdbId: imdbId,
+                    season: mediaType == .series ? max(1, dl.seasonKey) : nil,
+                    episode: mediaType == .series ? max(1, dl.episodeKey) : nil,
+                    source: .downloading,
+                    downloadId: dl.id,
+                    downloadStatus: dl.status,
+                    videoPath: dl.destinationPath,
+                    videoFilename: (dl.destinationPath as NSString).lastPathComponent,
+                    pathResolved: true,
+                    existingSubtitles: [],
+                    stagedSubtitles: staged
+                )
+            )
+        }
+
+        if mediaType == .movie && imdbId == "tt0133093" {
+            let path = "/media/movies/The Matrix (1999)/The Matrix (1999).mkv"
+            let extra = state.extraSavedSubtitlesByTarget[path] ?? []
+            targets.append(
+                SubtitleTargetDTO(
+                    targetKey: "movie:path:\(path)",
+                    mediaType: .movie,
+                    imdbId: imdbId,
+                    source: .jellyfin,
+                    videoPath: path,
+                    videoFilename: "The Matrix (1999).mkv",
+                    pathResolved: true,
+                    existingSubtitles: [
+                        ExistingSidecarSubtitleDTO(filename: "The Matrix (1999).en.srt", language: "en", extension: ".srt")
+                    ] + extra,
+                    stagedSubtitles: []
+                )
+            )
+        } else if mediaType == .series && imdbId == "tt11280740" {
+            let s1e1Path = "/media/tv/Severance (2022)/Season 01/Severance S01E01.mkv"
+            let s1e1Extra = state.extraSavedSubtitlesByTarget[s1e1Path] ?? []
+            targets.append(
+                SubtitleTargetDTO(
+                    targetKey: "series:1:1:path:\(s1e1Path)",
+                    mediaType: .series,
+                    imdbId: imdbId,
+                    season: 1,
+                    episode: 1,
+                    source: .jellyfin,
+                    videoPath: s1e1Path,
+                    videoFilename: "Severance S01E01.mkv",
+                    pathResolved: true,
+                    existingSubtitles: [
+                        ExistingSidecarSubtitleDTO(filename: "Severance S01E01.en.srt", language: "en", extension: ".srt")
+                    ] + s1e1Extra,
+                    stagedSubtitles: []
+                )
+            )
+        }
+
+        return targets
+    }
+
+    private static func mockSubtitleCandidates(
+        languages: [String],
+        episodeSuffix: String? = nil
+    ) -> [SubtitleCandidateDTO] {
+        let tag = episodeSuffix.map { ".\($0)" } ?? ""
+        var list: [SubtitleCandidateDTO] = []
+        let activeLangs = languages.isEmpty ? ["en", "zh-cn"] : languages
+        for (idx, lang) in activeLangs.enumerated() {
+            list.append(
+                SubtitleCandidateDTO(
+                    provider: "opensubtitles",
+                    providerFileId: "55\(idx + 1)01",
+                    fileName: "Release\(tag).2160p.WEB-DL.\(lang).srt",
+                    release: "Release\(tag).2160p.WEB-DL.DDP5.1.H265-FLUX",
+                    language: lang,
+                    extension: ".srt",
+                    downloadCount: 1420 - idx * 200,
+                    rating: 9.4,
+                    fromTrusted: idx == 0,
+                    hearingImpaired: false,
+                    foreignPartsOnly: false,
+                    aiTranslated: false,
+                    machineTranslated: false,
+                    fps: 23.976,
+                    uploader: "SubTeam",
+                    matchScore: Double(96 - idx * 5),
+                    bestMatch: idx == 0
+                )
+            )
+            list.append(
+                SubtitleCandidateDTO(
+                    provider: "opensubtitles",
+                    providerFileId: "55\(idx + 1)02",
+                    fileName: "Release\(tag).1080p.BluRay.\(lang).srt",
+                    release: "Release\(tag).1080p.BluRay.x264-SPARKS",
+                    language: lang,
+                    extension: ".srt",
+                    downloadCount: 640,
+                    rating: 8.5,
+                    fromTrusted: false,
+                    hearingImpaired: true,
+                    foreignPartsOnly: false,
+                    aiTranslated: false,
+                    machineTranslated: false,
+                    fps: 23.976,
+                    uploader: "CommunitySub",
+                    matchScore: 72,
+                    bestMatch: false
+                )
+            )
+        }
+        return list
+    }
+
+    private static func applyMockSubtitleDownload(item: [String: Any]) -> DownloadSubtitleItemResult {
+        let providerFileId = (item["providerFileId"] as? String) ?? "55101"
+        let lang = (item["language"] as? String) ?? "en"
+        let releaseName = item["releaseName"] as? String
+        state.subtitleRemainingQuota = max(0, state.subtitleRemainingQuota - 1)
+
+        if let downloadId = item["downloadId"] as? Int, downloadId > 0 {
+            let staged = StagedSubtitleDTO(
+                id: state.nextStagedSubtitleID,
+                provider: "opensubtitles",
+                providerFileId: providerFileId,
+                language: lang,
+                extension: ".srt",
+                releaseName: releaseName,
+                status: .staged
+            )
+            state.nextStagedSubtitleID += 1
+            state.extraStagedSubtitlesByDownload[downloadId, default: []].append(staged)
+            return DownloadSubtitleItemResult(
+                status: .staged,
+                provider: "opensubtitles",
+                providerFileId: providerFileId,
+                language: lang,
+                extension: ".srt",
+                downloadId: downloadId,
+                stagedPath: "/media/movies/.incomplete/subtitles/\(downloadId)/\(providerFileId).\(lang).srt"
+            )
+        }
+
+        let videoPath = (item["videoPath"] as? String) ?? "/media/movies/The Matrix (1999)/The Matrix (1999).mkv"
+        let stem = ((videoPath as NSString).lastPathComponent as NSString).deletingPathExtension
+        let filename = "\(stem).\(lang).srt"
+        state.extraSavedSubtitlesByTarget[videoPath, default: []].append(
+            ExistingSidecarSubtitleDTO(filename: filename, language: lang, extension: ".srt")
+        )
+        return DownloadSubtitleItemResult(
+            status: .saved,
+            provider: "opensubtitles",
+            providerFileId: providerFileId,
+            language: lang,
+            extension: ".srt",
+            finalPath: ((videoPath as NSString).deletingLastPathComponent as NSString).appendingPathComponent(filename),
+            filename: filename
+        )
     }
 
     private static func makeMockQueuedDownload(id: Int, dict: [String: Any], nowMs: Int64) -> DownloadDTO {

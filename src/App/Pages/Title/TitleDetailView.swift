@@ -28,6 +28,10 @@ struct TitleDetailView: View {
     @State private var showingEpisodePickerForDownload: Bool = false
     @State private var sourcePickerContext: SourcePickerContext?
     @State private var downloadFeedbackBanner: String?
+    @State private var subtitleWarningBanner: String?
+    @State private var subtitleTargetsResponse: SubtitleTargetsResponse?
+    @State private var isLoadingSubtitleTargets: Bool = false
+    @State private var showingSubtitlePicker: Bool = false
 
     private let defaultCastLimit = 12
 
@@ -72,6 +76,14 @@ struct TitleDetailView: View {
         meta?.hasEpisodes ?? false
     }
 
+    private var subtitleEligibility: SubtitleTargetsEligibilitySummary {
+        SubtitlePickerUtils.summarizeTargetsEligibility(
+            response: subtitleTargetsResponse,
+            mediaType: mediaType,
+            loading: isLoadingSubtitleTargets
+        )
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
@@ -104,6 +116,15 @@ struct TitleDetailView: View {
                             onDismiss: { downloadFeedbackBanner = nil }
                         )
                         .accessibilityIdentifier("title.downloadFeedbackBanner")
+                    }
+
+                    if let warning = subtitleWarningBanner {
+                        InlineStatusBanner(
+                            message: warning,
+                            style: .warning,
+                            onDismiss: { subtitleWarningBanner = nil }
+                        )
+                        .accessibilityIdentifier("title.subtitleWarningBanner")
                     }
 
                     actionButtons(for: title)
@@ -169,18 +190,47 @@ struct TitleDetailView: View {
                 downloadsStore: downloadsStore,
                 onCompleted: { result in
                     switch result {
-                    case .directSingle(let dl):
+                    case .directSingle(let dl, let warnings):
                         downloadFeedbackBanner = "Queued \"\(dl.title)\" for download."
-                    case .directBatch(let downloads):
+                        subtitleWarningBanner = SubtitlePickerUtils.formatWarningsSummary(warnings)
+                    case .directBatch(let downloads, let warnings):
                         downloadFeedbackBanner = "Queued \(downloads.count) episode download\(downloads.count == 1 ? "" : "s")."
-                    case .fulfilledRequest:
+                        subtitleWarningBanner = SubtitlePickerUtils.formatWarningsSummary(warnings)
+                    case .fulfilledRequest(let response):
                         downloadFeedbackBanner = "Download queued."
+                        subtitleWarningBanner = SubtitlePickerUtils.formatWarningsSummary(response.subtitleWarnings)
+                    }
+                    if user.role == .admin {
+                        Task { await loadSubtitleTargets() }
                     }
                 }
             )
         }
+        .sheet(isPresented: $showingSubtitlePicker) {
+            if user.role == .admin, let title = meta {
+                SubtitlePickerSheet(
+                    server: server,
+                    mediaType: title.mediaType,
+                    imdbId: title.imdbId,
+                    title: title.title,
+                    year: title.year,
+                    posterUrl: title.posterUrl,
+                    initialTargetsResponse: subtitleTargetsResponse,
+                    onTargetsUpdated: { updated in
+                        subtitleTargetsResponse = updated
+                    },
+                    onCompleted: { summary in
+                        downloadFeedbackBanner = summary
+                    }
+                )
+            }
+        }
         .task(id: "\(mediaType.rawValue):\(imdbId)") {
             await loadTitle()
+        }
+        .onChange(of: liveStore.downloadsHistoryRevision) { _, _ in
+            guard user.role == .admin else { return }
+            Task { await loadSubtitleTargets() }
         }
     }
 
@@ -416,6 +466,26 @@ struct TitleDetailView: View {
                     .buttonStyle(.registry)
                     .controlSize(.large)
                     .accessibilityIdentifier("title.adminDownloadButton")
+
+                    Button {
+                        AppHaptics.selection()
+                        showingSubtitlePicker = true
+                    } label: {
+                        Label("Find Subtitles", systemImage: "captions.bubble")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.registryOutline)
+                    .controlSize(.large)
+                    .disabled(!subtitleEligibility.canOpen)
+                    .accessibilityIdentifier("title.findSubtitlesButton")
+
+                    if let disabledHint = subtitleEligibility.disabledHint {
+                        Text(disabledHint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("title.findSubtitlesHint")
+                    }
                 }
             } else {
                 if title.mediaType == .series && !title.hasEpisodes {
@@ -693,6 +763,8 @@ struct TitleDetailView: View {
             expandedSeasons = []
             showAllCast = false
             downloadFeedbackBanner = nil
+            subtitleWarningBanner = nil
+            subtitleTargetsResponse = nil
         }
         isLoading = true
         errorMessage = nil
@@ -702,6 +774,10 @@ struct TitleDetailView: View {
         let serverID = server.id
         let mediaType = self.mediaType
         let imdbId = self.imdbId
+        let isAdmin = user.role == .admin
+        if isAdmin {
+            isLoadingSubtitleTargets = true
+        }
 
         async let metaResult: Result<CatalogMetaResponse, Error> = {
             do {
@@ -724,8 +800,27 @@ struct TitleDetailView: View {
             imdbId: imdbId
         )
 
-        let (fetchedMeta, fetchedAvailability) = await (metaResult, availabilityResult)
+        async let subtitleTargetsResult: SubtitleTargetsResponse? = {
+            guard isAdmin else { return nil }
+            return try? await apiClient.fetchSubtitleTargets(
+                baseURL: baseURL,
+                token: token,
+                serverID: serverID,
+                mediaType: mediaType,
+                imdbId: imdbId
+            )
+        }()
+
+        let (fetchedMeta, fetchedAvailability, fetchedTargets) = await (
+            metaResult,
+            availabilityResult,
+            subtitleTargetsResult
+        )
         availability = fetchedAvailability
+        if isAdmin {
+            subtitleTargetsResponse = fetchedTargets
+            isLoadingSubtitleTargets = false
+        }
 
         switch fetchedMeta {
         case .success(let response):
@@ -738,6 +833,20 @@ struct TitleDetailView: View {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    private func loadSubtitleTargets() async {
+        guard user.role == .admin, let token = session.activeToken else { return }
+        isLoadingSubtitleTargets = true
+        defer { isLoadingSubtitleTargets = false }
+        let fetched = try? await session.apiClient.fetchSubtitleTargets(
+            baseURL: server.baseURL,
+            token: token,
+            serverID: server.id,
+            mediaType: mediaType,
+            imdbId: meta?.imdbId ?? imdbId
+        )
+        subtitleTargetsResponse = fetched
     }
 }
 

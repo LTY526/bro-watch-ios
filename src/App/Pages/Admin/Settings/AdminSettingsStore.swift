@@ -143,6 +143,24 @@ struct ServerSettingsView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("admin.settings.notificationsLink")
+
+                            NavigationLink {
+                                SubtitlesSettingsView(server: server, store: store)
+                            } label: {
+                                let langs = settings.subtitlePreferredLanguages.isEmpty
+                                    ? "Default languages"
+                                    : settings.subtitlePreferredLanguages.map { $0.uppercased() }.joined(separator: ", ")
+                                settingsRow(
+                                    title: "Subtitles (OpenSubtitles)",
+                                    subtitle: settings.hasOpensubtitlesApiKey
+                                        ? "\(langs)\(settings.opensubtitlesUsername.map { " · \($0)" } ?? "")"
+                                        : "Not configured · \(langs)",
+                                    icon: "captions.bubble",
+                                    badge: settings.hasOpensubtitlesApiKey ? "Configured" : nil
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("admin.settings.subtitlesLink")
                         }
                     }
                 }

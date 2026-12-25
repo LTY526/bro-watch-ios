@@ -754,6 +754,78 @@ final class SourcePickerTests: XCTestCase {
         XCTAssertTrue(decoded.preferences.isDefault)
     }
 
+    func testFulfillAndDirectPayloadsAttachSubtitlesOnlyToDownloadRows() throws {
+        let s1 = makeStream(id: "s1", playable: true, filename: "Show.S01E01.mkv")
+        let downloadRow = BatchReviewRow(
+            season: 1,
+            episode: 1,
+            episodeTitle: "Pilot",
+            requestItemId: 101,
+            confidence: .high,
+            selectedStream: s1,
+            alternatives: [s1],
+            action: .download,
+            note: "",
+            reason: "",
+            loadingStreams: false,
+            error: nil
+        )
+        let externalRow = BatchReviewRow(
+            season: 1,
+            episode: 2,
+            episodeTitle: "Second",
+            requestItemId: 102,
+            confidence: .none,
+            selectedStream: nil,
+            alternatives: [],
+            action: .external,
+            note: "Already in library",
+            reason: "",
+            loadingStreams: false,
+            error: nil
+        )
+
+        let subInput = SubtitleSelectionInput(providerFileId: "55101", language: "en", releaseName: "FLUX")
+        let fulfillPayload = try SourcePickerUtils.buildFulfillRequestPayload(
+            rows: [downloadRow, externalRow],
+            expectedVersion: 3,
+            destinationDir: "/media/tv",
+            useJellyfinNaming: true,
+            smartNaming: true,
+            collisionPolicy: .error,
+            triggerJellyfinRefresh: true,
+            subtitlesByRowKey: [
+                downloadRow.id: [subInput],
+                externalRow.id: [subInput],
+            ]
+        )
+
+        let encoded = try JSONEncoder().encode(fulfillPayload)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        let dispositions = try XCTUnwrap(json["dispositions"] as? [[String: Any]])
+        XCTAssertEqual(dispositions.count, 2)
+        let dlSubs = try XCTUnwrap(dispositions[0]["subtitles"] as? [[String: Any]])
+        XCTAssertEqual(dlSubs.count, 1)
+        XCTAssertEqual(dlSubs[0]["providerFileId"] as? String, "55101")
+        // External disposition must never encode `subtitles` (strict Zod schema on backend)
+        XCTAssertNil(dispositions[1]["subtitles"])
+
+        let directItems = SourcePickerUtils.buildDirectDownloadPayloads(
+            rows: [downloadRow, externalRow],
+            mediaType: .series,
+            imdbId: "tt11280740",
+            title: "Severance",
+            year: "2022",
+            destinationDir: "/media/tv",
+            useJellyfinNaming: true,
+            smartNaming: true,
+            collisionPolicy: .error,
+            subtitlesByRowKey: [downloadRow.id: [subInput]]
+        )
+        XCTAssertEqual(directItems.count, 1)
+        XCTAssertEqual(directItems[0].subtitles, [subInput])
+    }
+
     // MARK: - Helpers
 
     private func makeStream(

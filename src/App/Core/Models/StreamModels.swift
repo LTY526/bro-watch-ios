@@ -526,11 +526,30 @@ struct FulfillDispositionPayload: Codable, Equatable, Hashable, Sendable {
     let action: FulfillAction
     let stream: FulfillStreamPayload?
     let destination: FulfillDestinationPayload?
+    let subtitles: [SubtitleSelectionInput]?
     let note: String?
     let reason: String?
 
+    init(
+        requestItemId: Int,
+        action: FulfillAction,
+        stream: FulfillStreamPayload?,
+        destination: FulfillDestinationPayload?,
+        subtitles: [SubtitleSelectionInput]? = nil,
+        note: String?,
+        reason: String?
+    ) {
+        self.requestItemId = requestItemId
+        self.action = action
+        self.stream = stream
+        self.destination = destination
+        self.subtitles = subtitles
+        self.note = note
+        self.reason = reason
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case requestItemId, action, stream, destination, note, reason
+        case requestItemId, action, stream, destination, subtitles, note, reason
     }
 
     func encode(to encoder: Encoder) throws {
@@ -542,6 +561,9 @@ struct FulfillDispositionPayload: Codable, Equatable, Hashable, Sendable {
         }
         if let destination {
             try container.encode(destination, forKey: .destination)
+        }
+        if action == .download, let subtitles, !subtitles.isEmpty {
+            try container.encode(subtitles, forKey: .subtitles)
         }
         if let note {
             try container.encode(note, forKey: .note)
@@ -576,6 +598,17 @@ struct FulfillRequestPayload: Codable, Equatable, Hashable, Sendable {
 struct FulfillRequestResponse: Codable, Equatable, Sendable {
     let request: RequestDTO
     let queuedDownloads: [DownloadDTO]
+    let subtitleWarnings: [SubtitleWarningDTO]?
+
+    init(
+        request: RequestDTO,
+        queuedDownloads: [DownloadDTO],
+        subtitleWarnings: [SubtitleWarningDTO]? = nil
+    ) {
+        self.request = request
+        self.queuedDownloads = queuedDownloads
+        self.subtitleWarnings = subtitleWarnings
+    }
 }
 
 // MARK: - Source Picker Filtering, Batch Review & Payload Helpers
@@ -1212,7 +1245,8 @@ enum SourcePickerUtils: Sendable {
         useJellyfinNaming: Bool,
         smartNaming: Bool?,
         collisionPolicy: CollisionPolicy,
-        triggerJellyfinRefresh: Bool?
+        triggerJellyfinRefresh: Bool?,
+        subtitlesByRowKey: [String: [SubtitleSelectionInput]] = [:]
     ) throws -> FulfillRequestPayload {
         var dispositions: [FulfillDispositionPayload] = []
 
@@ -1227,6 +1261,7 @@ enum SourcePickerUtils: Sendable {
                 guard let stream = row.selectedStream, let url = stream.url, !url.isEmpty else {
                     throw SourcePickerValidationError.missingStream(episodeCode: code)
                 }
+                let attached = subtitlesByRowKey[row.id]
                 dispositions.append(
                     FulfillDispositionPayload(
                         requestItemId: requestItemId,
@@ -1246,6 +1281,7 @@ enum SourcePickerUtils: Sendable {
                             smartNaming: smartNaming,
                             collisionPolicy: collisionPolicy
                         ),
+                        subtitles: (attached?.isEmpty == false) ? attached : nil,
                         note: nil,
                         reason: nil
                     )
@@ -1311,7 +1347,8 @@ enum SourcePickerUtils: Sendable {
         destinationDir: String,
         useJellyfinNaming: Bool,
         smartNaming: Bool?,
-        collisionPolicy: CollisionPolicy
+        collisionPolicy: CollisionPolicy,
+        subtitlesByRowKey: [String: [SubtitleSelectionInput]] = [:]
     ) -> [EnqueueDownloadPayload] {
         rows.compactMap { row in
             guard row.action == .download,
@@ -1320,6 +1357,7 @@ enum SourcePickerUtils: Sendable {
                   !url.isEmpty else {
                 return nil
             }
+            let attached = subtitlesByRowKey[row.id]
             return EnqueueDownloadPayload(
                 requestId: nil,
                 requestItemId: nil,
@@ -1339,7 +1377,8 @@ enum SourcePickerUtils: Sendable {
                 useJellyfinNaming: useJellyfinNaming,
                 smartNaming: mediaType == .series ? smartNaming : nil,
                 collisionPolicy: collisionPolicy,
-                expectedBytes: stream.sizeBytes
+                expectedBytes: stream.sizeBytes,
+                subtitles: (attached?.isEmpty == false) ? attached : nil
             )
         }
     }

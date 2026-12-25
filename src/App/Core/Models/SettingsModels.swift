@@ -99,6 +99,10 @@ struct PublicSettings: Codable, Equatable, Sendable {
     let userDigest: DigestScheduleConfig
     let suppressEmailIfReadInApp: Bool
     let notifyAdminOnDownloadFailed: Bool
+    let hasOpensubtitlesApiKey: Bool
+    let opensubtitlesUsername: String?
+    let hasOpensubtitlesPassword: Bool
+    let subtitlePreferredLanguages: [String]
 
     init(
         hasAIOStreamsUrl: Bool,
@@ -132,7 +136,11 @@ struct PublicSettings: Codable, Equatable, Sendable {
         adminDigest: DigestScheduleConfig,
         userDigest: DigestScheduleConfig,
         suppressEmailIfReadInApp: Bool,
-        notifyAdminOnDownloadFailed: Bool
+        notifyAdminOnDownloadFailed: Bool,
+        hasOpensubtitlesApiKey: Bool = false,
+        opensubtitlesUsername: String? = nil,
+        hasOpensubtitlesPassword: Bool = false,
+        subtitlePreferredLanguages: [String] = SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
     ) {
         self.hasAIOStreamsUrl = hasAIOStreamsUrl
         self.aiostreamsHostHint = aiostreamsHostHint
@@ -166,6 +174,10 @@ struct PublicSettings: Codable, Equatable, Sendable {
         self.userDigest = userDigest
         self.suppressEmailIfReadInApp = suppressEmailIfReadInApp
         self.notifyAdminOnDownloadFailed = notifyAdminOnDownloadFailed
+        self.hasOpensubtitlesApiKey = hasOpensubtitlesApiKey
+        self.opensubtitlesUsername = opensubtitlesUsername
+        self.hasOpensubtitlesPassword = hasOpensubtitlesPassword
+        self.subtitlePreferredLanguages = subtitlePreferredLanguages
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -179,6 +191,7 @@ struct PublicSettings: Codable, Equatable, Sendable {
         case hasResendApiKey, smtpHost, smtpPort, smtpSecure, smtpUser, hasSmtpPassword
         case adminEmailRecipients, adminDigest, userDigest
         case suppressEmailIfReadInApp, notifyAdminOnDownloadFailed
+        case hasOpensubtitlesApiKey, opensubtitlesUsername, hasOpensubtitlesPassword, subtitlePreferredLanguages
     }
 
     init(from decoder: Decoder) throws {
@@ -215,6 +228,11 @@ struct PublicSettings: Codable, Equatable, Sendable {
         userDigest = try c.decode(DigestScheduleConfig.self, forKey: .userDigest)
         suppressEmailIfReadInApp = try c.decode(Bool.self, forKey: .suppressEmailIfReadInApp)
         notifyAdminOnDownloadFailed = try c.decode(Bool.self, forKey: .notifyAdminOnDownloadFailed)
+        hasOpensubtitlesApiKey = try c.decodeIfPresent(Bool.self, forKey: .hasOpensubtitlesApiKey) ?? false
+        opensubtitlesUsername = try c.decodeIfPresent(String.self, forKey: .opensubtitlesUsername)
+        hasOpensubtitlesPassword = try c.decodeIfPresent(Bool.self, forKey: .hasOpensubtitlesPassword) ?? false
+        subtitlePreferredLanguages = (try? c.decodeIfPresent([String].self, forKey: .subtitlePreferredLanguages))
+            ?? SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
     }
 }
 
@@ -258,6 +276,12 @@ struct UpdateSettingsPayload: Encodable, Equatable, Sendable {
     var userDigest: DigestScheduleConfig?
     var suppressEmailIfReadInApp: Bool?
     var notifyAdminOnDownloadFailed: Bool?
+    var opensubtitlesApiKey: String?
+    var clearOpensubtitlesApiKey: Bool?
+    var opensubtitlesUsername: NullablePatch<String> = .unchanged
+    var opensubtitlesPassword: String?
+    var clearOpensubtitlesPassword: Bool?
+    var subtitlePreferredLanguages: [String]?
 
     private enum CodingKeys: String, CodingKey {
         case aiostreamsManifestUrl, clearAIOStreamsUrl
@@ -271,6 +295,9 @@ struct UpdateSettingsPayload: Encodable, Equatable, Sendable {
         case smtpHost, smtpPort, smtpSecure, smtpUser, smtpPass, clearSmtpPassword
         case adminEmailRecipients, adminDigest, userDigest
         case suppressEmailIfReadInApp, notifyAdminOnDownloadFailed
+        case opensubtitlesApiKey, clearOpensubtitlesApiKey
+        case opensubtitlesUsername, opensubtitlesPassword, clearOpensubtitlesPassword
+        case subtitlePreferredLanguages
     }
 
     func encode(to encoder: Encoder) throws {
@@ -321,6 +348,13 @@ struct UpdateSettingsPayload: Encodable, Equatable, Sendable {
 
         if let suppressEmailIfReadInApp { try c.encode(suppressEmailIfReadInApp, forKey: .suppressEmailIfReadInApp) }
         if let notifyAdminOnDownloadFailed { try c.encode(notifyAdminOnDownloadFailed, forKey: .notifyAdminOnDownloadFailed) }
+
+        if let opensubtitlesApiKey { try c.encode(opensubtitlesApiKey, forKey: .opensubtitlesApiKey) }
+        if let clearOpensubtitlesApiKey { try c.encode(clearOpensubtitlesApiKey, forKey: .clearOpensubtitlesApiKey) }
+        try encodeNullablePatch(opensubtitlesUsername, into: &c, forKey: .opensubtitlesUsername)
+        if let opensubtitlesPassword { try c.encode(opensubtitlesPassword, forKey: .opensubtitlesPassword) }
+        if let clearOpensubtitlesPassword { try c.encode(clearOpensubtitlesPassword, forKey: .clearOpensubtitlesPassword) }
+        if let subtitlePreferredLanguages { try c.encode(subtitlePreferredLanguages, forKey: .subtitlePreferredLanguages) }
     }
 
     private func encodeNullablePatch(
@@ -456,6 +490,41 @@ struct TestEmailPayload: Encodable, Equatable, Sendable {
 struct EmailTestResult: Codable, Equatable, Sendable {
     let ok: Bool
     let provider: EmailProviderId?
+    let error: String?
+}
+
+struct TestOpenSubtitlesPayload: Encodable, Equatable, Sendable {
+    var opensubtitlesApiKey: String?
+    var clearOpensubtitlesApiKey: Bool?
+    var opensubtitlesUsername: NullablePatch<String> = .unchanged
+    var opensubtitlesPassword: String?
+    var clearOpensubtitlesPassword: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case opensubtitlesApiKey, clearOpensubtitlesApiKey
+        case opensubtitlesUsername, opensubtitlesPassword, clearOpensubtitlesPassword
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if let opensubtitlesApiKey { try c.encode(opensubtitlesApiKey, forKey: .opensubtitlesApiKey) }
+        if let clearOpensubtitlesApiKey { try c.encode(clearOpensubtitlesApiKey, forKey: .clearOpensubtitlesApiKey) }
+        switch opensubtitlesUsername {
+        case .unchanged: break
+        case .clear: try c.encodeNil(forKey: .opensubtitlesUsername)
+        case .value(let val): try c.encode(val, forKey: .opensubtitlesUsername)
+        }
+        if let opensubtitlesPassword { try c.encode(opensubtitlesPassword, forKey: .opensubtitlesPassword) }
+        if let clearOpensubtitlesPassword { try c.encode(clearOpensubtitlesPassword, forKey: .clearOpensubtitlesPassword) }
+    }
+}
+
+struct OpenSubtitlesTestResult: Codable, Equatable, Sendable {
+    let ok: Bool
+    let authenticated: Bool?
+    let remaining: Int?
+    let allowedDownloads: Int?
+    let userLevel: String?
     let error: String?
 }
 

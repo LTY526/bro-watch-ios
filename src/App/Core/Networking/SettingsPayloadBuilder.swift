@@ -119,9 +119,28 @@ struct TestEmailDraft: Equatable, Sendable {
     var clearSmtpPassword: Bool
 }
 
+struct OpenSubtitlesDraft: Equatable, Sendable {
+    var apiKeyInput: String
+    var clearApiKey: Bool
+    var username: String
+    var passwordInput: String
+    var clearPassword: Bool
+    var preferredLanguages: [String]
+}
+
+struct TestOpenSubtitlesDraft: Equatable, Sendable {
+    var apiKeyInput: String
+    var clearApiKey: Bool
+    var username: String
+    var passwordInput: String
+    var clearPassword: Bool
+}
+
 enum SettingsPayloadBuilder: Sendable {
     static let maxAdminEmailRecipients = 50
     static let maxSecretLength = 512
+    static let maxSubtitlePreferredLanguages = 20
+    static let defaultSubtitlePreferredLanguages = ["en", "zh-cn", "zh-tw"]
     static let minDailyCredits = 0
     static let maxDailyCredits = 1000
     static let minConcurrentDownloads = 1
@@ -702,6 +721,124 @@ enum SettingsPayloadBuilder: Sendable {
             } else if !trimmedPass.isEmpty {
                 payload.smtpPass = trimmedPass
             }
+        }
+
+        return payload
+    }
+
+    // MARK: - OpenSubtitles Helpers & Payloads
+
+    static func isValidSubtitleLanguageCode(_ raw: String) -> Bool {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard cleaned.count >= 2, cleaned.count <= 12 else { return false }
+        return cleaned.range(of: #"^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$"#, options: .regularExpression) != nil
+    }
+
+    static func normalizeSubtitlePreferredLanguages(_ languages: [String]) -> [String] {
+        var seen: Set<String> = []
+        var normalized: [String] = []
+        for raw in languages {
+            let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard isValidSubtitleLanguageCode(cleaned), seen.insert(cleaned).inserted else { continue }
+            normalized.append(cleaned)
+        }
+        return normalized
+    }
+
+    static func parseSubtitleLanguagesInput(_ rawInput: String) -> (valid: [String], invalid: [String]) {
+        let separators = CharacterSet(charactersIn: "\n\r,; \t")
+        let tokens = rawInput
+            .components(separatedBy: separators)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+
+        var valid: [String] = []
+        var invalid: [String] = []
+        var seen: Set<String> = []
+
+        for token in tokens {
+            if !isValidSubtitleLanguageCode(token) {
+                invalid.append(token)
+                continue
+            }
+            if seen.insert(token).inserted {
+                valid.append(token)
+            }
+        }
+        return (valid: valid, invalid: invalid)
+    }
+
+    static func validateOpenSubtitlesDraft(_ draft: OpenSubtitlesDraft) -> String? {
+        if draft.apiKeyInput.count > maxSecretLength {
+            return "OpenSubtitles API key must be at most \(maxSecretLength) characters."
+        }
+
+        let trimmedUsername = draft.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedUsername.count > 255 || trimmedUsername.range(of: #"[\r\n]"#, options: .regularExpression) != nil {
+            return "OpenSubtitles username must be at most 255 characters without line breaks."
+        }
+
+        if draft.passwordInput.count > maxSecretLength {
+            return "OpenSubtitles password must be at most \(maxSecretLength) characters."
+        }
+
+        let trimmedLangs = draft.preferredLanguages
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+
+        if let invalidLang = trimmedLangs.first(where: { !isValidSubtitleLanguageCode($0) }) {
+            return "Invalid subtitle language code \"\(invalidLang)\". Use ISO codes such as en, zh-cn, zh-tw, es, or ja."
+        }
+
+        let uniqueLangs = normalizeSubtitlePreferredLanguages(trimmedLangs)
+        if uniqueLangs.count > maxSubtitlePreferredLanguages {
+            return "At most \(maxSubtitlePreferredLanguages) preferred subtitle languages are allowed."
+        }
+
+        return nil
+    }
+
+    static func buildOpenSubtitlesUpdatePayload(_ draft: OpenSubtitlesDraft) -> UpdateSettingsPayload {
+        let trimmedUsername = draft.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        var payload = UpdateSettingsPayload()
+        payload.opensubtitlesUsername = trimmedUsername.isEmpty ? .clear : .value(trimmedUsername)
+        payload.subtitlePreferredLanguages = normalizeSubtitlePreferredLanguages(draft.preferredLanguages)
+
+        let trimmedApiKey = draft.apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.clearApiKey {
+            payload.clearOpensubtitlesApiKey = true
+        } else if !trimmedApiKey.isEmpty {
+            payload.opensubtitlesApiKey = trimmedApiKey
+        }
+
+        let trimmedPassword = draft.passwordInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.clearPassword {
+            payload.clearOpensubtitlesPassword = true
+        } else if !trimmedPassword.isEmpty {
+            payload.opensubtitlesPassword = trimmedPassword
+        }
+
+        return payload
+    }
+
+    static func buildTestOpenSubtitlesPayload(_ draft: TestOpenSubtitlesDraft) -> TestOpenSubtitlesPayload {
+        let trimmedUsername = draft.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        var payload = TestOpenSubtitlesPayload(
+            opensubtitlesUsername: trimmedUsername.isEmpty ? .clear : .value(trimmedUsername)
+        )
+
+        let trimmedApiKey = draft.apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.clearApiKey {
+            payload.clearOpensubtitlesApiKey = true
+        } else if !trimmedApiKey.isEmpty {
+            payload.opensubtitlesApiKey = trimmedApiKey
+        }
+
+        let trimmedPassword = draft.passwordInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.clearPassword {
+            payload.clearOpensubtitlesPassword = true
+        } else if !trimmedPassword.isEmpty {
+            payload.opensubtitlesPassword = trimmedPassword
         }
 
         return payload
