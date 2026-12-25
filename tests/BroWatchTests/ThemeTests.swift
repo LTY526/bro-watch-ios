@@ -46,6 +46,33 @@ final class ThemeTests: XCTestCase {
         }
     }
 
+    func testAppVersionInfoFormatsVersionAndBuild() {
+        XCTAssertEqual(
+            AppVersionInfo.formattedFooter(infoDictionary: [
+                "CFBundleShortVersionString": "0.1.0",
+                "CFBundleVersion": "1",
+            ]),
+            "bro-watch v0.1.0 (1)"
+        )
+        XCTAssertEqual(
+            AppVersionInfo.formattedFooter(infoDictionary: [
+                "CFBundleShortVersionString": "1.2.3",
+                "CFBundleVersion": NSNumber(value: 42),
+            ]),
+            "bro-watch v1.2.3 (42)"
+        )
+        XCTAssertEqual(
+            AppVersionInfo.formattedFooter(infoDictionary: [
+                "CFBundleShortVersionString": "2.0.0",
+            ]),
+            "bro-watch v2.0.0"
+        )
+        XCTAssertEqual(
+            AppVersionInfo.formattedFooter(infoDictionary: nil),
+            "bro-watch v0.1.0"
+        )
+    }
+
     private func assertRGB(
         _ color: UIColor,
         expected: (CGFloat, CGFloat, CGFloat),

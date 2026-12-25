@@ -461,20 +461,26 @@ final class DiscoverTests: XCTestCase {
         XCTAssertEqual(fetchCount.value, 0)
 
         let urlString = "https://images.example.com/poster-1.png"
+        XCTAssertNil(cache.cachedMemoryImage(for: urlString))
+        XCTAssertNil(cache.cachedMemoryImage(for: "ftp://example.com/poster.png"))
+
         let firstLoad = await cache.image(for: urlString)
         XCTAssertNotNil(firstLoad)
         XCTAssertEqual(fetchCount.value, 1)
+        XCTAssertNotNil(cache.cachedMemoryImage(for: urlString))
 
         // Memory cache hit avoids network
         let secondLoad = await cache.image(for: urlString)
         XCTAssertNotNil(secondLoad)
         XCTAssertEqual(fetchCount.value, 1)
 
-        // Clear memory only -> disk cache hit avoids network
+        // Clear memory only -> disk cache hit avoids network and repopulates memory cache
         await cache.clearMemoryCache()
+        XCTAssertNil(cache.cachedMemoryImage(for: urlString))
         let diskLoad = await cache.image(for: urlString)
         XCTAssertNotNil(diskLoad)
         XCTAssertEqual(fetchCount.value, 1)
+        XCTAssertNotNil(cache.cachedMemoryImage(for: urlString))
     }
 
     // MARK: - BroWatchAPIClient+Catalog URL & Header Verification

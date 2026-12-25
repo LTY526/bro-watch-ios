@@ -24,34 +24,12 @@ struct OfflineRetryView: View {
     }
 
     private var heroBanner: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.metrics.cardRadius, style: .continuous)
-
-        return HStack(spacing: 14) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(Color.watchHeroHighlight)
-                .frame(width: 48, height: 48)
-                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(server.name)
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(server.baseURL)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Color.watchHeroHighlight.opacity(0.92))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .background(Color.watchHeroSurface, in: shape)
-        .overlay {
-            shape.stroke(Color.watchHeroHighlight.opacity(0.22), lineWidth: 1)
-        }
-        .accessibilityElement(children: .combine)
+        EditorialHeroBanner(
+            systemImage: "wifi.exclamationmark",
+            title: server.name,
+            subtitle: server.baseURL,
+            subtitleLineLimit: 1
+        )
         .accessibilityIdentifier("offline.hero")
     }
 
@@ -73,13 +51,15 @@ struct OfflineRetryView: View {
                     HStack(spacing: 8) {
                         if session.isWorking {
                             ProgressView()
+                                .controlSize(.small)
                                 .tint(theme.onAccent)
                         }
                         Text(session.isWorking ? "Retrying…" : "Retry Connection")
-                            .frame(maxWidth: .infinity)
                     }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registry)
+                .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("offline.retryButton")
 
@@ -91,6 +71,7 @@ struct OfflineRetryView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registryOutline)
+                .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("offline.switchServerButton")
 
@@ -100,10 +81,11 @@ struct OfflineRetryView: View {
                         await session.signOut()
                     }
                 } label: {
-                    Text("Sign Out")
+                    Text(session.isWorking ? "Signing Out…" : "Sign Out")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryGhost)
+                .buttonStyle(.registryDestructive)
+                .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("offline.signOutButton")
             }

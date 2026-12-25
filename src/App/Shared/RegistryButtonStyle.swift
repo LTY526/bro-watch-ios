@@ -39,9 +39,10 @@ struct RegistryButtonStyle: ButtonStyle {
                     lineWidth: resolved == .outline ? theme.metrics.borderWidth : 0
                 )
             }
-            .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : theme.disabledOpacity)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 1)
             .frame(minWidth: RegistryMetrics.minimumHitSize, minHeight: RegistryMetrics.minimumHitSize)
             .contentShape(Rectangle())
+            .hoverEffect()
     }
 
     private var font: Font {
@@ -88,26 +89,47 @@ struct RegistryButtonStyle: ButtonStyle {
     }
 
     private func foregroundStyle(for variant: Variant, isDestructiveRole: Bool) -> AnyShapeStyle {
+        if !isEnabled {
+            switch variant {
+            case .primary, .destructive:
+                return AnyShapeStyle(Color.secondary)
+            case .outline, .secondary, .ghost:
+                return AnyShapeStyle(Color.secondary.opacity(0.75))
+            }
+        }
         switch variant {
-        case .primary: AnyShapeStyle(theme.onAccent)
-        case .destructive: AnyShapeStyle(Color.white)
+        case .primary: return AnyShapeStyle(theme.onAccent)
+        case .destructive: return AnyShapeStyle(Color.white)
         case .outline, .secondary, .ghost:
-            AnyShapeStyle(isDestructiveRole ? theme.negative : Color.primary)
+            return AnyShapeStyle(isDestructiveRole ? theme.negative : Color.primary)
         }
     }
 
     private func backgroundStyle(for variant: Variant, isPressed: Bool) -> AnyShapeStyle {
+        if !isEnabled {
+            switch variant {
+            case .primary, .destructive:
+                return AnyShapeStyle(Color.primary.opacity(0.10))
+            case .secondary:
+                return AnyShapeStyle(Color.primary.opacity(0.06))
+            case .outline, .ghost:
+                return AnyShapeStyle(Color.clear)
+            }
+        }
         switch variant {
-        case .primary: AnyShapeStyle(TintShapeStyle())
-        case .destructive: AnyShapeStyle(theme.negative)
-        case .secondary: AnyShapeStyle(theme.surface)
-        case .outline, .ghost: AnyShapeStyle(isPressed ? theme.surface : Color.clear)
+        case .primary: return AnyShapeStyle(TintShapeStyle())
+        case .destructive: return AnyShapeStyle(theme.negative)
+        case .secondary: return AnyShapeStyle(Color.primary.opacity(0.08))
+        case .outline, .ghost: return AnyShapeStyle(isPressed ? Color.primary.opacity(0.08) : Color.clear)
         }
     }
 
     private func borderStyle(for variant: Variant, isDestructiveRole: Bool) -> Color {
         guard variant == .outline else { return .clear }
-        return isDestructiveRole ? theme.negative : theme.border
+        if !isEnabled {
+            return Color.primary.opacity(0.12)
+        }
+        return isDestructiveRole ? theme.negative : Color.primary.opacity(0.16)
     }
 }
 
