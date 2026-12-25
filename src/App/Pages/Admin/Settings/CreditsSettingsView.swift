@@ -22,8 +22,9 @@ struct CreditsSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 if let errorMessage {
                     InlineStatusBanner(
                         message: errorMessage,
@@ -161,8 +162,20 @@ struct CreditsSettingsView: View {
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .id("credits.top")
         }
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: errorMessage) { _, next in
+            if next != nil {
+                withAnimation { proxy.scrollTo("credits.top", anchor: .top) }
+            }
+        }
+        .onChange(of: successMessage) { _, next in
+            if next != nil {
+                withAnimation { proxy.scrollTo("credits.top", anchor: .top) }
+            }
+        }
+        }
         .keyboardDoneToolbar()
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Request Credits")

@@ -45,10 +45,6 @@ struct JellyfinSettingsView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                    Color.clear
-                        .frame(height: 0)
-                        .id("jellyfin.top")
-
                     if let errorMessage {
                         InlineStatusBanner(
                             message: errorMessage,
@@ -83,6 +79,7 @@ struct JellyfinSettingsView: View {
                 }
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .id("jellyfin.top")
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: errorMessage) { _, next in

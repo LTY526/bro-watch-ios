@@ -28,8 +28,9 @@ struct StreamAddonSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 if let errorMessage {
                     InlineStatusBanner(
                         message: errorMessage,
@@ -145,8 +146,20 @@ struct StreamAddonSettingsView: View {
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .id("addon.top")
         }
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: errorMessage) { _, next in
+            if next != nil {
+                withAnimation { proxy.scrollTo("addon.top", anchor: .top) }
+            }
+        }
+        .onChange(of: successMessage) { _, next in
+            if next != nil {
+                withAnimation { proxy.scrollTo("addon.top", anchor: .top) }
+            }
+        }
+        }
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Stream Addon")
         .navigationBarTitleDisplayMode(.inline)

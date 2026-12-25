@@ -62,10 +62,6 @@ struct NotificationsSettingsView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                    Color.clear
-                        .frame(height: 0)
-                        .id("notifications.top")
-
                     if let errorMessage {
                         InlineStatusBanner(
                             message: errorMessage,
@@ -93,6 +89,7 @@ struct NotificationsSettingsView: View {
                 }
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .id("notifications.top")
             }
             .scrollDismissesKeyboard(.interactively)
             .refreshable {

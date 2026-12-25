@@ -393,6 +393,7 @@ struct RequestDetailView: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.registryOutline)
+                                .controlSize(.large)
                                 .disabled(store.isMutating)
                                 .accessibilityIdentifier("requests.detail.fulfillExternalButton")
                             }
@@ -406,6 +407,7 @@ struct RequestDetailView: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.registryOutline)
+                                .controlSize(.large)
                                 .disabled(store.isMutating)
                                 .accessibilityIdentifier("requests.detail.declineButton")
                             }

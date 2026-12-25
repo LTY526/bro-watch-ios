@@ -31,8 +31,9 @@ struct DownloaderSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 if let errorMessage {
                     InlineStatusBanner(
                         message: errorMessage,
@@ -116,8 +117,20 @@ struct DownloaderSettingsView: View {
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .id("downloader.top")
         }
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: errorMessage) { _, next in
+            if next != nil {
+                withAnimation { proxy.scrollTo("downloader.top", anchor: .top) }
+            }
+        }
+        .onChange(of: successMessage) { _, next in
+            if next != nil {
+                withAnimation { proxy.scrollTo("downloader.top", anchor: .top) }
+            }
+        }
+        }
         .keyboardDoneToolbar()
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Downloader")
