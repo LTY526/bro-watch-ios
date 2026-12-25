@@ -17,87 +17,6 @@ enum EditorialLayoutMetrics {
     }
 }
 
-@available(*, deprecated, message: "Use native NavigationStack + toolbar")
-struct EditorialSheetHeader: View {
-    @Environment(\.registryTheme) private var theme
-
-    let title: String
-    let confirmTitle: String
-    let confirmEnabled: Bool
-    let onCancel: () -> Void
-    let onConfirm: () -> Void
-
-    init(
-        title: String,
-        confirmTitle: String,
-        confirmEnabled: Bool = true,
-        onCancel: @escaping () -> Void,
-        onConfirm: @escaping () -> Void
-    ) {
-        self.title = title
-        self.confirmTitle = confirmTitle
-        self.confirmEnabled = confirmEnabled
-        self.onCancel = onCancel
-        self.onConfirm = onConfirm
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ZStack(alignment: .leading) {
-                confirmLabel
-                    .hidden()
-                    .accessibilityHidden(true)
-
-                Button(action: onCancel) {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 36, height: 36)
-                        .background(Color.watchCard, in: Circle())
-                        .overlay(Circle().stroke(Color.primary.opacity(0.08), lineWidth: 1))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Cancel")
-            }
-
-            Text(title)
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-
-            Button(action: onConfirm) {
-                confirmLabel
-            }
-            .buttonStyle(.plain)
-            .disabled(!confirmEnabled)
-        }
-    }
-
-    private var confirmLabel: some View {
-        Text(confirmTitle)
-            .font(.subheadline.weight(.bold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .foregroundStyle(confirmEnabled ? theme.onAccent : Color.secondary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .frame(minHeight: 36)
-            .background(Capsule().fill(confirmEnabled ? Color.watchAccent : Color.watchCard))
-            .overlay(
-                Capsule().stroke(
-                    confirmEnabled ? Color.watchAccent : Color.primary.opacity(0.08),
-                    lineWidth: 1
-                )
-            )
-            .contentShape(Capsule())
-    }
-}
-
 struct EditorialCardContainer<Content: View>: View {
     let title: String
     let trailing: String?
@@ -158,26 +77,32 @@ struct EditorialCardContainer<Content: View>: View {
 struct EditorialInsetSubCardModifier: ViewModifier {
     @Environment(\.registryTheme) private var theme
     let highlighted: Bool
+    let borderColor: Color?
 
     func body(content: Content) -> some View {
         let radius = EditorialLayoutMetrics.innerCornerRadius(for: theme.metrics.cardRadius)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let resolvedBorder: Color = if let borderColor {
+            borderColor
+        } else if highlighted {
+            Color.watchAccent
+        } else {
+            Color.primary.opacity(0.08)
+        }
+        let lineWidth: CGFloat = (borderColor != nil || highlighted) ? 1.5 : 1
 
         content
             .background(Color.watchPaper, in: shape)
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(
-                    highlighted ? Color.watchAccent : Color.primary.opacity(0.08),
-                    lineWidth: highlighted ? 1.5 : 1
-                )
+                shape.strokeBorder(resolvedBorder, lineWidth: lineWidth)
             }
     }
 }
 
 extension View {
-    func editorialInsetSubCard(highlighted: Bool = false) -> some View {
-        modifier(EditorialInsetSubCardModifier(highlighted: highlighted))
+    func editorialInsetSubCard(highlighted: Bool = false, borderColor: Color? = nil) -> some View {
+        modifier(EditorialInsetSubCardModifier(highlighted: highlighted, borderColor: borderColor))
     }
 
     func keyboardDoneToolbar(title: String = "Done") -> some View {
@@ -262,11 +187,10 @@ struct InlineStatusBanner: View {
         case .success: "checkmark.circle.fill"
         }
 
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: iconName)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(tintColor)
-                .padding(.top, 1)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -281,6 +205,7 @@ struct InlineStatusBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
 
             if let actionTitle, let onAction {
                 actionButton(title: actionTitle, action: onAction)
@@ -291,14 +216,16 @@ struct InlineStatusBanner: View {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: 28, minHeight: 28)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss")
             }
         }
-        .padding(12)
+        .padding(.leading, 12)
+        .padding(.trailing, (onDismiss != nil || actionTitle != nil) ? 4 : 12)
+        .padding(.vertical, 8)
         .background(tintColor.opacity(0.11), in: shape)
         .overlay {
             shape.strokeBorder(tintColor.opacity(0.28), lineWidth: 1)
@@ -311,8 +238,8 @@ struct InlineStatusBanner: View {
             Text(title)
                 .font(.caption.weight(.bold))
                 .foregroundStyle(Color.watchAccent)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -497,11 +424,21 @@ struct StatusPillBadge: View {
     let text: String
     let systemImage: String?
     let tint: Color
+    let filled: Bool
+    let filledForeground: Color?
 
-    init(_ text: String, systemImage: String? = nil, tint: Color) {
+    init(
+        _ text: String,
+        systemImage: String? = nil,
+        tint: Color,
+        filled: Bool = false,
+        filledForeground: Color? = nil
+    ) {
         self.text = text
         self.systemImage = systemImage
         self.tint = tint
+        self.filled = filled
+        self.filledForeground = filledForeground
     }
 
     var body: some View {
@@ -515,13 +452,19 @@ struct StatusPillBadge: View {
                 .font(.caption2.weight(.bold))
                 .lineLimit(1)
         }
-        .foregroundStyle(tint)
+        .foregroundStyle(filled ? (filledForeground ?? .white) : tint)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(tint.opacity(0.13), in: Capsule())
+        .background(
+            filled ? tint.opacity(0.92) : tint.opacity(0.13),
+            in: Capsule()
+        )
         .overlay {
             Capsule()
-                .strokeBorder(tint.opacity(0.28), lineWidth: 1)
+                .strokeBorder(
+                    filled ? tint.opacity(0.35) : tint.opacity(0.28),
+                    lineWidth: 1
+                )
         }
         .fixedSize()
     }
@@ -529,17 +472,20 @@ struct StatusPillBadge: View {
 
 struct EditorialFilterChip: View {
     let title: String
+    let systemImage: String?
     let count: Int?
     let isSelected: Bool
     let action: () -> Void
 
     init(
         title: String,
+        systemImage: String? = nil,
         count: Int? = nil,
         isSelected: Bool,
         action: @escaping () -> Void
     ) {
         self.title = title
+        self.systemImage = systemImage
         self.count = count
         self.isSelected = isSelected
         self.action = action
@@ -548,6 +494,12 @@ struct EditorialFilterChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.caption2.weight(.semibold))
+                        .accessibilityHidden(true)
+                }
+
                 Text(title)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)

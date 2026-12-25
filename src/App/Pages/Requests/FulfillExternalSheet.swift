@@ -28,29 +28,12 @@ struct FulfillExternalSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            EditorialSheetHeader(
-                title: "Fulfill Externally",
-                confirmTitle: isSubmitting ? "Saving…" : "Mark Fulfilled",
-                confirmEnabled: canSubmit,
-                onCancel: {
-                    store.resetIdempotency()
-                    store.clearIdempotencyConflictBanner()
-                    dismiss()
-                },
-                onConfirm: {
-                    Task { await submit() }
-                }
-            )
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-            .accessibilityIdentifier("requests.externalSheet.header")
-
+        NavigationStack {
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        errorBanner(errorMessage)
+                        InlineStatusBanner(message: errorMessage, style: .error)
+                            .accessibilityIdentifier("requests.externalSheet.errorBanner")
                     }
 
                     EditorialCardContainer(
@@ -86,17 +69,24 @@ struct FulfillExternalSheet: View {
                         title: "Fulfillment Details",
                         footer: "Optional note is shown to the requester."
                     ) {
-                        VStack(spacing: 12) {
-                            TextField("e.g. Added manually to Jellyfin", text: $noteText, axis: .vertical)
-                                .lineLimit(2...4)
-                                .padding(12)
-                                .editorialInsetSubCard()
-                                .accessibilityIdentifier("requests.externalSheet.noteField")
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Fulfillment Note (Optional)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("e.g. Added manually to Jellyfin", text: $noteText, axis: .vertical)
+                                    .font(.subheadline)
+                                    .lineLimit(2...4)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .editorialInsetSubCard()
+                                    .accessibilityIdentifier("requests.externalSheet.noteField")
+                            }
 
                             Toggle(isOn: $triggerJellyfinRefresh) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Trigger Jellyfin library refresh")
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(.subheadline.weight(.medium))
                                     Text("Scan libraries after marking items available.")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
@@ -108,7 +98,26 @@ struct FulfillExternalSheet: View {
                             .accessibilityIdentifier("requests.externalSheet.jellyfinToggle")
                         }
                     }
-
+                }
+                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle("Fulfill Externally")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        store.resetIdempotency()
+                        store.clearIdempotencyConflictBanner()
+                        dismiss()
+                    }
+                    .disabled(isSubmitting)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                EditorialStickyFooterBar {
                     Button {
                         Task { await submit() }
                     } label: {
@@ -116,20 +125,21 @@ struct FulfillExternalSheet: View {
                             if isSubmitting {
                                 ProgressView()
                                     .controlSize(.small)
+                                Text("Marking Fulfilled…")
+                            } else {
+                                Label("Mark Fulfilled", systemImage: "checkmark.seal.fill")
                             }
-                            Text(isSubmitting ? "Marking Fulfilled…" : "Mark Fulfilled")
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.registry)
+                    .controlSize(.large)
                     .disabled(!canSubmit)
                     .accessibilityIdentifier("requests.externalSheet.submitButton")
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.bottom, 28)
             }
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .tint(Color.watchAccent)
         .interactiveDismissDisabled(isSubmitting)
         .onDisappear {
             store.clearIdempotencyConflictBanner()
@@ -176,20 +186,6 @@ struct FulfillExternalSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("requests.externalSheet.item.\(item.id)")
-    }
-
-    private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .editorialInsetSubCard()
-        .accessibilityIdentifier("requests.externalSheet.errorBanner")
     }
 
     private func submit() async {

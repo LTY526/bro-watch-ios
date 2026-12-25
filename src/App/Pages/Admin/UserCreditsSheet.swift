@@ -43,25 +43,16 @@ struct UserCreditsSheet: View {
             ScrollView {
                 VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                     if let feedbackMessage {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.watchAccent)
-                            Text(feedbackMessage)
-                                .font(.caption.weight(.medium))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(12)
-                        .editorialInsetSubCard(highlighted: true)
+                        InlineStatusBanner(
+                            message: feedbackMessage,
+                            style: .success,
+                            onDismiss: { self.feedbackMessage = nil }
+                        )
                         .accessibilityIdentifier("admin.userCredits.feedbackBanner")
                     }
 
                     if let loadError {
-                        Text(loadError)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .editorialInsetSubCard()
+                        InlineStatusBanner(message: loadError, style: .error)
                     }
 
                     summaryCard
@@ -76,6 +67,7 @@ struct UserCreditsSheet: View {
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
             .refreshable {
                 await loadPage(1, replace: true)
@@ -83,22 +75,12 @@ struct UserCreditsSheet: View {
             .navigationTitle("\(targetUser.username) Credits")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        AppHaptics.selection()
-                        Task { await loadPage(1, replace: true) }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .disabled(isLoading)
-                    .accessibilityLabel("Refresh Credits")
-                    .accessibilityIdentifier("admin.userCredits.refreshButton")
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("admin.userCredits.doneButton")
                 }
             }
+            .keyboardDoneToolbar()
             .task {
                 if let initial = targetUser.credits {
                     summary = initial
@@ -109,6 +91,7 @@ struct UserCreditsSheet: View {
                 await loadPage(1, replace: true)
             }
         }
+        .tint(Color.watchAccent)
     }
 
     private var summaryCard: some View {
@@ -124,12 +107,7 @@ struct UserCreditsSheet: View {
                         Spacer()
 
                         if let override = summary.dailyAllowanceOverride {
-                            Text("Override: \(override)/day")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(Color.watchAccent)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.watchAccent.opacity(0.14), in: Capsule())
+                            StatusPillBadge("Override: \(override)/day", tint: Color.watchAccent)
                         }
                     }
 
@@ -169,9 +147,7 @@ struct UserCreditsSheet: View {
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 if let adjustError {
-                    Text(adjustError)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.red)
+                    InlineStatusBanner(message: adjustError, style: .error)
                 }
 
                 HStack(spacing: 8) {
@@ -193,11 +169,18 @@ struct UserCreditsSheet: View {
                     }
                 }
 
-                TextField("Delta (e.g. +5 or -2)", text: $adjustDeltaInput)
-                    .keyboardType(.numbersAndPunctuation)
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.userCredits.deltaField")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Credit Delta")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("Delta (e.g. +5 or -2)", text: $adjustDeltaInput)
+                        .font(.subheadline)
+                        .keyboardType(.numbersAndPunctuation)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("admin.userCredits.deltaField")
+                }
 
                 if let preview = adjustPreview {
                     Text("Resulting balance: \(currentBalance) → \(preview.nextBalance)")
@@ -205,10 +188,17 @@ struct UserCreditsSheet: View {
                         .foregroundStyle(Color.watchAccent)
                 }
 
-                TextField("Optional note (e.g. Weekend bonus)", text: $adjustNoteInput)
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.userCredits.noteField")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Note (Optional)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("Optional note (e.g. Weekend bonus)", text: $adjustNoteInput)
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("admin.userCredits.noteField")
+                }
 
                 Button {
                     Task { await submitAdjust() }
@@ -217,6 +207,7 @@ struct UserCreditsSheet: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registry)
+                .controlSize(.large)
                 .disabled(isSavingAdjust || adjustDeltaInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("admin.userCredits.applyAdjustButton")
             }
@@ -230,16 +221,21 @@ struct UserCreditsSheet: View {
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 if let overrideError {
-                    Text(overrideError)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.red)
+                    InlineStatusBanner(message: overrideError, style: .error)
                 }
 
-                TextField("0–1000 (blank = default)", text: $overrideInput)
-                    .keyboardType(.numberPad)
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.userCredits.overrideField")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Daily Allowance (0–1000)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("0–1000 (blank = default)", text: $overrideInput)
+                        .font(.subheadline)
+                        .keyboardType(.numberPad)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("admin.userCredits.overrideField")
+                }
 
                 HStack(spacing: 10) {
                     if summary?.dailyAllowanceOverride != nil {
@@ -251,6 +247,7 @@ struct UserCreditsSheet: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.registryOutline)
+                        .controlSize(.large)
                         .disabled(isSavingOverride)
                         .accessibilityIdentifier("admin.userCredits.clearOverrideButton")
                     }
@@ -262,6 +259,7 @@ struct UserCreditsSheet: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.registry)
+                    .controlSize(.large)
                     .disabled(isSavingOverride)
                     .accessibilityIdentifier("admin.userCredits.saveOverrideButton")
                 }
@@ -280,54 +278,19 @@ struct UserCreditsSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
             } else if entries.isEmpty {
-                Text("No credit ledger entries yet.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .editorialInsetSubCard()
+                EditorialEmptyStateCard(
+                    systemImage: "sparkles",
+                    title: "No Credit Activity Yet",
+                    subtitle: "Credit grants, daily refills, and request spends will appear here.",
+                    inSurface: false
+                )
             } else {
                 VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
                     ForEach(entries) { entry in
-                        HStack(alignment: .top, spacing: 10) {
-                            Text(CreditUtils.formatDelta(entry.delta))
-                                .font(.caption.weight(.bold))
-                                .monospacedDigit()
-                                .foregroundStyle(entry.delta >= 0 ? Color.green : Color.red)
-                                .frame(minWidth: 44, alignment: .leading)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(entry.reason.displayLabel)
-                                        .font(.caption.weight(.semibold))
-                                    if let requestId = entry.requestId {
-                                        Text("Request #\(requestId)")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(Color.watchAccent)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Color.watchAccent.opacity(0.12), in: Capsule())
-                                    }
-                                }
-                                if let note = entry.note, !note.isEmpty {
-                                    Text(note)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                HStack(spacing: 6) {
-                                    Text("Balance: \(entry.balanceAfter)")
-                                    if entry.reason == .adminAdjust, let actor = entry.actorUsername, !actor.isEmpty {
-                                        Text("· by \(actor)")
-                                    }
-                                    Text("· \(CreditUtils.formatLedgerTimestamp(epochMs: entry.createdAt, serverTimezone: summary?.serverTimezone))")
-                                }
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(10)
-                        .editorialInsetSubCard()
+                        CreditLedgerRow(
+                            entry: entry,
+                            serverTimezone: summary?.serverTimezone
+                        )
                     }
 
                     if let pagination, pagination.page < pagination.totalPages {

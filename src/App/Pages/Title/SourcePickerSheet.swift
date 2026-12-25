@@ -79,6 +79,7 @@ struct SourcePickerSheet: View {
     @State private var lastSubmitWasBatch: Bool = false
     @State private var triggerJellyfinRefresh: Bool = false
     @State private var fulfillIdempotencyTracker = FulfillDownloadIdempotencyTracker()
+    @FocusState private var isSearchFocused: Bool
 
     init(
         server: ServerProfile,
@@ -268,6 +269,7 @@ struct SourcePickerSheet: View {
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
                 .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
             .navigationTitle(step == .review ? "Batch Season Review" : "Source Picker")
             .navigationBarTitleDisplayMode(.inline)
@@ -276,33 +278,26 @@ struct SourcePickerSheet: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .disabled(isSubmitting)
+                    .disabled(isSubmitting || isMatchingBatch)
                 }
 
-                ToolbarItem(placement: .confirmationAction) {
-                    if step == .anchor {
-                        if isMultiEpisode {
-                            Button(isMatchingBatch ? "Matching…" : "Match (\(currentSeasonEpisodes.count))") {
-                                Task { await matchCurrentSeason() }
-                            }
-                            .fontWeight(.semibold)
-                            .disabled(!canProceedAnchor || isMatchingBatch || isSubmitting)
-                            .accessibilityIdentifier("sourcePicker.matchBatchButton")
-                        } else {
-                            Button(isSubmitting ? "Queueing…" : (context.requestId != nil ? "Fulfill" : "Download")) {
-                                Task { await submitSingle() }
-                            }
-                            .fontWeight(.semibold)
-                            .disabled(!canSubmitSingle || isSubmitting)
-                            .accessibilityIdentifier("sourcePicker.submitButton")
+                if step == .review {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            AppHaptics.selection()
+                            step = .anchor
+                        } label: {
+                            Label("Anchor", systemImage: "chevron.left")
                         }
-                    } else {
-                        Button(isSubmitting ? "Applying…" : (context.requestId != nil ? "Apply" : "Queue (\(batchDownloadCount))")) {
-                            Task { await submitBatch() }
+                        .disabled(isSubmitting)
+                    }
+                } else if isMultiEpisode && !batchRowsBySeason.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Review Table") {
+                            AppHaptics.selection()
+                            step = .review
                         }
-                        .fontWeight(.semibold)
-                        .disabled(!canSubmitBatch || isSubmitting)
-                        .accessibilityIdentifier("sourcePicker.submitButton")
+                        .disabled(isSubmitting)
                     }
                 }
             }
@@ -370,6 +365,8 @@ struct SourcePickerSheet: View {
                 await initializeForContext()
             }
         }
+        .tint(Color.watchAccent)
+        .interactiveDismissDisabled(isSubmitting || isMatchingBatch)
     }
 
     private var currentAnchorSelection: BatchEpisodeSelection? {
@@ -435,24 +432,13 @@ struct SourcePickerSheet: View {
                     let matchedCount = (batchRowsBySeason[group.season] ?? [])
                         .filter { $0.action == .download && $0.selectedStream != nil }
                         .count
-                    Button {
+                    EditorialFilterChip(
+                        title: "\(group.season == 0 ? "Season 00" : "Season \(group.season)") (\(matchedCount)/\(group.episodes.count))",
+                        isSelected: isSelected
+                    ) {
                         AppHaptics.selection()
                         switchSeason(to: group.season)
-                    } label: {
-                        Text("\(group.season == 0 ? "Season 00" : "Season \(group.season)") (\(matchedCount)/\(group.episodes.count))")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isSelected ? Color.watchOnAccent : .primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(isSelected ? Color.watchAccent : Color.watchCard, in: Capsule())
-                            .overlay {
-                                Capsule().strokeBorder(
-                                    isSelected ? Color.watchAccent : Color.primary.opacity(0.08),
-                                    lineWidth: 1
-                                )
-                            }
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -463,18 +449,24 @@ struct SourcePickerSheet: View {
     @ViewBuilder
     private var anchorStepContent: some View {
         if isMultiEpisode && currentSeasonEpisodes.count > 1 {
+            let currentEpNumber = currentAnchorEpisode ?? currentSeasonEpisodes.first?.episode ?? 1
+            let selectedAnchor = currentSeasonEpisodes.first(where: { $0.episode == currentEpNumber })
+            let anchorLabel = selectedAnchor.map {
+                "\(WatchFormatting.episodeCode(season: $0.season, episode: $0.episode))\($0.episodeTitle.map { " — \($0)" } ?? "")"
+            } ?? "Episode \(currentEpNumber)"
+
             EditorialCardContainer(title: "Anchor Episode") {
-                HStack {
-                    Text("Pick stream for anchor:")
-                        .font(.caption)
+                HStack(spacing: 10) {
+                    Text("Pick stream for anchor")
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
-                    Spacer()
-                    Picker(
-                        "Anchor Episode",
-                        selection: Binding(
-                            get: { currentAnchorEpisode ?? currentSeasonEpisodes.first?.episode ?? 1 },
-                            set: { newEp in
-                                anchorEpisodeBySeason[activeSeason] = newEp
+                    Spacer(minLength: 8)
+                    Menu {
+                        ForEach(currentSeasonEpisodes) { ep in
+                            let label = "\(WatchFormatting.episodeCode(season: ep.season, episode: ep.episode))\(ep.episodeTitle.map { " — \($0)" } ?? "")"
+                            Button {
+                                AppHaptics.selection()
+                                anchorEpisodeBySeason[activeSeason] = ep.episode
                                 streamVisibleLimit = SourcePickerUtils.streamBatchSize
                                 selectedStreamID = nil
                                 allowUncached = false
@@ -482,16 +474,17 @@ struct SourcePickerSheet: View {
                                     await loadAnchorStreams()
                                     await refreshPathPreview()
                                 }
+                            } label: {
+                                if ep.episode == currentEpNumber {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
                             }
-                        )
-                    ) {
-                        ForEach(currentSeasonEpisodes) { ep in
-                            Text("\(WatchFormatting.episodeCode(season: ep.season, episode: ep.episode))\(ep.episodeTitle.map { " — \($0)" } ?? "")")
-                                .tag(ep.episode)
                         }
+                    } label: {
+                        styledMenuPillLabel(title: anchorLabel)
                     }
-                    .pickerStyle(.menu)
-                    .tint(Color.watchAccent)
                 }
             }
         }
@@ -569,7 +562,6 @@ struct SourcePickerSheet: View {
                                 )
                             } label: {
                                 Text("Show more streams (\(remainingStreamsCount) remaining)")
-                                    .font(.caption.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.registryOutline)
@@ -594,97 +586,119 @@ struct SourcePickerSheet: View {
 
     private var filterControlsCard: some View {
         EditorialCardContainer(title: "Filter & Sort") {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.caption)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+
                     TextField("Search release, group, codec, language…", text: $searchQuery)
+                        .font(.subheadline)
+                        .focused($isSearchFocused)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .font(.subheadline)
+                        .submitLabel(.search)
                         .accessibilityIdentifier("sourcePicker.searchField")
                         .onChange(of: searchQuery) { _, _ in
                             streamVisibleLimit = SourcePickerUtils.streamBatchSize
                         }
+
                     if !searchQuery.isEmpty {
                         Button {
+                            AppHaptics.selection()
                             searchQuery = ""
                             streamVisibleLimit = SourcePickerUtils.streamBatchSize
                         } label: {
                             Image(systemName: "xmark.circle.fill")
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
+                                .frame(minWidth: 32, minHeight: 32)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .editorialInsetSubCard(highlighted: isSearchFocused)
 
-                HStack(spacing: 12) {
+                VStack(spacing: 0) {
                     Toggle("Cached only", isOn: $cachedOnly)
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .tint(Color.watchAccent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .accessibilityIdentifier("sourcePicker.cachedOnlyToggle")
                         .onChange(of: cachedOnly) { _, _ in
                             streamVisibleLimit = SourcePickerUtils.streamBatchSize
                         }
 
+                    Divider()
+                        .padding(.horizontal, 12)
+
                     Toggle("Playable only", isOn: $playableOnly)
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .tint(Color.watchAccent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .accessibilityIdentifier("sourcePicker.playableOnlyToggle")
                         .onChange(of: playableOnly) { _, _ in
                             streamVisibleLimit = SourcePickerUtils.streamBatchSize
                         }
                 }
+                .editorialInsetSubCard()
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         ForEach(SourcePickerUtils.resolutionChoices, id: \.self) { res in
-                            let isSelected = resFilter == res
-                            Button {
+                            EditorialFilterChip(
+                                title: res == "all" ? "All Res" : res,
+                                isSelected: resFilter == res
+                            ) {
                                 AppHaptics.selection()
                                 resFilter = res
                                 streamVisibleLimit = SourcePickerUtils.streamBatchSize
-                            } label: {
-                                Text(res == "all" ? "All Res" : res)
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(isSelected ? Color.watchOnAccent : .primary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(isSelected ? Color.watchAccent : Color.watchPaper, in: Capsule())
                             }
-                            .buttonStyle(.plain)
                             .accessibilityIdentifier("sourcePicker.res.\(res)")
                         }
                     }
+                    .padding(.vertical, 2)
                 }
 
-                HStack {
-                    Picker("Sort", selection: $sortOrder) {
+                HStack(spacing: 10) {
+                    Menu {
                         ForEach(StreamSortOrder.allCases) { order in
-                            Text(order.displayLabel).tag(order)
+                            Button {
+                                AppHaptics.selection()
+                                sortOrder = order
+                                streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                            } label: {
+                                if sortOrder == order {
+                                    Label(order.displayLabel, systemImage: "checkmark")
+                                } else {
+                                    Text(order.displayLabel)
+                                }
+                            }
                         }
-                    }
-                    .pickerStyle(.menu)
-                    .tint(Color.watchAccent)
-                    .onChange(of: sortOrder) { _, _ in
-                        streamVisibleLimit = SourcePickerUtils.streamBatchSize
+                    } label: {
+                        styledMenuPillLabel(
+                            title: sortOrder.displayLabel,
+                            leadingSystemImage: "arrow.up.arrow.down"
+                        )
                     }
 
-                    Spacer()
+                    Spacer(minLength: 8)
 
                     Button {
                         AppHaptics.selection()
                         Task { await loadAnchorStreams() }
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.watchAccent)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.registryOutline)
+                    .controlSize(.small)
                     .disabled(isLoadingStreams)
                 }
             }
@@ -777,7 +791,11 @@ struct SourcePickerSheet: View {
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                }
             }
         }
         .padding(11)
@@ -820,13 +838,22 @@ struct SourcePickerSheet: View {
 
                 if context.requestId != nil {
                     VStack(alignment: .leading, spacing: 8) {
+                        Text("Fulfillment Note or Rejection Reason")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
                         TextField(
                             "Optional fulfillment note or rejection reason…",
                             text: $fallbackReason
                         )
-                        .font(.caption)
-                        .padding(10)
-                        .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        }
                         .accessibilityIdentifier("sourcePicker.fallbackReasonField")
 
                         HStack(spacing: 8) {
@@ -834,7 +861,6 @@ struct SourcePickerSheet: View {
                                 Task { await applyZeroSourceExternal() }
                             } label: {
                                 Text("Mark Fulfilled Externally")
-                                    .font(.caption.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.registryOutline)
@@ -846,7 +872,6 @@ struct SourcePickerSheet: View {
                                 Task { await applyZeroSourceReject() }
                             } label: {
                                 Text("Reject with Reason")
-                                    .font(.caption.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.registryDestructive)
@@ -888,6 +913,7 @@ struct SourcePickerSheet: View {
         if context.requestId != nil && batchExternalCount > 0 {
             EditorialCardContainer(title: "Jellyfin Library Refresh") {
                 Toggle("Trigger Jellyfin refresh for external items", isOn: $triggerJellyfinRefresh)
+                    .font(.subheadline.weight(.medium))
                     .tint(Color.watchAccent)
             }
         }
@@ -949,7 +975,6 @@ struct SourcePickerSheet: View {
                         }
                     } label: {
                         Label("Swap Stream (\(row.alternatives.count))", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.registryOutline)
                     .controlSize(.small)
@@ -964,7 +989,6 @@ struct SourcePickerSheet: View {
                             .controlSize(.small)
                     } else {
                         Label("Fetch", systemImage: "magnifyingglass")
-                            .font(.caption.weight(.semibold))
                     }
                 }
                 .buttonStyle(.registryOutline)
@@ -978,29 +1002,30 @@ struct SourcePickerSheet: View {
                     for: row,
                     isRequestFulfillment: isRequestMode
                 )
-                Picker(
-                    "Disposition",
-                    selection: Binding(
-                        get: {
-                            allowedActions.contains(row.action) ? row.action : .pending
-                        },
-                        set: { nextAction in
-                            guard allowedActions.contains(nextAction) else { return }
+                let activeAction = allowedActions.contains(row.action) ? row.action : .pending
+                Menu {
+                    ForEach(allowedActions, id: \.self) { action in
+                        let label = SourcePickerUtils.dispositionLabel(for: action, isRequestFulfillment: isRequestMode)
+                        Button {
+                            AppHaptics.selection()
                             mutateRow(season: row.season, episode: row.episode) { current in
                                 var copy = current
-                                copy.action = nextAction
+                                copy.action = action
                                 return copy
                             }
+                        } label: {
+                            if action == activeAction {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
                         }
-                    )
-                ) {
-                    ForEach(allowedActions, id: \.self) { action in
-                        Text(SourcePickerUtils.dispositionLabel(for: action, isRequestFulfillment: isRequestMode))
-                            .tag(action)
                     }
+                } label: {
+                    styledMenuPillLabel(
+                        title: SourcePickerUtils.dispositionLabel(for: activeAction, isRequestFulfillment: isRequestMode)
+                    )
                 }
-                .pickerStyle(.menu)
-                .tint(Color.watchAccent)
                 .accessibilityIdentifier("sourcePicker.disposition.\(row.season).\(row.episode)")
             }
 
@@ -1018,9 +1043,14 @@ struct SourcePickerSheet: View {
                         }
                     )
                 )
-                .font(.caption)
-                .padding(8)
-                .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .font(.subheadline)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                }
             }
 
             if context.requestId != nil && row.action == .decline {
@@ -1037,9 +1067,14 @@ struct SourcePickerSheet: View {
                         }
                     )
                 )
-                .font(.caption)
-                .padding(8)
-                .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .font(.subheadline)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                }
             }
         }
         .padding(11)
@@ -1056,7 +1091,7 @@ struct SourcePickerSheet: View {
                 "I understand this stream is uncached and may fail or stall in aria2",
                 isOn: $allowUncached
             )
-            .font(.caption.weight(.medium))
+            .font(.subheadline.weight(.medium))
             .tint(.orange)
             .accessibilityIdentifier("sourcePicker.allowUncachedToggle")
         }
@@ -1070,26 +1105,21 @@ struct SourcePickerSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 if !rootPresets.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             ForEach(rootPresets) { preset in
-                                let isSelected = destinationDir == preset.containerPath
-                                Button {
+                                EditorialFilterChip(
+                                    title: preset.label,
+                                    isSelected: destinationDir == preset.containerPath
+                                ) {
                                     AppHaptics.selection()
                                     destinationDir = preset.containerPath
                                     collisionPolicy = .error
                                     submitError = nil
                                     Task { await refreshPathPreview() }
-                                } label: {
-                                    Text(preset.label)
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(isSelected ? Color.watchOnAccent : .primary)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(isSelected ? Color.watchAccent : Color.watchPaper, in: Capsule())
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
+                        .padding(.vertical, 2)
                     }
                 }
 
@@ -1114,7 +1144,6 @@ struct SourcePickerSheet: View {
                         showingFolderBrowser = true
                     } label: {
                         Label("Browse", systemImage: "folder.fill")
-                            .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.registryOutline)
                     .controlSize(.small)
@@ -1123,7 +1152,7 @@ struct SourcePickerSheet: View {
                 .padding(10)
                 .editorialInsetSubCard()
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(spacing: 0) {
                     Toggle(
                         "Jellyfin Naming",
                         isOn: Binding(
@@ -1136,11 +1165,16 @@ struct SourcePickerSheet: View {
                             }
                         )
                     )
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
                     .tint(Color.watchAccent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
                     .accessibilityIdentifier("sourcePicker.jellyfinNamingToggle")
 
                     if context.mediaType == .series {
+                        Divider()
+                            .padding(.horizontal, 12)
+
                         Toggle(
                             "Smart Naming (Match existing)",
                             isOn: Binding(
@@ -1153,12 +1187,13 @@ struct SourcePickerSheet: View {
                                 }
                             )
                         )
-                        .font(.caption.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .tint(Color.watchAccent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                         .accessibilityIdentifier("sourcePicker.smartNamingToggle")
                     }
                 }
-                .padding(10)
                 .editorialInsetSubCard()
 
                 if isLoadingPreview {
@@ -1253,71 +1288,71 @@ struct SourcePickerSheet: View {
     }
 
     private var bottomActionBar: some View {
-        HStack(spacing: 10) {
-            if step == .review {
-                Button {
-                    step = .anchor
-                } label: {
-                    Label("Anchor", systemImage: "chevron.left")
-                }
-                .buttonStyle(.registryOutline)
-                .disabled(isSubmitting)
-            } else if isMultiEpisode && !batchRowsBySeason.isEmpty {
-                Button("Review Table") {
-                    step = .review
-                }
-                .buttonStyle(.registryOutline)
-                .disabled(isSubmitting)
-            }
-
-            Spacer()
-
+        EditorialStickyFooterBar {
             if step == .anchor {
                 if isMultiEpisode {
                     Button {
                         Task { await matchCurrentSeason() }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             if isMatchingBatch {
-                                ProgressView().controlSize(.small)
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Matching…")
+                            } else {
+                                Label("Match \(currentSeasonEpisodes.count) Episodes", systemImage: "wand.and.stars")
                             }
-                            Text(isMatchingBatch ? "Matching…" : "Match \(currentSeasonEpisodes.count) Episodes")
                         }
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.registry)
+                    .controlSize(.large)
                     .disabled(!canProceedAnchor || isMatchingBatch || isSubmitting)
+                    .accessibilityIdentifier("sourcePicker.matchBatchButton")
                 } else {
                     Button {
                         Task { await submitSingle() }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             if isSubmitting {
-                                ProgressView().controlSize(.small)
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Queueing…")
+                            } else {
+                                Label(
+                                    context.requestId != nil ? "Fulfill & Queue" : "Queue Download",
+                                    systemImage: "arrow.down.circle.fill"
+                                )
                             }
-                            Text(isSubmitting ? "Queueing…" : (context.requestId != nil ? "Fulfill & Queue" : "Queue Download"))
                         }
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.registry)
+                    .controlSize(.large)
                     .disabled(!canSubmitSingle || isSubmitting)
+                    .accessibilityIdentifier("sourcePicker.submitButton")
                 }
             } else {
                 Button {
                     Task { await submitBatch() }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         if isSubmitting {
-                            ProgressView().controlSize(.small)
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Applying…")
+                        } else {
+                            Label(batchApplyLabel, systemImage: "checkmark.circle.fill")
                         }
-                        Text(isSubmitting ? "Applying…" : batchApplyLabel)
                     }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.registry)
+                .controlSize(.large)
                 .disabled(!canSubmitBatch || isSubmitting)
+                .accessibilityIdentifier("sourcePicker.submitButton")
             }
         }
-        .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
     }
 
     private var batchApplyLabel: String {
@@ -1329,13 +1364,29 @@ struct SourcePickerSheet: View {
 
     // MARK: - Helpers & Badges
 
+    private func styledMenuPillLabel(title: String, leadingSystemImage: String? = nil) -> some View {
+        HStack(spacing: 6) {
+            if let leadingSystemImage {
+                Image(systemName: leadingSystemImage)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+                .lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .frame(minHeight: 32)
+        .editorialInsetSubCard()
+    }
+
     private func streamBadge(_ text: String, tint: Color) -> some View {
-        Text(text)
-            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 2.5)
-            .background(tint.opacity(0.14), in: Capsule())
+        StatusPillBadge(text, tint: tint)
     }
 
     private func cacheStatusTint(_ status: CacheStatus) -> Color {
@@ -1356,17 +1407,8 @@ struct SourcePickerSheet: View {
     }
 
     private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.red)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityIdentifier("sourcePicker.errorBanner")
+        InlineStatusBanner(message: message, style: .error)
+            .accessibilityIdentifier("sourcePicker.errorBanner")
     }
 
     // MARK: - Async Operations

@@ -112,9 +112,9 @@ struct CatalogCustomizeSheet: View {
             List {
                 if let saveError {
                     Section {
-                        Text(saveError)
-                            .font(.caption)
-                            .foregroundStyle(.red)
+                        InlineStatusBanner(message: saveError, style: .error)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
                     }
                 }
 
@@ -137,6 +137,7 @@ struct CatalogCustomizeSheet: View {
                 } footer: {
                     Text("Toggle shelves on or off, drag to reorder, or remove custom shelves (at least 1 shelf required).")
                 }
+                .listRowBackground(Color.watchCard)
 
                 Section {
                     if isLoadingManifest {
@@ -238,6 +239,7 @@ struct CatalogCustomizeSheet: View {
                         }
                     }
                 }
+                .listRowBackground(Color.watchCard)
 
                 Section {
                     Button(role: .destructive) {
@@ -257,8 +259,10 @@ struct CatalogCustomizeSheet: View {
                     .disabled(isSaving || isResetting)
                     .accessibilityIdentifier("customize.resetButton")
                 }
+                .listRowBackground(Color.watchCard)
             }
             .environment(\.editMode, .constant(.active))
+            .scrollDismissesKeyboard(.interactively)
             .scrollContentBackground(.hidden)
             .background(Color.watchPaper.ignoresSafeArea())
             .navigationTitle("Customize Discover")
@@ -279,7 +283,6 @@ struct CatalogCustomizeSheet: View {
                             ProgressView()
                         } else {
                             Text("Save")
-                                .fontWeight(.semibold)
                         }
                     }
                     .disabled(!isDirty || shelves.isEmpty || isBusy)
@@ -317,13 +320,15 @@ struct CatalogCustomizeSheet: View {
                 addError = nil
             }
         }
+        .tint(Color.watchAccent)
         .accessibilityIdentifier("customize.sheet")
     }
 
     private func shelfRow(shelf: UserCatalogShelf, index: Int) -> some View {
-        HStack(spacing: 10) {
+        let title = CatalogShelfUtils.resolveShelfTitle(shelf)
+        return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(CatalogShelfUtils.resolveShelfTitle(shelf))
+                Text(title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(shelf.enabled ? .primary : .secondary)
                     .lineLimit(1)
@@ -336,36 +341,6 @@ struct CatalogCustomizeSheet: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 4) {
-                Button {
-                    AppHaptics.selection()
-                    shelves = CatalogShelfUtils.reorderShelf(shelves, fromIndex: index, toIndex: index - 1)
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(!isBusy && index > 0 ? Color.watchAccent : Color.secondary.opacity(0.4))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .disabled(isBusy || index == 0)
-                .accessibilityLabel("Move \(CatalogShelfUtils.resolveShelfTitle(shelf)) up")
-                .accessibilityIdentifier("customize.moveUp.\(shelf.id)")
-
-                Button {
-                    AppHaptics.selection()
-                    shelves = CatalogShelfUtils.reorderShelf(shelves, fromIndex: index, toIndex: index + 1)
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(!isBusy && index < shelves.count - 1 ? Color.watchAccent : Color.secondary.opacity(0.4))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .disabled(isBusy || index >= shelves.count - 1)
-                .accessibilityLabel("Move \(CatalogShelfUtils.resolveShelfTitle(shelf)) down")
-                .accessibilityIdentifier("customize.moveDown.\(shelf.id)")
-            }
-
             Toggle("", isOn: Binding(
                 get: { shelf.enabled },
                 set: { next in
@@ -376,7 +351,7 @@ struct CatalogCustomizeSheet: View {
             .labelsHidden()
             .tint(Color.watchAccent)
             .disabled(isBusy)
-            .accessibilityLabel("Enable \(CatalogShelfUtils.resolveShelfTitle(shelf))")
+            .accessibilityLabel("Enable \(title)")
             .accessibilityIdentifier("customize.toggle.\(shelf.id)")
 
             if shelves.count > CatalogShelfUtils.minShelves {
@@ -387,12 +362,24 @@ struct CatalogCustomizeSheet: View {
                     Image(systemName: "trash")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(isBusy ? Color.secondary : Color.red)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isBusy)
-                .accessibilityLabel("Remove \(CatalogShelfUtils.resolveShelfTitle(shelf))")
+                .accessibilityLabel("Remove \(title)")
                 .accessibilityIdentifier("customize.remove.\(shelf.id)")
             }
+        }
+        .accessibilityAction(named: "Move Up") {
+            guard !isBusy, index > 0 else { return }
+            AppHaptics.selection()
+            shelves = CatalogShelfUtils.reorderShelf(shelves, fromIndex: index, toIndex: index - 1)
+        }
+        .accessibilityAction(named: "Move Down") {
+            guard !isBusy, index < shelves.count - 1 else { return }
+            AppHaptics.selection()
+            shelves = CatalogShelfUtils.reorderShelf(shelves, fromIndex: index, toIndex: index + 1)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("customize.row.\(shelf.id)")

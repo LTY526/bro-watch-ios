@@ -54,16 +54,8 @@ struct ServerSettingsView: View {
         ScrollView {
             VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 if let loadError = store.loadError {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(loadError)
-                            .font(.caption.weight(.medium))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(12)
-                    .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.settings.errorBanner")
+                    InlineStatusBanner(message: loadError, style: .error)
+                        .accessibilityIdentifier("admin.settings.errorBanner")
                 }
 
                 if store.isLoading && store.settings == nil {
@@ -160,19 +152,7 @@ struct ServerSettingsView: View {
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Server Settings")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await reload() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .disabled(store.isLoading)
-                .accessibilityLabel("Reload settings")
-                .accessibilityIdentifier("admin.settings.reloadButton")
-            }
-        }
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await reload()
         }
@@ -191,8 +171,8 @@ struct ServerSettingsView: View {
             Image(systemName: icon)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.watchAccent)
-                .frame(width: 30, height: 30)
-                .background(Color.watchAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(width: 32, height: 32)
+                .background(Color.watchAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -200,12 +180,7 @@ struct ServerSettingsView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                     if let badge {
-                        Text(badge)
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(Color.watchAccent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.watchAccent.opacity(0.12), in: Capsule())
+                        StatusPillBadge(badge, tint: Color.watchAccent)
                     }
                 }
                 Text(subtitle)
@@ -217,8 +192,8 @@ struct ServerSettingsView: View {
             Spacer(minLength: 8)
 
             Image(systemName: "chevron.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
         .padding(12)
         .editorialInsetSubCard()

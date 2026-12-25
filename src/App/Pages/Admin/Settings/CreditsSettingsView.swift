@@ -22,13 +22,22 @@ struct CreditsSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 if let errorMessage {
-                    statusBanner(message: errorMessage, isError: true)
+                    InlineStatusBanner(
+                        message: errorMessage,
+                        style: .error,
+                        onDismiss: { self.errorMessage = nil }
+                    )
                 }
                 if let successMessage {
-                    statusBanner(message: successMessage, isError: false)
+                    InlineStatusBanner(
+                        message: successMessage,
+                        style: .success,
+                        onDismiss: { self.successMessage = nil }
+                    )
                 }
 
                 EditorialCardContainer(
@@ -37,6 +46,7 @@ struct CreditsSettingsView: View {
                 ) {
                     VStack(spacing: 12) {
                         Toggle("Enable Request Credits", isOn: $creditsEnabled)
+                            .font(.subheadline.weight(.medium))
                             .tint(Color.watchAccent)
                             .padding(12)
                             .editorialInsetSubCard()
@@ -49,6 +59,7 @@ struct CreditsSettingsView: View {
                                     .foregroundStyle(.secondary)
                                 Spacer()
                                 TextField("5", text: $defaultDailyCreditsInput)
+                                    .font(.subheadline)
                                     .keyboardType(.numberPad)
                                     .multilineTextAlignment(.trailing)
                                     .monospacedDigit()
@@ -56,6 +67,10 @@ struct CreditsSettingsView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
                                     .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                    }
                                     .accessibilityIdentifier("admin.settings.credits.dailyField")
                                     .onChange(of: defaultDailyCreditsInput) { _, newValue in
                                         errorMessage = nil
@@ -90,79 +105,106 @@ struct CreditsSettingsView: View {
                 EditorialCardContainer(
                     title: "Server Timezone",
                     trailing: timezoneIsValid ? "Valid IANA" : "Invalid",
+                    trailingColor: timezoneIsValid ? Color.watchAccent : .red,
                     footer: "Used for daily credit refills and daily notification digests. Offset strings like GMT+8 are not allowed."
                 ) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Picker("Common Timezones", selection: Binding(
-                            get: { CommonIANATimezones.all.contains(serverTimezone) ? serverTimezone : "" },
-                            set: { selected in
-                                if !selected.isEmpty {
-                                    serverTimezone = selected
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Common Timezones")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Picker("Common Timezones", selection: Binding(
+                                get: { CommonIANATimezones.all.contains(serverTimezone) ? serverTimezone : "" },
+                                set: { selected in
+                                    if !selected.isEmpty {
+                                        serverTimezone = selected
+                                    }
+                                }
+                            )) {
+                                Text("Custom…").tag("")
+                                ForEach(CommonIANATimezones.all, id: \.self) { tz in
+                                    Text(tz).tag(tz)
                                 }
                             }
-                        )) {
-                            Text("Custom…").tag("")
-                            ForEach(CommonIANATimezones.all, id: \.self) { tz in
-                                Text(tz).tag(tz)
-                            }
+                            .pickerStyle(.menu)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .editorialInsetSubCard()
                         }
-                        .pickerStyle(.menu)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .editorialInsetSubCard()
 
-                        TextField("IANA Timezone (e.g. Asia/Singapore)", text: $serverTimezone)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(12)
-                            .editorialInsetSubCard(highlighted: !timezoneIsValid)
-                            .accessibilityIdentifier("admin.settings.credits.timezoneField")
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("IANA Timezone")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("IANA Timezone (e.g. Asia/Singapore)", text: $serverTimezone)
+                                .font(.subheadline)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .editorialInsetSubCard(borderColor: timezoneIsValid ? nil : .red)
+                                .accessibilityIdentifier("admin.settings.credits.timezoneField")
+                        }
 
                         Button {
                             AppHaptics.selection()
                             serverTimezone = SettingsPayloadBuilder.detectDeviceTimeZone()
                         } label: {
                             Label("Use Device Timezone (\(SettingsPayloadBuilder.detectDeviceTimeZone()))", systemImage: "globe")
-                                .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.registryOutline)
+                        .controlSize(.small)
                         .accessibilityIdentifier("admin.settings.credits.deviceTimezoneButton")
                     }
                 }
-
-                Button {
-                    Task { await save() }
-                } label: {
-                    Text(isSaving ? "Saving…" : "Save Request Credit Settings")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.registry)
-                .disabled(isSaving || !timezoneIsValid)
-                .accessibilityIdentifier("admin.settings.credits.saveButton")
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .id("credits.top")
         }
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: errorMessage) { _, next in
+            if next != nil {
+                withAnimation { proxy.scrollTo("credits.top", anchor: .top) }
+            }
+        }
+        .onChange(of: successMessage) { _, next in
+            if next != nil {
+                withAnimation { proxy.scrollTo("credits.top", anchor: .top) }
+            }
+        }
+        }
+        .keyboardDoneToolbar()
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Request Credits")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            EditorialStickyFooterBar {
+                Button {
+                    Task { await save() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isSaving {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Saving…")
+                        } else {
+                            Label("Save Request Credit Settings", systemImage: "checkmark.circle.fill")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.registry)
+                .controlSize(.large)
+                .disabled(isSaving || !timezoneIsValid)
+                .accessibilityIdentifier("admin.settings.credits.saveButton")
+            }
+        }
         .onAppear {
             hydrateIfNeeded()
         }
-    }
-
-    private func statusBanner(message: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? .red : Color.watchAccent)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: !isError)
     }
 
     private func hydrateIfNeeded() {

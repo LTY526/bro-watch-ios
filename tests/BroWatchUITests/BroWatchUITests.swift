@@ -352,9 +352,9 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(saveCustomizeButton.waitForExistence(timeout: 5))
         XCTAssertFalse(saveCustomizeButton.isEnabled, "Save must be disabled when no shelf edits have been made")
 
-        let moveDownButton = app.buttons["customize.moveDown.default-movie-top"]
-        XCTAssertTrue(moveDownButton.waitForExistence(timeout: 5))
-        moveDownButton.tap()
+        let seriesToggle = app.switches["customize.toggle.default-series-top"]
+        XCTAssertTrue(seriesToggle.waitForExistence(timeout: 5))
+        seriesToggle.switches.firstMatch.exists ? seriesToggle.switches.firstMatch.tap() : seriesToggle.tap()
         XCTAssertTrue(saveCustomizeButton.isEnabled)
         saveCustomizeButton.tap()
         XCTAssertTrue(app.descendants(matching: .any)["discover.shelvesList"].waitForExistence(timeout: 5))

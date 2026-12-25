@@ -98,24 +98,11 @@ struct TitleDetailView: View {
                     }
 
                     if let feedback = downloadFeedbackBanner {
-                        HStack(spacing: 10) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                            Text(feedback)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Spacer()
-                            Button {
-                                downloadFeedbackBanner = nil
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(12)
-                        .editorialInsetSubCard()
+                        InlineStatusBanner(
+                            message: feedback,
+                            style: .success,
+                            onDismiss: { downloadFeedbackBanner = nil }
+                        )
                         .accessibilityIdentifier("title.downloadFeedbackBanner")
                     }
 
@@ -321,7 +308,7 @@ struct TitleDetailView: View {
             Link(destination: url) {
                 HStack(spacing: 4) {
                     Text("IMDb")
-                        .font(.system(size: 9, weight: .black, design: .rounded))
+                        .font(.caption2.weight(.black))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1.5)
@@ -331,7 +318,7 @@ struct TitleDetailView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Image(systemName: "arrow.up.right")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 7)
@@ -645,12 +632,7 @@ struct TitleDetailView: View {
                         .foregroundStyle(.secondary)
 
                     if episode.isUnreleased {
-                        Text("Unreleased")
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.orange.opacity(0.14), in: Capsule())
+                        StatusPillBadge("Unreleased", tint: .orange)
                     }
                 }
             }
@@ -658,7 +640,7 @@ struct TitleDetailView: View {
             Spacer(minLength: 6)
 
             if inLib {
-                Image(systemName: "checkmark.circle.fill")
+                Image(systemName: "checkmark.seal.fill")
                     .font(.subheadline)
                     .foregroundStyle(.green)
                     .accessibilityLabel("In Library")
@@ -688,6 +670,8 @@ struct TitleDetailView: View {
                     Image(systemName: "arrow.down.circle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.watchAccent)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Download \(WatchFormatting.episodeCode(season: episode.season, episode: episode.episode))")
@@ -845,8 +829,8 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                                     }
                                 } label: {
                                     HStack {
-                                        Image(systemName: allSelected ? "checkmark.square.fill" : "square")
-                                            .foregroundStyle(Color.watchAccent)
+                                        Image(systemName: allSelected ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(allSelected ? Color.watchAccent : .secondary)
                                         Text(allSelected ? "Deselect Entire Season" : "Select Entire Season")
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(.primary)
@@ -879,9 +863,7 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                                                 .lineLimit(1)
                                             Spacer()
                                             if availableKeys.contains(episode.key) {
-                                                Text("In Library")
-                                                    .font(.caption2.weight(.semibold))
-                                                    .foregroundStyle(.green)
+                                                StatusPillBadge("In Library", systemImage: "checkmark.seal.fill", tint: .green)
                                             }
                                         }
                                         .padding(8)
@@ -904,8 +886,10 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Find Sources (\(selectedKeys.count))") {
+            }
+            .safeAreaInset(edge: .bottom) {
+                EditorialStickyFooterBar {
+                    Button {
                         let selections: [BatchEpisodeSelection] = seasons
                             .flatMap(\.episodes)
                             .filter { selectedKeys.contains($0.key) }
@@ -919,12 +903,20 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                             }
                         dismiss()
                         onSelect(selections)
+                    } label: {
+                        Label(
+                            selectedKeys.isEmpty ? "Select Episodes" : "Find Sources (\(selectedKeys.count))",
+                            systemImage: "magnifyingglass"
+                        )
+                        .frame(maxWidth: .infinity)
                     }
-                    .fontWeight(.semibold)
+                    .buttonStyle(.registry)
+                    .controlSize(.large)
                     .disabled(selectedKeys.isEmpty)
                     .accessibilityIdentifier("title.episodePicker.confirmButton")
                 }
             }
         }
+        .tint(Color.watchAccent)
     }
 }

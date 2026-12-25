@@ -42,48 +42,82 @@ struct JellyfinSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                if let errorMessage {
-                    statusBanner(message: errorMessage, isError: true)
-                }
-                if let successMessage {
-                    statusBanner(message: successMessage, isError: false)
-                }
-
-                connectionCard
-                if let testError {
-                    statusBanner(message: testError, isError: true)
-                        .accessibilityIdentifier("admin.settings.jellyfin.testErrorBanner")
-                }
-                if let testResult {
-                    testResultCard(testResult)
-                }
-                availabilityVisibilityCard
-                detectedMountsCard
-                libraryRootsCard
-
-                if let errorMessage {
-                    statusBanner(message: errorMessage, isError: true)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                    if let errorMessage {
+                        InlineStatusBanner(
+                            message: errorMessage,
+                            style: .error,
+                            onDismiss: { self.errorMessage = nil }
+                        )
                         .accessibilityIdentifier("admin.settings.jellyfin.saveErrorBanner")
-                }
+                    }
+                    if let successMessage {
+                        InlineStatusBanner(
+                            message: successMessage,
+                            style: .success,
+                            onDismiss: { self.successMessage = nil }
+                        )
+                    }
 
-                Button {
-                    Task { await save() }
-                } label: {
-                    Text(isSaving ? "Saving…" : "Save Jellyfin & Library Settings")
-                        .frame(maxWidth: .infinity)
+                    connectionCard
+                    if let testError {
+                        InlineStatusBanner(
+                            message: testError,
+                            style: .error,
+                            onDismiss: { self.testError = nil }
+                        )
+                        .accessibilityIdentifier("admin.settings.jellyfin.testErrorBanner")
+                    }
+                    if let testResult {
+                        testResultCard(testResult)
+                    }
+                    availabilityVisibilityCard
+                    detectedMountsCard
+                    libraryRootsCard
                 }
-                .buttonStyle(.registry)
-                .disabled(isSaving)
-                .accessibilityIdentifier("admin.settings.jellyfin.saveButton")
+                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .id("jellyfin.top")
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: errorMessage) { _, next in
+                if next != nil {
+                    withAnimation { proxy.scrollTo("jellyfin.top", anchor: .top) }
+                }
+            }
+            .onChange(of: successMessage) { _, next in
+                if next != nil {
+                    withAnimation { proxy.scrollTo("jellyfin.top", anchor: .top) }
+                }
+            }
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .navigationTitle("Jellyfin & Libraries")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            EditorialStickyFooterBar {
+                Button {
+                    Task { await save() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isSaving {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Saving…")
+                        } else {
+                            Label("Save Jellyfin & Library Settings", systemImage: "checkmark.circle.fill")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.registry)
+                .controlSize(.large)
+                .disabled(isSaving)
+                .accessibilityIdentifier("admin.settings.jellyfin.saveButton")
+            }
+        }
         .onAppear {
             hydrateIfNeeded()
         }
@@ -114,43 +148,58 @@ struct JellyfinSettingsView: View {
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Enable Jellyfin Integration", isOn: $jellyfinEnabled)
+                    .font(.subheadline.weight(.medium))
                     .tint(Color.watchAccent)
                     .accessibilityIdentifier("admin.settings.jellyfin.enabledToggle")
 
-                TextField("http://192.168.1.10:8096", text: $jellyfinUrl)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Jellyfin Server URL")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("http://192.168.1.10:8096", text: $jellyfinUrl)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .editorialInsetSubCard()
+                        .accessibilityIdentifier("admin.settings.jellyfin.urlField")
+                        .onChange(of: jellyfinUrl) { _, _ in
+                            testResult = nil
+                            testError = nil
+                            librariesError = nil
+                            errorMessage = nil
+                        }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Jellyfin API Key")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    SecureField(
+                        hasConfiguredApiKey
+                            ? "Replace API key (leave blank to keep)"
+                            : "Jellyfin API key",
+                        text: $apiKeyInput
+                    )
+                    .font(.subheadline)
                     .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
                     .autocorrectionDisabled()
-                    .padding(12)
+                    .disabled(clearApiKey)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
                     .editorialInsetSubCard()
-                    .accessibilityIdentifier("admin.settings.jellyfin.urlField")
-                    .onChange(of: jellyfinUrl) { _, _ in
+                    .accessibilityIdentifier("admin.settings.jellyfin.apiKeyField")
+                    .onChange(of: apiKeyInput) { _, newValue in
+                        if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            clearApiKey = false
+                        }
                         testResult = nil
                         testError = nil
                         librariesError = nil
                         errorMessage = nil
                     }
-
-                SecureField(
-                    hasConfiguredApiKey
-                        ? "Replace API key (leave blank to keep)"
-                        : "Jellyfin API key",
-                    text: $apiKeyInput
-                )
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .disabled(clearApiKey)
-                .padding(12)
-                .editorialInsetSubCard()
-                .accessibilityIdentifier("admin.settings.jellyfin.apiKeyField")
-                .onChange(of: apiKeyInput) { _, newValue in
-                    if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        clearApiKey = false
-                    }
-                    testResult = nil
-                    testError = nil
-                    librariesError = nil
-                    errorMessage = nil
                 }
 
                 if hasConfiguredApiKey {
@@ -325,9 +374,11 @@ struct JellyfinSettingsView: View {
 
                     HStack(spacing: 8) {
                         TextField("Add tags (comma-separated)", text: $newTagInput)
+                            .font(.subheadline)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                            .padding(10)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
                             .editorialInsetSubCard()
                             .accessibilityIdentifier("admin.settings.jellyfin.tagInput")
                             .onSubmit {
@@ -390,12 +441,7 @@ struct JellyfinSettingsView: View {
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
 
-                                Text(statusLabel)
-                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(statusTint)
-                                    .padding(.horizontal, 6.5)
-                                    .padding(.vertical, 2)
-                                    .background(statusTint.opacity(0.14), in: Capsule())
+                                StatusPillBadge(statusLabel, tint: statusTint)
                             }
 
                             Spacer(minLength: 8)
@@ -441,81 +487,127 @@ struct JellyfinSettingsView: View {
                         .editorialInsetSubCard()
                 } else {
                     ForEach($libraryRoots) { $root in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                TextField("Label (e.g. Movies)", text: $root.label)
-                                    .font(.subheadline.weight(.semibold))
-                                    .onChange(of: root.label) { _, newValue in
-                                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        if autoSlugLocalIDs.contains(root.localID) || root.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                            autoSlugLocalIDs.insert(root.localID)
-                                            let existing = libraryRoots.filter { $0.localID != root.localID }.map(\.id)
-                                            let source = trimmed.isEmpty
-                                                ? root.containerPath.split(separator: "/").last.map(String.init) ?? ""
-                                                : trimmed
-                                            root.id = source.isEmpty
-                                                ? ""
-                                                : SettingsPayloadBuilder.slugifyRootId(source, existingIds: existing)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .bottom, spacing: 8) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Label")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                    TextField("Label (e.g. Movies)", text: $root.label)
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 8)
+                                        .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                                         }
-                                    }
+                                        .onChange(of: root.label) { _, newValue in
+                                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            if autoSlugLocalIDs.contains(root.localID) || root.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                autoSlugLocalIDs.insert(root.localID)
+                                                let existing = libraryRoots.filter { $0.localID != root.localID }.map(\.id)
+                                                let source = trimmed.isEmpty
+                                                    ? root.containerPath.split(separator: "/").last.map(String.init) ?? ""
+                                                    : trimmed
+                                                root.id = source.isEmpty
+                                                    ? ""
+                                                    : SettingsPayloadBuilder.slugifyRootId(source, existingIds: existing)
+                                            }
+                                        }
+                                }
+
                                 Button(role: .destructive) {
                                     autoSlugLocalIDs.remove(root.localID)
                                     libraryRoots.removeAll { $0.localID == root.localID }
                                 } label: {
                                     Image(systemName: "trash")
-                                        .font(.caption.weight(.semibold))
+                                        .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.red)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Remove library root")
                             }
 
-                            TextField(
-                                "Slug ID (e.g. movies)",
-                                text: Binding(
-                                    get: { root.id },
-                                    set: { manualID in
-                                        root.id = manualID
-                                        if manualID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Slug ID")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField(
+                                    "Slug ID (e.g. movies)",
+                                    text: Binding(
+                                        get: { root.id },
+                                        set: { manualID in
+                                            root.id = manualID
+                                            if manualID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                autoSlugLocalIDs.insert(root.localID)
+                                            } else {
+                                                autoSlugLocalIDs.remove(root.localID)
+                                            }
+                                        }
+                                    )
+                                )
+                                .font(.caption)
+                                .monospaced()
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Container Path")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("Container path (e.g. /media/movies)", text: $root.containerPath)
+                                    .font(.caption)
+                                    .monospaced()
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                    }
+                                    .onChange(of: root.containerPath) { _, newPath in
+                                        let labelTrimmed = root.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if labelTrimmed.isEmpty && (autoSlugLocalIDs.contains(root.localID) || root.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                                             autoSlugLocalIDs.insert(root.localID)
-                                        } else {
-                                            autoSlugLocalIDs.remove(root.localID)
+                                            let segment = newPath.split(separator: "/").last.map(String.init) ?? ""
+                                            let existing = libraryRoots.filter { $0.localID != root.localID }.map(\.id)
+                                            root.id = segment.isEmpty
+                                                ? ""
+                                                : SettingsPayloadBuilder.slugifyRootId(segment, existingIds: existing)
                                         }
                                     }
-                                )
-                            )
-                            .font(.caption)
-                            .monospaced()
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(8)
-                            .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
 
-                            TextField("Container path (e.g. /media/movies)", text: $root.containerPath)
-                                .font(.caption)
-                                .monospaced()
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(8)
-                                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .onChange(of: root.containerPath) { _, newPath in
-                                    let labelTrimmed = root.label.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    if labelTrimmed.isEmpty && (autoSlugLocalIDs.contains(root.localID) || root.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-                                        autoSlugLocalIDs.insert(root.localID)
-                                        let segment = newPath.split(separator: "/").last.map(String.init) ?? ""
-                                        let existing = libraryRoots.filter { $0.localID != root.localID }.map(\.id)
-                                        root.id = segment.isEmpty
-                                            ? ""
-                                            : SettingsPayloadBuilder.slugifyRootId(segment, existingIds: existing)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Jellyfin Path (Optional)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("Jellyfin path (optional, e.g. /data/movies)", text: $root.jellyfinPath)
+                                    .font(.caption)
+                                    .monospaced()
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                                     }
-                                }
-
-                            TextField("Jellyfin path (optional, e.g. /data/movies)", text: $root.jellyfinPath)
-                                .font(.caption)
-                                .monospaced()
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .padding(8)
-                                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
                         }
                         .padding(10)
                         .editorialInsetSubCard()
@@ -556,18 +648,6 @@ struct JellyfinSettingsView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(Color.watchAccent.opacity(0.14), in: Capsule())
-    }
-
-    private func statusBanner(message: String, isError: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? .red : Color.watchAccent)
-            Text(message)
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: !isError)
     }
 
     private func hydrateIfNeeded() {
