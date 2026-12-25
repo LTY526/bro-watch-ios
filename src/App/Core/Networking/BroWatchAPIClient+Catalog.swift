@@ -3,7 +3,7 @@ import Foundation
 extension BroWatchAPIClient {
     private static let pathSegmentAllowed: CharacterSet = {
         var allowed = CharacterSet.urlPathAllowed
-        allowed.remove(charactersIn: "/")
+        allowed.remove(charactersIn: "/?&=#%")
         return allowed
     }()
 
@@ -141,7 +141,8 @@ extension BroWatchAPIClient {
             method: "GET",
             token: token,
             serverID: serverID,
-            requiresAuth: true
+            requiresAuth: true,
+            isPathPercentEncoded: true
         )
     }
 
@@ -158,7 +159,8 @@ extension BroWatchAPIClient {
             method: "GET",
             token: token,
             serverID: serverID,
-            requiresAuth: true
+            requiresAuth: true,
+            isPathPercentEncoded: true
         )
     }
 

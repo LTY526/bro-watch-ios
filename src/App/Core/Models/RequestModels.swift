@@ -712,11 +712,20 @@ enum RequestUtils: Sendable {
         currentPage: Int,
         filter: RequestFilterTab
     ) -> [RequestDTO] {
-        if currentPage <= 1 {
-            return mergePaginated(existing: [], incoming: pageOne)
+        let sortedPageOne = mergePaginated(existing: [], incoming: pageOne)
+        if currentPage <= 1 || sortedPageOne.isEmpty {
+            return sortedPageOne
         }
-        let retainedTail = existing.filter { filter.matches($0.status) }
-        return mergePaginated(existing: retainedTail, incoming: pageOne)
+        guard let cutoff = sortedPageOne.last else {
+            return sortedPageOne
+        }
+        let pageOneIDs = Set(sortedPageOne.map(\.id))
+        let retainedTail = existing.filter { item in
+            filter.matches(item.status)
+                && !pageOneIDs.contains(item.id)
+                && sortNewestFirst(cutoff, item)
+        }
+        return mergePaginated(existing: retainedTail, incoming: sortedPageOne)
     }
 
     static func formatSummaryCounts(_ counts: RequestCounts, progress: Double? = nil) -> String {
@@ -867,6 +876,24 @@ enum RequestUtils: Sendable {
         return (fulfillment, decline)
     }
 
+    static func inlineNotes(for request: RequestDTO) -> (fulfillmentNote: String?, declineReason: String?) {
+        if request.mediaType == .movie {
+            return movieInlineNotes(for: request)
+        }
+        let singleItem = request.items.count == 1 ? request.items.first : nil
+        let decline: String? = if request.status == .declined || request.items.count <= 1 {
+            nonEmpty(request.declineReason) ?? nonEmpty(singleItem?.declineReason)
+        } else {
+            nil
+        }
+        let fulfillment: String? = if request.items.count <= 1 {
+            nonEmpty(request.fulfillmentNote) ?? nonEmpty(singleItem?.fulfillmentNote)
+        } else {
+            nil
+        }
+        return (fulfillment, decline)
+    }
+
     static func formatOverlapSummary(_ overlap: RequestOverlapInfo) -> String {
         let codes = overlap.overlappingItems.map { WatchFormatting.episodeCode(season: $0.season, episode: $0.episode) }
         let suffix = codes.isEmpty ? "" : " · \(codes.joined(separator: ", "))"
@@ -881,12 +908,21 @@ enum RequestUtils: Sendable {
         return statusCode == 404 || statusCode == 403
     }
 
-    static func formatShortTimestamp(_ epochMs: Int64, now: Date = Date()) -> String {
+    static func formatShortTimestamp(
+        _ epochMs: Int64,
+        now: Date = Date(),
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
+    ) -> String {
         guard epochMs > 0 else { return "" }
         let date = Date(timeIntervalSince1970: TimeInterval(epochMs) / 1000.0)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
         let formatter = DateFormatter()
-        let sameYear = Calendar.current.component(.year, from: date) == Calendar.current.component(.year, from: now)
-        formatter.dateFormat = sameYear ? "MMM d, h:mm a" : "MMM d, yyyy, h:mm a"
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate(sameYear ? "MMMdjm" : "yMMMdjm")
         return formatter.string(from: date)
     }
 

@@ -314,9 +314,17 @@ final class BroWatchUITests: XCTestCase {
         passwordField.typeText("password123")
         app.buttons["login.submitButton"].tap()
 
-        // Discover shelves render with cards
+        // Discover shelves render with cards & Requested badge (M1) + See All grid (M6)
         XCTAssertTrue(app.descendants(matching: .any)["discover.shelvesList"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["discover.card.tt15239678"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["discover.requestedBadge.tt15239678"].waitForExistence(timeout: 5))
+
+        let seeAllButton = app.buttons["discover.seeAll.default-movie-top"]
+        XCTAssertTrue(seeAllButton.waitForExistence(timeout: 5))
+        seeAllButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["discover.seeAll.view"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["discover.seeAll.card.tt15239678"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // Open Series Title Detail from Discover shelf to verify availability banner & Season 00 Specials
         let severanceCard = app.buttons["discover.card.tt11280740"]
@@ -333,12 +341,19 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(seasonsCard.waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // Open Catalog Customize Sheet, save and return
+        // Open Catalog Customize Sheet: Save is disabled until dirty (M4), make a change, save and return
         let customizeButton = app.buttons["discover.customizeButton"]
         XCTAssertTrue(customizeButton.waitForExistence(timeout: 5))
         customizeButton.tap()
-        XCTAssertTrue(app.buttons["customize.saveButton"].waitForExistence(timeout: 5))
-        app.buttons["customize.saveButton"].tap()
+        let saveCustomizeButton = app.buttons["customize.saveButton"]
+        XCTAssertTrue(saveCustomizeButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(saveCustomizeButton.isEnabled, "Save must be disabled when no shelf edits have been made")
+
+        let moveDownButton = app.buttons["customize.moveDown.default-movie-top"]
+        XCTAssertTrue(moveDownButton.waitForExistence(timeout: 5))
+        moveDownButton.tap()
+        XCTAssertTrue(saveCustomizeButton.isEnabled)
+        saveCustomizeButton.tap()
         XCTAssertTrue(app.descendants(matching: .any)["discover.shelvesList"].waitForExistence(timeout: 5))
 
         // Search via .searchable, open Title Detail, return and confirm search state persists
@@ -351,9 +366,11 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(duneResult.waitForExistence(timeout: 5))
         duneResult.tap()
 
-        // Title Detail hero, credits, and Request CTA
+        // Title Detail hero, IMDb link (M2), credits, and single user Request CTA (H1/M1)
         XCTAssertTrue(app.descendants(matching: .any)["title.heroCard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["title.imdbLink"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["title.creditsCard"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["title.adminDownloadButton"].exists)
 
         // Open Create Request Sheet, submit, and verify post-submit summary
         let requestButton = app.buttons["title.requestButton"]
@@ -372,11 +389,13 @@ final class BroWatchUITests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["discover.searchResult.tt15239678"].waitForExistence(timeout: 5))
 
-        // Switch to Requests tab, open pending request #42, and cancel it as standard user
+        // Switch to Requests tab ("My Requests" for standard user, L9), open pending request #42, and cancel it
         app.tabBars.buttons["Requests"].tap()
+        XCTAssertTrue(app.navigationBars["My Requests"].waitForExistence(timeout: 5))
         let pendingCard = app.buttons["requests.card.42"]
         XCTAssertTrue(pendingCard.waitForExistence(timeout: 5))
         pendingCard.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["requests.detail.itemMethod.4201"].exists)
 
         let cancelButton = app.buttons["requests.detail.cancelButton"]
         if !cancelButton.waitForExistence(timeout: 3) || !cancelButton.isHittable {
@@ -594,6 +613,7 @@ final class BroWatchUITests: XCTestCase {
 
         let adminDownloadBtn = app.buttons["title.adminDownloadButton"]
         XCTAssertTrue(adminDownloadBtn.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["title.requestButton"].exists, "Admin must never see dual Request CTA on Title Detail")
         adminDownloadBtn.tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.root"].waitForExistence(timeout: 5))

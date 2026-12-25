@@ -57,7 +57,7 @@ struct RequestsView: View {
                 .background(Color.watchPaper.ignoresSafeArea())
             }
         }
-        .navigationTitle(user.role == .admin ? "All Requests" : "Requests")
+        .navigationTitle(user.role == .admin ? "All Requests" : "My Requests")
         .navigationBarTitleDisplayMode(.large)
         .navigationDestination(for: RequestDetailRoute.self) { route in
             if let store = activeStore {
@@ -101,6 +101,11 @@ struct RequestsView: View {
         }
         .onChange(of: liveStore.requestsRevision) { _, newRevision in
             activeStore?.handleObservedRequestsRevision(newRevision)
+        }
+        .onChange(of: navigationPath.count) { _, newCount in
+            if newCount == 0 {
+                activeStore?.closeDetail()
+            }
         }
         .onDisappear {
             if externalStore == nil, let ownedStore {
@@ -175,7 +180,7 @@ struct RequestsView: View {
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .refreshable {
-            await store.refreshPageOne(silent: false)
+            await store.refreshPageOne(replace: true, silent: false)
         }
     }
 
@@ -286,7 +291,7 @@ struct RequestsView: View {
                 .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Retry") {
-                Task { await store.refreshPageOne(silent: false) }
+                Task { await store.refreshPageOne(replace: store.requests.isEmpty, silent: false) }
             }
             .font(.caption.weight(.bold))
             .foregroundStyle(Color.watchAccent)
@@ -346,6 +351,8 @@ struct RequestsView: View {
         if let resolved = await activeStore.resolveDeepLink(requestID: targetID) {
             navigationPath = NavigationPath()
             navigationPath.append(RequestDetailRoute(requestID: resolved.id))
+        } else {
+            navigationPath = NavigationPath()
         }
     }
 }

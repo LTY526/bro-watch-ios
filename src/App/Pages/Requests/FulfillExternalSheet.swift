@@ -35,6 +35,7 @@ struct FulfillExternalSheet: View {
                 confirmEnabled: canSubmit,
                 onCancel: {
                     store.resetIdempotency()
+                    store.clearIdempotencyConflictBanner()
                     dismiss()
                 },
                 onConfirm: {
@@ -130,6 +131,9 @@ struct FulfillExternalSheet: View {
         }
         .background(Color.watchPaper.ignoresSafeArea())
         .interactiveDismissDisabled(isSubmitting)
+        .onDisappear {
+            store.clearIdempotencyConflictBanner()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("requests.externalSheet")
     }

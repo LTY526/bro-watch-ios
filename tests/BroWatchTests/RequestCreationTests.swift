@@ -444,4 +444,63 @@ final class RequestCreationTests: XCTestCase {
         XCTAssertEqual(seenKeys.value[0], seenKeys.value[1])
         XCTAssertNotEqual(seenKeys.value[1], seenKeys.value[2])
     }
+
+    // MARK: - Empty Series & Specials-Only Summary (H2, L12)
+
+    func testEmptySeriesValidationAndSpecialsOnlySummaryCalculation() {
+        let emptyMeta = CatalogMetaDTO(
+            imdbId: "tt9999999",
+            mediaType: .series,
+            title: "Upcoming Series",
+            year: "2027",
+            posterUrl: nil,
+            backgroundUrl: nil,
+            overview: nil,
+            genres: [],
+            imdbRating: nil,
+            runtime: nil,
+            status: nil,
+            country: nil,
+            awards: nil,
+            cast: [],
+            directors: [],
+            writers: [],
+            seasons: [
+                CatalogSeasonDTO(season: 1, label: "Season 1", isSpecials: false, episodeCount: 0, episodes: []),
+            ]
+        )
+
+        XCTAssertEqual(emptyMeta.totalEpisodeCount, 0)
+        XCTAssertFalse(emptyMeta.hasEpisodes)
+        XCTAssertEqual(
+            RequestScopeSelector.validationError(
+                selectedCount: 0,
+                totalEpisodeCount: emptyMeta.totalEpisodeCount,
+                mode: .entireSeries
+            ),
+            "No episodes are available for this series."
+        )
+
+        // Specials-only series summary accurately counts skipped in-library specials and flags fallback
+        let specialsOnlySeasons = [
+            CatalogSeasonDTO(
+                season: 0,
+                label: "Specials",
+                isSpecials: true,
+                episodeCount: 2,
+                episodes: [
+                    CatalogEpisodeDTO(stremioId: "tt1:0:1", season: 0, episode: 1, title: "Special 1", overview: nil, thumbnailUrl: nil, released: "2025-01-01", isUnreleased: false),
+                    CatalogEpisodeDTO(stremioId: "tt1:0:2", season: 0, episode: 2, title: "Special 2", overview: nil, thumbnailUrl: nil, released: "2025-02-01", isUnreleased: true),
+                ]
+            )
+        ]
+        let summary = RequestScopeSelector.entireSeriesSummary(
+            seasons: specialsOnlySeasons,
+            inLibrary: [EpisodeKey(season: 0, episode: 1)]
+        )
+        XCTAssertTrue(summary.usesSpecialsFallback)
+        XCTAssertEqual(summary.totalCandidateEpisodes, 2)
+        XCTAssertEqual(summary.skippedInLibraryCount, 1)
+        XCTAssertEqual(summary.missingCount, 1)
+    }
 }

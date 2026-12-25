@@ -35,24 +35,76 @@ struct CatalogCustomizeSheet: View {
         _shelves = State(initialValue: initialShelves)
     }
 
-    private var selectedCatalogDefinition: DiscoverCatalogDefinition? {
-        manifestCatalogs.first {
-            $0.mediaType == newMediaType && $0.catalogId == newCatalogId
+    private var isBusy: Bool {
+        isSaving || isResetting
+    }
+
+    private var isDirty: Bool {
+        !CatalogShelfUtils.areShelvesEqual(shelves, initialShelves)
+    }
+
+    private var availableMediaTypes: [CatalogMediaType] {
+        CatalogMediaType.allCases.filter { candidate in
+            manifestCatalogs.contains { $0.mediaType == candidate }
         }
     }
 
+    private var availableCatalogsForMediaType: [DiscoverCatalogDefinition] {
+        manifestCatalogs.filter { $0.mediaType == newMediaType }
+    }
+
+    private var selectedCatalogDefinition: DiscoverCatalogDefinition? {
+        availableCatalogsForMediaType.first { $0.catalogId == newCatalogId }
+            ?? availableCatalogsForMediaType.first
+    }
+
     private var availableGenreOptions: [ManifestGenreOption] {
-        if let definition = selectedCatalogDefinition {
-            return CatalogShelfUtils.buildManifestGenreOptions(for: definition)
+        guard let definition = selectedCatalogDefinition else {
+            return []
         }
-        if newCatalogId == .year {
-            return [ManifestGenreOption(value: "current", label: "Current Year (Dynamic)")]
-        }
-        return [ManifestGenreOption(value: "", label: "All Genres")]
+        return CatalogShelfUtils.buildManifestGenreOptions(for: definition)
     }
 
     private var canAddMoreShelves: Bool {
         shelves.count < CatalogShelfUtils.maxShelves
+    }
+
+    private var isDraftDuplicate: Bool {
+        guard selectedCatalogDefinition != nil else { return false }
+        let trimmed = newGenre.trimmingCharacters(in: .whitespacesAndNewlines)
+        return CatalogShelfUtils.hasDuplicateShelf(
+            in: shelves,
+            mediaType: newMediaType,
+            catalogId: newCatalogId,
+            genre: trimmed.isEmpty ? nil : trimmed
+        )
+    }
+
+    private var canAddSelectedShelf: Bool {
+        guard let definition = selectedCatalogDefinition,
+              canAddMoreShelves,
+              !isDraftDuplicate,
+              !isBusy else {
+            return false
+        }
+        if definition.catalogId == .year && newGenre.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        return true
+    }
+
+    private var newShelfPreviewTitle: String {
+        let trimmed = newGenre.trimmingCharacters(in: .whitespacesAndNewlines)
+        return CatalogShelfUtils.resolveShelfTitle(
+            UserCatalogShelf(
+                id: "preview",
+                mediaType: newMediaType,
+                catalogId: newCatalogId,
+                genre: trimmed.isEmpty ? nil : trimmed,
+                label: nil,
+                enabled: true
+            )
+        )
     }
 
     var body: some View {
@@ -86,7 +138,7 @@ struct CatalogCustomizeSheet: View {
                     Text("Toggle shelves on or off, drag to reorder, or remove custom shelves (at least 1 shelf required).")
                 }
 
-                Section("Add Shelf") {
+                Section {
                     if isLoadingManifest {
                         HStack(spacing: 8) {
                             ProgressView()
@@ -94,6 +146,7 @@ struct CatalogCustomizeSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityIdentifier("customize.manifest.loading")
                     } else if let manifestError {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(manifestError)
@@ -103,50 +156,87 @@ struct CatalogCustomizeSheet: View {
                                 Task { await loadManifest() }
                             }
                             .font(.caption.weight(.semibold))
+                            .disabled(isBusy)
+                            .accessibilityIdentifier("customize.manifest.retryButton")
                         }
-                    }
-
-                    Picker("Media Type", selection: $newMediaType) {
-                        ForEach(CatalogMediaType.allCases, id: \.self) { type in
-                            Text(type.pluralDisplayName).tag(type)
-                        }
-                    }
-                    .accessibilityIdentifier("customize.add.mediaType")
-
-                    Picker("Catalog", selection: $newCatalogId) {
-                        ForEach(DiscoverCatalogId.allCases, id: \.self) { catalog in
-                            Text(catalog.displayLabel).tag(catalog)
-                        }
-                    }
-                    .accessibilityIdentifier("customize.add.catalogId")
-
-                    Picker(newCatalogId == .year ? "Year" : "Genre", selection: $newGenre) {
-                        ForEach(availableGenreOptions) { option in
-                            Text(option.label).tag(option.value)
-                        }
-                    }
-                    .accessibilityIdentifier("customize.add.genre")
-
-                    TextField("Optional custom label", text: $newLabel)
-                        .textInputAutocapitalization(.words)
-                        .accessibilityIdentifier("customize.add.labelField")
-
-                    if let addError {
-                        Text(addError)
+                        .accessibilityIdentifier("customize.manifest.error")
+                    } else if availableMediaTypes.isEmpty {
+                        Text("No additional catalog definitions were returned by Cinemeta.")
                             .font(.caption)
-                            .foregroundStyle(.red)
-                            .accessibilityIdentifier("customize.add.error")
-                    }
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("customize.manifest.empty")
+                    } else {
+                        Picker("Media Type", selection: $newMediaType) {
+                            ForEach(availableMediaTypes, id: \.self) { type in
+                                Text(type.pluralDisplayName).tag(type)
+                            }
+                        }
+                        .disabled(isBusy || !canAddMoreShelves)
+                        .accessibilityIdentifier("customize.add.mediaType")
 
-                    Button {
-                        addSelectedShelf()
-                    } label: {
-                        Label("Add Shelf", systemImage: "plus.circle.fill")
-                            .frame(maxWidth: .infinity)
+                        Picker("Catalog", selection: $newCatalogId) {
+                            ForEach(availableCatalogsForMediaType, id: \.catalogId) { definition in
+                                Text(definition.catalogId.displayLabel).tag(definition.catalogId)
+                            }
+                        }
+                        .disabled(isBusy || !canAddMoreShelves || availableCatalogsForMediaType.isEmpty)
+                        .accessibilityIdentifier("customize.add.catalogId")
+
+                        Picker(newCatalogId == .year ? "Year" : "Genre", selection: $newGenre) {
+                            ForEach(availableGenreOptions) { option in
+                                Text(option.label).tag(option.value)
+                            }
+                        }
+                        .disabled(isBusy || !canAddMoreShelves || availableGenreOptions.isEmpty)
+                        .accessibilityIdentifier("customize.add.genre")
+
+                        TextField("Default: \(newShelfPreviewTitle)", text: $newLabel)
+                            .textInputAutocapitalization(.words)
+                            .disabled(isBusy || !canAddMoreShelves)
+                            .onSubmit {
+                                if canAddSelectedShelf {
+                                    addSelectedShelf()
+                                }
+                            }
+                            .accessibilityIdentifier("customize.add.labelField")
+
+                        if let addError {
+                            Text(addError)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .accessibilityIdentifier("customize.add.error")
+                        } else if !canAddMoreShelves {
+                            Text("You have reached the maximum of \(CatalogShelfUtils.maxShelves) shelves. Remove a shelf to add another.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("customize.add.capNotice")
+                        } else if isDraftDuplicate {
+                            Text("This catalog shelf is already in your list.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("customize.add.duplicateNotice")
+                        }
+
+                        Button {
+                            addSelectedShelf()
+                        } label: {
+                            Label("Add Shelf", systemImage: "plus.circle.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.registry)
+                        .disabled(!canAddSelectedShelf)
+                        .accessibilityIdentifier("customize.add.button")
                     }
-                    .buttonStyle(.registry)
-                    .disabled(!canAddMoreShelves || isSaving || isResetting)
-                    .accessibilityIdentifier("customize.add.button")
+                } header: {
+                    HStack {
+                        Text("Add Shelf")
+                        Spacer()
+                        if !canAddMoreShelves {
+                            Text("Max \(CatalogShelfUtils.maxShelves) reached")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
 
                 Section {
@@ -178,7 +268,7 @@ struct CatalogCustomizeSheet: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .disabled(isSaving || isResetting)
+                    .disabled(isBusy)
                     .accessibilityIdentifier("customize.cancelButton")
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -192,10 +282,11 @@ struct CatalogCustomizeSheet: View {
                                 .fontWeight(.semibold)
                         }
                     }
-                    .disabled(shelves.isEmpty || isSaving || isResetting)
+                    .disabled(!isDirty || shelves.isEmpty || isBusy)
                     .accessibilityIdentifier("customize.saveButton")
                 }
             }
+            .interactiveDismissDisabled(isBusy)
             .confirmationDialog(
                 "Reset Discover Shelves?",
                 isPresented: $showingResetConfirmation,
@@ -209,14 +300,21 @@ struct CatalogCustomizeSheet: View {
                 Text("This restores the server's default Discover shelf layout.")
             }
             .task {
-                syncDefaultGenreSelection()
                 await loadManifest()
             }
             .onChange(of: newMediaType) { _, _ in
-                syncDefaultGenreSelection()
+                addError = nil
+                syncSelectionWithManifest()
             }
             .onChange(of: newCatalogId) { _, _ in
+                addError = nil
                 syncDefaultGenreSelection()
+            }
+            .onChange(of: newGenre) { _, _ in
+                addError = nil
+            }
+            .onChange(of: newLabel) { _, _ in
+                addError = nil
             }
         }
         .accessibilityIdentifier("customize.sheet")
@@ -230,7 +328,7 @@ struct CatalogCustomizeSheet: View {
                     .foregroundStyle(shelf.enabled ? .primary : .secondary)
                     .lineLimit(1)
 
-                Text("\(shelf.mediaType.pluralDisplayName) · \(shelf.catalogId.displayLabel)\(shelf.genre.map { " · \($0)" } ?? "")")
+                Text("\(shelf.mediaType.pluralDisplayName) · \(CatalogShelfUtils.shelfSubtitle(for: shelf))")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -245,11 +343,11 @@ struct CatalogCustomizeSheet: View {
                 } label: {
                     Image(systemName: "chevron.up")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(index > 0 ? Color.watchAccent : Color.secondary.opacity(0.4))
+                        .foregroundStyle(!isBusy && index > 0 ? Color.watchAccent : Color.secondary.opacity(0.4))
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .disabled(index == 0)
+                .disabled(isBusy || index == 0)
                 .accessibilityLabel("Move \(CatalogShelfUtils.resolveShelfTitle(shelf)) up")
                 .accessibilityIdentifier("customize.moveUp.\(shelf.id)")
 
@@ -259,11 +357,11 @@ struct CatalogCustomizeSheet: View {
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(index < shelves.count - 1 ? Color.watchAccent : Color.secondary.opacity(0.4))
+                        .foregroundStyle(!isBusy && index < shelves.count - 1 ? Color.watchAccent : Color.secondary.opacity(0.4))
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .disabled(index >= shelves.count - 1)
+                .disabled(isBusy || index >= shelves.count - 1)
                 .accessibilityLabel("Move \(CatalogShelfUtils.resolveShelfTitle(shelf)) down")
                 .accessibilityIdentifier("customize.moveDown.\(shelf.id)")
             }
@@ -277,6 +375,7 @@ struct CatalogCustomizeSheet: View {
             ))
             .labelsHidden()
             .tint(Color.watchAccent)
+            .disabled(isBusy)
             .accessibilityLabel("Enable \(CatalogShelfUtils.resolveShelfTitle(shelf))")
             .accessibilityIdentifier("customize.toggle.\(shelf.id)")
 
@@ -287,9 +386,10 @@ struct CatalogCustomizeSheet: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(isBusy ? Color.secondary : Color.red)
                 }
                 .buttonStyle(.plain)
+                .disabled(isBusy)
                 .accessibilityLabel("Remove \(CatalogShelfUtils.resolveShelfTitle(shelf))")
                 .accessibilityIdentifier("customize.remove.\(shelf.id)")
             }
@@ -300,14 +400,26 @@ struct CatalogCustomizeSheet: View {
 
     // MARK: - Actions
 
+    private func syncSelectionWithManifest() {
+        if !availableMediaTypes.isEmpty && !availableMediaTypes.contains(newMediaType) {
+            newMediaType = availableMediaTypes[0]
+        }
+        if !availableCatalogsForMediaType.isEmpty,
+           !availableCatalogsForMediaType.contains(where: { $0.catalogId == newCatalogId }) {
+            newCatalogId = availableCatalogsForMediaType[0].catalogId
+        }
+        syncDefaultGenreSelection()
+    }
+
     private func syncDefaultGenreSelection() {
         let validValues = Set(availableGenreOptions.map(\.value))
         if !validValues.contains(newGenre) {
-            newGenre = availableGenreOptions.first?.value ?? (newCatalogId == .year ? "current" : "")
+            newGenre = availableGenreOptions.first?.value ?? ""
         }
     }
 
     private func addSelectedShelf() {
+        guard canAddSelectedShelf else { return }
         addError = nil
         let result = CatalogShelfUtils.addCustomShelf(
             to: shelves,
@@ -342,14 +454,15 @@ struct CatalogCustomizeSheet: View {
                 serverID: server.id
             )
             manifestCatalogs = response.catalogs
-            syncDefaultGenreSelection()
+            syncSelectionWithManifest()
         } catch {
+            manifestCatalogs = []
             manifestError = error.localizedDescription
         }
     }
 
     private func saveChanges() async {
-        guard let token = session.activeToken else { return }
+        guard isDirty, !shelves.isEmpty, !isBusy, let token = session.activeToken else { return }
         isSaving = true
         saveError = nil
         defer { isSaving = false }

@@ -7,12 +7,16 @@ extension BroWatchAPIClient {
         serverID: UUID,
         status: String? = nil,
         page: Int = 1,
-        pageSize: Int = RequestUtils.defaultPageSize
+        pageSize: Int = RequestUtils.defaultPageSize,
+        limit: Int? = nil
     ) async throws -> RequestsListResponse {
-        var queryItems = [
-            URLQueryItem(name: "page", value: String(max(1, page))),
-            URLQueryItem(name: "pageSize", value: String(max(1, pageSize))),
-        ]
+        var queryItems: [URLQueryItem] = []
+        if let limit {
+            queryItems.append(URLQueryItem(name: "limit", value: String(max(1, limit))))
+        } else {
+            queryItems.append(URLQueryItem(name: "page", value: String(max(1, page))))
+            queryItems.append(URLQueryItem(name: "pageSize", value: String(max(1, pageSize))))
+        }
         if let status, !status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             queryItems.append(URLQueryItem(name: "status", value: status))
         }

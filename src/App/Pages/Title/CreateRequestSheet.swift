@@ -17,10 +17,15 @@ struct CreateRequestSheet: View {
     @State private var note: String = ""
 
     @State private var savedTargets: [NotificationTargetDTO] = []
+    @State private var maxPerChannel: Int = NotificationUtils.defaultMaxPerChannel
     @State private var isLoadingTargets: Bool = false
     @State private var targetsError: String?
     @State private var notifyByEmail: Bool = false
     @State private var selectedEmails: [String] = []
+    @State private var inlineAddOpen: Bool = false
+    @State private var inlineEmailInput: String = ""
+    @State private var isAddingInlineTarget: Bool = false
+    @State private var inlineAddError: String?
 
     @State private var idempotencyCoordinator = RequestIdempotencyCoordinator()
     @State private var isSubmitting: Bool = false
@@ -30,6 +35,10 @@ struct CreateRequestSheet: View {
 
     private var sortedSeasons: [CatalogSeasonDTO] {
         TitleCatalogUtils.sortedSeasons(meta.seasons ?? [])
+    }
+
+    private var totalEpisodeCount: Int {
+        meta.totalEpisodeCount
     }
 
     private var inLibraryKeys: Set<EpisodeKey> {
@@ -49,7 +58,11 @@ struct CreateRequestSheet: View {
 
     private var seriesScopeValidationError: String? {
         guard meta.mediaType == .series else { return nil }
-        return RequestScopeSelector.validationError(selectedCount: selectedEpisodes.count, mode: scopeMode)
+        return RequestScopeSelector.validationError(
+            selectedCount: selectedEpisodes.count,
+            totalEpisodeCount: totalEpisodeCount,
+            mode: scopeMode
+        )
     }
 
     private var creditSummary: CreditSummaryDTO? {
@@ -58,6 +71,10 @@ struct CreateRequestSheet: View {
 
     private var blockedByCredits: Bool {
         RequestCostCalculator.isRequestBlockedByCredits(creditSummary)
+    }
+
+    private var atTargetLimit: Bool {
+        savedTargets.count >= maxPerChannel
     }
 
     private var notifyTargetsPayload: [CreateRequestNotifyTargetPayload]? {
@@ -74,6 +91,7 @@ struct CreateRequestSheet: View {
 
     private var canSubmit: Bool {
         !isSubmitting
+            && !isAddingInlineTarget
             && !isLoadingTargets
             && !blockedByCredits
             && !notifyNeedsSelection
@@ -98,7 +116,7 @@ struct CreateRequestSheet: View {
                         Button("Cancel") {
                             dismiss()
                         }
-                        .disabled(isSubmitting)
+                        .disabled(isSubmitting || isAddingInlineTarget)
                         .accessibilityIdentifier("requestSheet.cancelButton")
                     }
                     ToolbarItem(placement: .confirmationAction) {
@@ -123,6 +141,12 @@ struct CreateRequestSheet: View {
                         .fontWeight(.semibold)
                         .accessibilityIdentifier("requestSheet.doneButton")
                     }
+                }
+            }
+            .interactiveDismissDisabled(isSubmitting || isAddingInlineTarget)
+            .onChange(of: liveStore.creditsEnabled) { _, enabled in
+                if !enabled {
+                    insufficientCreditsMessage = nil
                 }
             }
             .task {
@@ -213,16 +237,28 @@ struct CreateRequestSheet: View {
 
                 switch scopeMode {
                 case .entireSeries:
-                    let totalRegular = sortedSeasons.filter { $0.season > 0 }.reduce(0) { $0 + $1.episodes.count }
-                    let skippedInLib = max(0, totalRegular - selectedEpisodes.count)
+                    let summary = RequestScopeSelector.entireSeriesSummary(
+                        seasons: sortedSeasons,
+                        inLibrary: inLibraryKeys
+                    )
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Requests all missing episodes across regular seasons.")
+                        if summary.totalCandidateEpisodes == 0 {
+                            Text("No episodes are available for this series.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text(
+                                summary.usesSpecialsFallback
+                                    ? "Requests all missing special episodes."
+                                    : "Requests all missing episodes across regular seasons."
+                            )
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        if skippedInLib > 0 {
-                            Text("\(skippedInLib) episode\(skippedInLib == 1 ? "" : "s") already in library will be skipped.")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.green)
+                            if summary.skippedInLibraryCount > 0 {
+                                Text("\(summary.skippedInLibraryCount) episode\(summary.skippedInLibraryCount == 1 ? "" : "s") already in library will be skipped.")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.green)
+                            }
                         }
                     }
                     .padding(10)
@@ -289,10 +325,25 @@ struct CreateRequestSheet: View {
                                                 .font(.caption.weight(.bold))
                                                 .monospacedDigit()
                                                 .foregroundStyle(Color.watchAccent)
-                                            Text(ep.title)
-                                                .font(.caption)
-                                                .foregroundStyle(inLib ? .secondary : .primary)
-                                                .lineLimit(1)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(ep.title)
+                                                    .font(.caption)
+                                                    .foregroundStyle(inLib ? .secondary : .primary)
+                                                    .lineLimit(1)
+                                                HStack(spacing: 5) {
+                                                    Text(TitleCatalogUtils.formatReleaseDate(ep.released))
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                    if ep.isUnreleased {
+                                                        Text("Unreleased")
+                                                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                                                            .foregroundStyle(.orange)
+                                                            .padding(.horizontal, 5)
+                                                            .padding(.vertical, 1.5)
+                                                            .background(Color.orange.opacity(0.14), in: Capsule())
+                                                    }
+                                                }
+                                            }
                                             Spacer()
                                             if inLib {
                                                 Text("In Library")
@@ -407,6 +458,7 @@ struct CreateRequestSheet: View {
                     set: { enabled in
                         AppHaptics.selection()
                         notifyByEmail = enabled
+                        inlineAddError = nil
                         if enabled && selectedEmails.isEmpty {
                             let defaults = RequestNotificationSelectionUtils.computeInitialSelection(from: savedTargets).selectedEmails
                             if !defaults.isEmpty {
@@ -428,49 +480,154 @@ struct CreateRequestSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                    } else if let targetsError {
-                        Text(targetsError)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    } else if savedTargets.isEmpty {
-                        Text("No saved email addresses yet. Add one in Account → Email Notifications, or turn off email notifications.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     } else {
-                        VStack(spacing: 6) {
-                            ForEach(savedTargets) { target in
-                                let selected = RequestNotificationSelectionUtils.isSelected(target.target, in: selectedEmails)
-                                Button {
-                                    AppHaptics.selection()
-                                    selectedEmails = RequestNotificationSelectionUtils.toggle(target.target, in: selectedEmails)
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: selected ? "checkmark.square.fill" : "square")
-                                            .foregroundStyle(selected ? Color.watchAccent : .secondary)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(target.target)
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(.primary)
-                                            if let label = target.label, !label.isEmpty {
-                                                Text(label)
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.secondary)
+                        if let targetsError {
+                            Text(targetsError)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+
+                        if !savedTargets.isEmpty {
+                            HStack {
+                                Text("Select email addresses (\(selectedEmails.count) selected)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(savedTargets.count) / \(maxPerChannel) saved")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            VStack(spacing: 6) {
+                                ForEach(savedTargets) { target in
+                                    let selected = RequestNotificationSelectionUtils.isSelected(target.target, in: selectedEmails)
+                                    Button {
+                                        AppHaptics.selection()
+                                        selectedEmails = RequestNotificationSelectionUtils.toggle(target.target, in: selectedEmails)
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: selected ? "checkmark.square.fill" : "square")
+                                                .foregroundStyle(selected ? Color.watchAccent : .secondary)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(target.target)
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(.primary)
+                                                if let label = target.label, !label.isEmpty {
+                                                    Text(label)
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            Spacer()
+                                            if target.isDefault {
+                                                Text("Default")
+                                                    .font(.caption2.weight(.semibold))
+                                                    .foregroundStyle(Color.watchAccent)
                                             }
                                         }
-                                        Spacer()
-                                        if target.isDefault {
-                                            Text("Default")
-                                                .font(.caption2.weight(.semibold))
-                                                .foregroundStyle(Color.watchAccent)
+                                        .padding(10)
+                                        .editorialInsetSubCard(highlighted: selected)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(isSubmitting)
+                                    .accessibilityIdentifier("requestSheet.emailTarget.\(target.id)")
+                                }
+                            }
+                        } else {
+                            Text("No saved email addresses yet. Add one below to receive an email when this request finishes.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if !atTargetLimit {
+                            if inlineAddOpen || savedTargets.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        TextField("Add email address…", text: $inlineEmailInput)
+                                            .keyboardType(.emailAddress)
+                                            .textInputAutocapitalization(.never)
+                                            .autocorrectionDisabled()
+                                            .font(.caption)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 8)
+                                            .editorialInsetSubCard()
+                                            .disabled(isAddingInlineTarget || isSubmitting)
+                                            .onChange(of: inlineEmailInput) { _, _ in
+                                                inlineAddError = nil
+                                            }
+                                            .onSubmit {
+                                                Task { await saveInlineEmailTarget() }
+                                            }
+                                            .accessibilityIdentifier("requestSheet.inlineEmailField")
+
+                                        Button {
+                                            Task { await saveInlineEmailTarget() }
+                                        } label: {
+                                            if isAddingInlineTarget {
+                                                ProgressView()
+                                                    .controlSize(.small)
+                                            } else {
+                                                Text("Save")
+                                                    .font(.caption.weight(.semibold))
+                                            }
+                                        }
+                                        .buttonStyle(.registry)
+                                        .controlSize(.small)
+                                        .disabled(
+                                            isAddingInlineTarget
+                                                || isSubmitting
+                                                || inlineEmailInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        )
+                                        .accessibilityIdentifier("requestSheet.inlineEmailSaveButton")
+
+                                        if !savedTargets.isEmpty {
+                                            Button {
+                                                inlineAddOpen = false
+                                                inlineEmailInput = ""
+                                                inlineAddError = nil
+                                            } label: {
+                                                Image(systemName: "xmark")
+                                                    .font(.caption.weight(.bold))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(isAddingInlineTarget)
+                                            .accessibilityLabel("Cancel add email")
+                                            .accessibilityIdentifier("requestSheet.inlineEmailCancelButton")
                                         }
                                     }
-                                    .padding(10)
-                                    .editorialInsetSubCard(highlighted: selected)
+
+                                    if let inlineAddError {
+                                        Text(inlineAddError)
+                                            .font(.caption2)
+                                            .foregroundStyle(.red)
+                                            .accessibilityIdentifier("requestSheet.inlineEmailError")
+                                    }
+                                }
+                            } else {
+                                Button {
+                                    inlineAddError = nil
+                                    inlineAddOpen = true
+                                } label: {
+                                    Label("Add Email", systemImage: "plus.circle")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.watchAccent)
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(isSubmitting)
-                                .accessibilityIdentifier("requestSheet.emailTarget.\(target.id)")
+                                .accessibilityIdentifier("requestSheet.addEmailButton")
                             }
+                        } else {
+                            HStack {
+                                Text("Saved email limit reached.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text("\(savedTargets.count) / \(maxPerChannel)")
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .accessibilityIdentifier("requestSheet.emailLimitReached")
                         }
 
                         if notifyNeedsSelection {
@@ -573,6 +730,9 @@ struct CreateRequestSheet: View {
                 channel: "email"
             )
             savedTargets = response.targets
+            if response.maxPerChannel > 0 {
+                maxPerChannel = response.maxPerChannel
+            }
             let initial = RequestNotificationSelectionUtils.computeInitialSelection(from: response.targets)
             notifyByEmail = initial.enabled
             selectedEmails = initial.selectedEmails
@@ -580,6 +740,50 @@ struct CreateRequestSheet: View {
             targetsError = error.localizedDescription
             notifyByEmail = false
             selectedEmails = []
+        }
+    }
+
+    private func saveInlineEmailTarget() async {
+        guard !isAddingInlineTarget, !atTargetLimit, let token = session.activeToken else { return }
+
+        let validation = NotificationUtils.validateEmailTargetInput(
+            inlineEmailInput,
+            existingTargets: savedTargets,
+            maxPerChannel: maxPerChannel
+        )
+        switch validation {
+        case .failure(let error):
+            AppHaptics.warning()
+            inlineAddError = error.localizedDescription
+            return
+        case .success(let normalizedEmail):
+            isAddingInlineTarget = true
+            inlineAddError = nil
+            defer { isAddingInlineTarget = false }
+
+            do {
+                let payload = CreateNotificationTargetPayload.email(
+                    target: normalizedEmail,
+                    isAdmin: user.role == .admin
+                )
+                let response = try await session.apiClient.createNotificationTarget(
+                    baseURL: server.baseURL,
+                    token: token,
+                    serverID: server.id,
+                    payload: payload
+                )
+                savedTargets.append(response.target)
+                if !RequestNotificationSelectionUtils.isSelected(response.target.target, in: selectedEmails) {
+                    selectedEmails.append(response.target.target)
+                }
+                inlineEmailInput = ""
+                inlineAddOpen = false
+                inlineAddError = nil
+                AppHaptics.success()
+            } catch {
+                AppHaptics.error()
+                inlineAddError = error.localizedDescription
+            }
         }
     }
 
@@ -625,6 +829,9 @@ struct CreateRequestSheet: View {
             idempotencyCoordinator.recordSuccess()
             if let summary = response.creditSummary {
                 liveStore.applyCreditSummary(summary)
+            }
+            if let created = response.request {
+                liveStore.recordCreatedRequest(created)
             }
             liveStore.bumpRequestsRevision()
             AppHaptics.success()
