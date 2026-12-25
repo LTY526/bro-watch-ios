@@ -271,7 +271,7 @@ struct TitleDetailView: View {
                 .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
-        .padding(14)
+        .padding(EditorialLayoutMetrics.outerCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {

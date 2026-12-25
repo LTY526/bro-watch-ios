@@ -56,7 +56,6 @@ struct FulfillExternalSheet: View {
                                     .foregroundStyle(Color.watchAccent)
                                     Spacer()
                                 }
-                                .padding(.horizontal, 4)
                             }
 
                             ForEach(eligibleItems) { item in

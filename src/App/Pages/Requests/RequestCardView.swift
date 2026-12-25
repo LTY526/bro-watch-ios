@@ -235,7 +235,7 @@ struct RequestCardView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(EditorialLayoutMetrics.outerCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .registrySurface()
     }

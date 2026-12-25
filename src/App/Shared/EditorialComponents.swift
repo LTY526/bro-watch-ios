@@ -4,8 +4,8 @@ import UIKit
 
 enum EditorialLayoutMetrics {
     static let screenHorizontalPadding: CGFloat = 16
-    static let outerCardPadding: CGFloat = 12
-    static let headerHorizontalInset: CGFloat = 6
+    static let outerCardPadding: CGFloat = 16
+    static let headerHorizontalInset: CGFloat = 0
     static let summaryTileRadius: CGFloat = 16
     static let insetRowHorizontalPadding: CGFloat = 12
     static let insetRowSpacing: CGFloat = 8
@@ -13,7 +13,7 @@ enum EditorialLayoutMetrics {
     static let tabBarScrollClearance: CGFloat = 88
 
     static func innerCornerRadius(for cardRadius: CGFloat) -> CGFloat {
-        max(10, cardRadius - outerCardPadding)
+        max(12, cardRadius - outerCardPadding)
     }
 }
 
@@ -408,7 +408,7 @@ struct EditorialEmptyStateCard: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 24)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, EditorialLayoutMetrics.outerCardPadding)
 
         if inSurface {
             content.registrySurface()
