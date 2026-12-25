@@ -24,12 +24,11 @@ struct AppShell: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             NavigationStack {
-                ShellStubTabView(
-                    title: "Discover",
-                    subtitle: "Browse trending catalogs, search titles, and inspect media details.",
-                    milestone: "Arriving in T05",
-                    systemImage: "safari.fill",
-                    identifier: "shell.stub.discover"
+                DiscoverView(
+                    user: user,
+                    server: server,
+                    apiClient: session.apiClient,
+                    token: session.activeToken ?? ""
                 )
                 .globalShellToolbar(
                     onOpenNotifications: { showingNotifications = true },
