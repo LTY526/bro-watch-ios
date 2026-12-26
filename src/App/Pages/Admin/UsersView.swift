@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct UsersView: View {
     @Environment(AuthSessionStore.self) private var session
@@ -15,6 +18,7 @@ struct UsersView: View {
     @State private var showingCreateSheet: Bool = false
     @State private var editingUser: UserDTO?
     @State private var creditsUser: UserDTO?
+    @State private var emailsUser: UserDTO?
     @State private var deletingUser: UserDTO?
     @State private var isDeleting: Bool = false
 
@@ -124,6 +128,12 @@ struct UsersView: View {
                 users = users.map { $0.id == target.id ? $0.withCredits(updatedSummary) : $0 }
             }
         }
+        .sheet(item: $emailsUser) { target in
+            UserEmailsSheet(
+                account: target,
+                emailEnabled: liveStore.emailEnabled
+            )
+        }
         .confirmationDialog(
             "Delete User?",
             isPresented: Binding(
@@ -196,6 +206,8 @@ struct UsersView: View {
                 Spacer(minLength: 8)
             }
 
+            userEmailsRow(account)
+
             HStack(spacing: 8) {
                 if creditsEnabled {
                     Button {
@@ -244,6 +256,68 @@ struct UsersView: View {
     }
 
     @ViewBuilder
+    private func userEmailsRow(_ account: UserDTO) -> some View {
+        let emailSummary = UserAdminUtils.summarizeEmails(for: account)
+        if let primaryEmail = emailSummary.primaryEmail {
+            Button {
+                AppHaptics.selection()
+                emailsUser = account
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "envelope.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.watchAccent)
+
+                    Text(primaryEmail)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    if emailSummary.extraCount > 0 {
+                        StatusPillBadge("+\(emailSummary.extraCount)", tint: Color.watchAccent)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    Color.watchPaper.opacity(0.6),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                emailSummary.extraCount > 0
+                    ? "\(primaryEmail) and \(emailSummary.extraCount) more registered emails"
+                    : "Registered email \(primaryEmail)"
+            )
+            .accessibilityIdentifier("admin.users.emails.\(account.id)")
+        } else {
+            HStack(spacing: 6) {
+                Image(systemName: "envelope")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                Text("No registered emails")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .accessibilityIdentifier("admin.users.emails.\(account.id)")
+        }
+    }
+
+    @ViewBuilder
     private func creditBadge(for account: UserDTO, credits: CreditSummaryDTO) -> some View {
         if account.role == .admin || credits.unlimited {
             StatusPillBadge("∞", tint: Color.watchAccent)
@@ -276,6 +350,9 @@ struct UsersView: View {
                 serverID: server.id
             )
             users = response.users
+            if let currentEmails = emailsUser {
+                emailsUser = response.users.first { $0.id == currentEmails.id }
+            }
             loadError = nil
         } catch {
             loadError = error.localizedDescription
@@ -608,6 +685,152 @@ private struct EditUserSheet: View {
                 session.cancelSelfCredentialUpdate(for: server.id)
             }
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Registered Emails Sheet
+
+private struct UserEmailsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let account: UserDTO
+    let emailEnabled: Bool
+
+    @State private var copiedKey: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                    if !emailEnabled {
+                        InlineStatusBanner(
+                            message: "Outbound email notifications are currently disabled in Settings. Saved addresses remain visible here.",
+                            style: .warning
+                        )
+                        .accessibilityIdentifier("admin.userEmails.disabledBanner")
+                    }
+
+                    if account.emails.isEmpty {
+                        EditorialEmptyStateCard(
+                            systemImage: "envelope.badge.shield.half.filled",
+                            title: "No Registered Emails",
+                            subtitle: "\(account.username) has not saved any notification emails yet."
+                        )
+                    } else {
+                        EditorialCardContainer(
+                            title: account.username,
+                            trailing: "\(account.emails.count) saved",
+                            footer: "Notification emails are managed by each user in their Account settings."
+                        ) {
+                            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                                ForEach(account.emails) { item in
+                                    emailRow(item)
+                                }
+
+                                if account.emails.count > 1 {
+                                    Button {
+                                        copyText(
+                                            UserAdminUtils.formatEmailsForCopy(account.emails),
+                                            key: "__all__"
+                                        )
+                                    } label: {
+                                        Label(
+                                            copiedKey == "__all__" ? "Copied All Emails" : "Copy All Emails",
+                                            systemImage: copiedKey == "__all__" ? "checkmark" : "doc.on.doc"
+                                        )
+                                        .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.registryOutline)
+                                    .controlSize(.small)
+                                    .accessibilityIdentifier("admin.userEmails.copyAllButton")
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            }
+            .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle("Registered Emails")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("admin.userEmails.doneButton")
+                }
+            }
+        }
+        .tint(Color.watchAccent)
+    }
+
+    private func emailRow(_ item: UserEmailDTO) -> some View {
+        let isCopied = copiedKey == item.email
+        return HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.email)
+                    .font(.subheadline.monospaced().weight(.medium))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if (item.label?.isEmpty == false) || item.isDefault || (account.role == .admin && item.receiveAdminAlerts) {
+                    HStack(spacing: 6) {
+                        if let label = item.label, !label.isEmpty {
+                            Text(label)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Color.watchAccent)
+                        }
+                        if item.isDefault {
+                            StatusPillBadge("DEFAULT", tint: Color.watchAccent)
+                        }
+                        if account.role == .admin && item.receiveAdminAlerts {
+                            StatusPillBadge("ADMIN ALERTS", tint: .secondary)
+                        }
+                    }
+                }
+
+                if item.createdAt > 0 {
+                    Text("Added \(CreditUtils.formatLedgerTimestamp(epochMs: item.createdAt))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                copyText(item.email, key: item.email)
+            } label: {
+                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isCopied ? Color.watchAccent : .secondary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Copy \(item.email)")
+            .accessibilityIdentifier("admin.userEmails.copy.\(item.id)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .editorialInsetSubCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("admin.userEmails.row.\(item.id)")
+    }
+
+    private func copyText(_ text: String, key: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = text
+        #endif
+        AppHaptics.selection()
+        copiedKey = key
+        Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            if copiedKey == key {
+                copiedKey = nil
+            }
         }
     }
 }

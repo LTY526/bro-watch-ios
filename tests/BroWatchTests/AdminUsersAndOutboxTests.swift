@@ -473,4 +473,47 @@ final class AdminUsersAndOutboxTests: XCTestCase {
             }
         }
     }
+
+    func testUserEmailsDecodingSummaryAndWithCreditsPreservation() throws {
+        let withEmailsJSON = #"{"users":[{"id":1,"username":"admin","role":"admin","createdAt":1700000000000,"updatedAt":1700000000000,"credits":null,"emails":[{"id":11,"email":"ops@example.com","label":"Ops","isDefault":true,"receiveAdminAlerts":true,"createdAt":1700000000000}]},{"id":2,"username":"alex","role":"user","createdAt":1700000001000,"updatedAt":1700000001000,"credits":null,"emails":[{"id":21,"email":"alex@example.com","label":"Personal","isDefault":true,"receiveAdminAlerts":false,"createdAt":1700000001000},{"id":22,"email":"alex.work@example.com","label":null,"isDefault":false,"receiveAdminAlerts":false,"createdAt":1700000002000}]},{"id":3,"username":"legacy","role":"user","createdAt":1700000003000,"updatedAt":1700000003000,"credits":null}]}"#
+
+        let decoded = try JSONDecoder().decode(UsersListResponse.self, from: Data(withEmailsJSON.utf8))
+        XCTAssertEqual(decoded.users.count, 3)
+
+        let admin = decoded.users[0]
+        XCTAssertEqual(admin.emails.count, 1)
+        XCTAssertTrue(admin.emails[0].receiveAdminAlerts)
+        XCTAssertEqual(
+            UserAdminUtils.summarizeEmails(for: admin),
+            UserEmailsSummary(primaryEmail: "ops@example.com", extraCount: 0, totalCount: 1)
+        )
+
+        let alex = decoded.users[1]
+        XCTAssertEqual(alex.emails.count, 2)
+        XCTAssertEqual(
+            UserAdminUtils.summarizeEmails(for: alex),
+            UserEmailsSummary(primaryEmail: "alex@example.com", extraCount: 1, totalCount: 2)
+        )
+        XCTAssertEqual(
+            UserAdminUtils.formatEmailsForCopy(alex.emails),
+            "alex@example.com, alex.work@example.com"
+        )
+
+        let updatedAlex = alex.withCredits(
+            CreditSummaryDTO(
+                enabled: true, unlimited: false, balance: 9, dailyAllowance: 10,
+                dailyAllowanceOverride: 10, defaultDailyCredits: 5, serverTimezone: "UTC",
+                lastRefillDay: "2026-12-25", nextRefillAt: nil
+            )
+        )
+        XCTAssertEqual(updatedAlex.emails, alex.emails)
+
+        // Backwards compatibility when server omits `emails`
+        let legacy = decoded.users[2]
+        XCTAssertTrue(legacy.emails.isEmpty)
+        XCTAssertEqual(
+            UserAdminUtils.summarizeEmails(for: legacy),
+            UserEmailsSummary(primaryEmail: nil, extraCount: 0, totalCount: 0)
+        )
+    }
 }

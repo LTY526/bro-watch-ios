@@ -1,5 +1,20 @@
 import Foundation
 
+struct UserEmailDTO: Codable, Equatable, Identifiable, Sendable {
+    let id: Int
+    let email: String
+    let label: String?
+    let isDefault: Bool
+    let receiveAdminAlerts: Bool
+    let createdAt: Int64
+}
+
+struct UserEmailsSummary: Equatable, Sendable {
+    let primaryEmail: String?
+    let extraCount: Int
+    let totalCount: Int
+}
+
 struct UserDTO: Codable, Equatable, Identifiable, Sendable {
     let id: Int
     let username: String
@@ -7,6 +22,40 @@ struct UserDTO: Codable, Equatable, Identifiable, Sendable {
     let createdAt: Int64
     let updatedAt: Int64
     let credits: CreditSummaryDTO?
+    let emails: [UserEmailDTO]
+
+    init(
+        id: Int,
+        username: String,
+        role: UserRole,
+        createdAt: Int64,
+        updatedAt: Int64,
+        credits: CreditSummaryDTO?,
+        emails: [UserEmailDTO] = []
+    ) {
+        self.id = id
+        self.username = username
+        self.role = role
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.credits = credits
+        self.emails = emails
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, username, role, createdAt, updatedAt, credits, emails
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int.self, forKey: .id)
+        username = try container.decode(String.self, forKey: .username)
+        role = try container.decode(UserRole.self, forKey: .role)
+        createdAt = try container.decode(Int64.self, forKey: .createdAt)
+        updatedAt = try container.decode(Int64.self, forKey: .updatedAt)
+        credits = try container.decodeIfPresent(CreditSummaryDTO.self, forKey: .credits)
+        emails = try container.decodeIfPresent([UserEmailDTO].self, forKey: .emails) ?? []
+    }
 
     func withCredits(_ credits: CreditSummaryDTO?) -> UserDTO {
         UserDTO(
@@ -15,7 +64,8 @@ struct UserDTO: Codable, Equatable, Identifiable, Sendable {
             role: role,
             createdAt: createdAt,
             updatedAt: updatedAt,
-            credits: credits
+            credits: credits,
+            emails: emails
         )
     }
 }
@@ -220,5 +270,20 @@ enum UserAdminUtils: Sendable {
             }
         }
         return nil
+    }
+
+    static func summarizeEmails(for user: UserDTO) -> UserEmailsSummary {
+        guard let first = user.emails.first else {
+            return UserEmailsSummary(primaryEmail: nil, extraCount: 0, totalCount: 0)
+        }
+        return UserEmailsSummary(
+            primaryEmail: first.email,
+            extraCount: max(0, user.emails.count - 1),
+            totalCount: user.emails.count
+        )
+    }
+
+    static func formatEmailsForCopy(_ emails: [UserEmailDTO]) -> String {
+        emails.map(\.email).joined(separator: ", ")
     }
 }

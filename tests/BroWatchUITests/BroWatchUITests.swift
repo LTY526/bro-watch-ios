@@ -447,6 +447,15 @@ final class BroWatchUITests: XCTestCase {
         usersLink.tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["admin.users.row.2"].waitForExistence(timeout: 5))
+
+        // Inspect registered emails sheet for alex (#2)
+        let alexEmailsButton = app.buttons["admin.users.emails.2"]
+        XCTAssertTrue(alexEmailsButton.waitForExistence(timeout: 5))
+        alexEmailsButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.userEmails.row.2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["admin.userEmails.row.3"].waitForExistence(timeout: 5))
+        app.buttons["admin.userEmails.doneButton"].tap()
+
         app.buttons["admin.users.addButton"].tap()
 
         let newUsername = app.textFields["admin.users.create.usernameField"]

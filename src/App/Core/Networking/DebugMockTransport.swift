@@ -1914,7 +1914,17 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                     enabled: true, unlimited: true, balance: nil, dailyAllowance: nil,
                     dailyAllowanceOverride: nil, defaultDailyCredits: 5, serverTimezone: "UTC",
                     lastRefillDay: nil, nextRefillAt: nil
-                )
+                ),
+                emails: [
+                    UserEmailDTO(
+                        id: 1,
+                        email: "ops@example.com",
+                        label: "Ops",
+                        isDefault: true,
+                        receiveAdminAlerts: true,
+                        createdAt: 1_700_000_000_000
+                    ),
+                ]
             ),
             UserDTO(
                 id: 2,
@@ -1926,7 +1936,25 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                     enabled: true, unlimited: false, balance: 4, dailyAllowance: 5,
                     dailyAllowanceOverride: nil, defaultDailyCredits: 5, serverTimezone: "UTC",
                     lastRefillDay: "2026-12-25", nextRefillAt: nil
-                )
+                ),
+                emails: [
+                    UserEmailDTO(
+                        id: 2,
+                        email: "alex@example.com",
+                        label: "Personal",
+                        isDefault: true,
+                        receiveAdminAlerts: false,
+                        createdAt: 1_700_000_100_000
+                    ),
+                    UserEmailDTO(
+                        id: 3,
+                        email: "alex.work@example.com",
+                        label: "Work",
+                        isDefault: false,
+                        receiveAdminAlerts: false,
+                        createdAt: 1_700_000_200_000
+                    ),
+                ]
             ),
         ]
     }
