@@ -7,6 +7,8 @@ extension BroWatchAPIClient {
         serverID: UUID,
         status: String? = nil,
         visibility: RequestVisibility? = nil,
+        sortBy: RequestSortBy? = nil,
+        sortDir: RequestSortDir? = nil,
         page: Int = 1,
         pageSize: Int = RequestUtils.defaultPageSize,
         limit: Int? = nil
@@ -24,11 +26,51 @@ extension BroWatchAPIClient {
         if let visibility {
             queryItems.append(URLQueryItem(name: "visibility", value: visibility.rawValue))
         }
+        if let sortBy {
+            queryItems.append(URLQueryItem(name: "sortBy", value: sortBy.rawValue))
+        }
+        if let sortDir {
+            queryItems.append(URLQueryItem(name: "sortDir", value: sortDir.rawValue))
+        }
         return try await request(
             baseURL: baseURL,
             path: "/api/requests",
             method: "GET",
             queryItems: queryItems,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func bulkHideRequests(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        requestIds: [Int]
+    ) async throws -> BulkHideResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/requests/bulk-hide",
+            method: "POST",
+            body: BulkRequestVisibilityPayload(requestIds: requestIds),
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func bulkUnhideRequests(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        requestIds: [Int]
+    ) async throws -> BulkUnhideResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/requests/bulk-unhide",
+            method: "POST",
+            body: BulkRequestVisibilityPayload(requestIds: requestIds),
             token: token,
             serverID: serverID,
             requiresAuth: true

@@ -10,8 +10,23 @@ struct RequestMutationFailure: Error, Equatable, LocalizedError, Sendable {
 
 struct RequestUndoAction: Equatable, Sendable {
     let requestId: Int
+    let requestIds: [Int]
     let title: String
     let wasHidden: Bool
+
+    init(requestId: Int, title: String, wasHidden: Bool) {
+        self.requestId = requestId
+        self.requestIds = [requestId]
+        self.title = title
+        self.wasHidden = wasHidden
+    }
+
+    init(requestIds: [Int], title: String, wasHidden: Bool) {
+        self.requestId = requestIds.first ?? 0
+        self.requestIds = requestIds
+        self.title = title
+        self.wasHidden = wasHidden
+    }
 }
 
 private struct RequestSSEEventPayload: Decodable, Sendable {
@@ -21,8 +36,23 @@ private struct RequestSSEEventPayload: Decodable, Sendable {
 private struct RequestVisibilitySSEPayload: Decodable, Sendable {
     let userId: Int?
     let requestId: Int?
+    let requestIds: [Int]?
     let hidden: Bool?
     let hiddenCount: Int?
+
+    var affectedRequestIDs: [Int] {
+        var seen = Set<Int>()
+        var ids: [Int] = []
+        if let requestIds {
+            for id in requestIds where seen.insert(id).inserted {
+                ids.append(id)
+            }
+        }
+        if let requestId, seen.insert(requestId).inserted {
+            ids.append(requestId)
+        }
+        return ids
+    }
 }
 
 @MainActor
@@ -41,6 +71,10 @@ final class RequestsStore {
 
     private(set) var activeFilter: RequestFilterTab = .all
     private(set) var visibility: RequestVisibility = .active
+    private(set) var sortBy: RequestSortBy = .createdAt
+    private(set) var sortDir: RequestSortDir = .desc
+    private(set) var isSelecting: Bool = false
+    private(set) var selectedRequestIDs: Set<Int> = []
     private(set) var hiddenCount: Int = 0
     private(set) var requests: [RequestDTO] = []
     private(set) var statusCounts: RequestStatusCounts = .zero
@@ -88,8 +122,36 @@ final class RequestsStore {
     @ObservationIgnored private var lastHandledRequestsRevision: Int = 0
     @ObservationIgnored private let decoder = JSONDecoder()
 
+    private static let maxSilentRefetchPages = 5
+    private static let maxBulkSelectionLimit = 200
+
     var hasMorePages: Bool {
         currentPage < totalPages
+    }
+
+    var availableSortOptions: [RequestSortBy] {
+        RequestSortBy.availableOptions(
+            isAdmin: context?.user.role == .admin,
+            visibility: visibility
+        )
+    }
+
+    func isSelectable(_ request: RequestDTO) -> Bool {
+        switch visibility {
+        case .hidden:
+            true
+        case .active:
+            RequestUtils.canHide(request)
+        }
+    }
+
+    var selectableLoadedRequestIDs: [Int] {
+        requests.filter { isSelectable($0) }.map(\.id)
+    }
+
+    var allSelectableLoadedAreSelected: Bool {
+        let eligible = selectableLoadedRequestIDs
+        return !eligible.isEmpty && eligible.allSatisfy { selectedRequestIDs.contains($0) }
     }
 
     init(
@@ -178,6 +240,10 @@ final class RequestsStore {
         guard activeFilter != filter || visibility != .active || !hasLoadedOnce else { return }
         activeFilter = filter
         visibility = .active
+        if sortBy == .hiddenAt {
+            sortBy = .createdAt
+        }
+        clearSelection()
         listGeneration += 1
         currentPage = 1
         totalPages = 1
@@ -191,6 +257,10 @@ final class RequestsStore {
     func setVisibility(_ nextVisibility: RequestVisibility) async {
         guard visibility != nextVisibility || !hasLoadedOnce else { return }
         visibility = nextVisibility
+        if nextVisibility == .active && sortBy == .hiddenAt {
+            sortBy = .createdAt
+        }
+        clearSelection()
         listGeneration += 1
         currentPage = 1
         totalPages = 1
@@ -203,6 +273,64 @@ final class RequestsStore {
 
     func toggleVisibility() async {
         await setVisibility(visibility == .hidden ? .active : .hidden)
+    }
+
+    func setSort(by nextSortBy: RequestSortBy, dir nextSortDir: RequestSortDir? = nil) async {
+        var normalizedSortBy = nextSortBy
+        if normalizedSortBy == .username && context?.user.role != .admin {
+            normalizedSortBy = .createdAt
+        }
+        if normalizedSortBy == .hiddenAt && visibility != .hidden {
+            normalizedSortBy = .createdAt
+        }
+        let resolvedDir = nextSortDir ?? sortDir
+        guard sortBy != normalizedSortBy || sortDir != resolvedDir || !hasLoadedOnce else { return }
+        sortBy = normalizedSortBy
+        sortDir = resolvedDir
+        clearSelection()
+        listGeneration += 1
+        currentPage = 1
+        totalPages = 1
+        total = 0
+        requests = []
+        loadError = nil
+        isLoadingMore = false
+        await fetchPage(1, replace: true, silent: false, expectedGeneration: listGeneration)
+    }
+
+    func toggleSortDirection() async {
+        await setSort(by: sortBy, dir: sortDir.toggled)
+    }
+
+    // MARK: - Multi-Select State
+
+    func setSelecting(_ selecting: Bool) {
+        isSelecting = selecting
+        if !selecting {
+            selectedRequestIDs.removeAll()
+        } else {
+            pruneSelectionToSelectableLoaded()
+        }
+    }
+
+    func toggleSelection(for request: RequestDTO) {
+        guard isSelectable(request) else { return }
+        if selectedRequestIDs.contains(request.id) {
+            selectedRequestIDs.remove(request.id)
+        } else {
+            selectedRequestIDs.insert(request.id)
+        }
+    }
+
+    func selectAllLoaded() {
+        selectedRequestIDs = Set(selectableLoadedRequestIDs)
+    }
+
+    func clearSelection(exitSelectionMode: Bool = true) {
+        selectedRequestIDs.removeAll()
+        if exitSelectionMode {
+            isSelecting = false
+        }
     }
 
     func refreshPageOne(replace: Bool = false, silent: Bool = false) async {
@@ -230,6 +358,8 @@ final class RequestsStore {
                 serverID: context.server.id,
                 status: requestedVisibility == .hidden ? nil : activeFilter.statusQuery,
                 visibility: requestedVisibility,
+                sortBy: sortBy,
+                sortDir: sortDir,
                 page: targetPage,
                 pageSize: pageSize
             )
@@ -237,11 +367,8 @@ final class RequestsStore {
 
             applyStatusCounts(response.statusCounts)
             hiddenCount = max(0, response.hiddenCount)
-            if requestedVisibility == .hidden {
-                requests = RequestUtils.mergePaginatedPreservingOrder(existing: requests, incoming: response.requests)
-            } else {
-                requests = RequestUtils.mergePaginated(existing: requests, incoming: response.requests)
-            }
+            requests = RequestUtils.mergePaginatedPreservingOrder(existing: requests, incoming: response.requests)
+            pruneSelectionToSelectableLoaded()
             if let pagination = response.pagination {
                 currentPage = pagination.page
                 totalPages = max(1, pagination.totalPages)
@@ -441,9 +568,141 @@ final class RequestsStore {
         }
     }
 
+    func bulkHideSelected() async -> Bool {
+        guard let context, !isMutating, visibility == .active else { return false }
+        let targetIDs = Array(
+            requests
+                .filter { selectedRequestIDs.contains($0.id) && RequestUtils.canHide($0) }
+                .map(\.id)
+                .prefix(Self.maxBulkSelectionLimit)
+        )
+        guard !targetIDs.isEmpty else { return false }
+
+        isMutating = true
+        clearBanners()
+        defer { isMutating = false }
+
+        do {
+            let response = try await apiClient.bulkHideRequests(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                requestIds: targetIDs
+            )
+            hiddenCount = max(0, response.hiddenCount)
+            let hiddenSet = Set(response.hiddenIds)
+            if let detail = activeDetail, hiddenSet.contains(detail.id) {
+                activeDetail = detail.withHidden(true)
+            }
+            requests.removeAll { hiddenSet.contains($0.id) }
+            clearSelection(exitSelectionMode: true)
+
+            let hidCount = response.hiddenIds.count
+            let skippedCount = response.skippedIds.count
+            if hidCount > 0 {
+                if skippedCount > 0 {
+                    feedbackBanner = "Hid \(hidCount) \(hidCount == 1 ? "request" : "requests") (\(skippedCount) skipped because \(skippedCount == 1 ? "it is" : "they are") active)."
+                } else {
+                    feedbackBanner = "Hid \(hidCount) \(hidCount == 1 ? "request" : "requests")."
+                }
+                undoAction = RequestUndoAction(
+                    requestIds: response.hiddenIds,
+                    title: "\(hidCount) \(hidCount == 1 ? "request" : "requests")",
+                    wasHidden: true
+                )
+            } else if skippedCount > 0 {
+                warningBanner = "Skipped \(skippedCount) \(skippedCount == 1 ? "request" : "requests") because \(skippedCount == 1 ? "it is" : "they are") active or unavailable."
+            }
+
+            await refreshPageOne(silent: true)
+            return hidCount > 0
+        } catch {
+            if let apiError = error as? APIError,
+               case .http(let statusCode, _, _, _, _) = apiError,
+               statusCode == 404 {
+                loadError = "Bulk hide requires a newer Bro Watch server version."
+            } else {
+                loadError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
+    func bulkUnhideSelected() async -> Bool {
+        guard visibility == .hidden else { return false }
+        let targetIDs = Array(
+            requests
+                .filter { selectedRequestIDs.contains($0.id) }
+                .map(\.id)
+                .prefix(Self.maxBulkSelectionLimit)
+        )
+        guard !targetIDs.isEmpty else { return false }
+        return await bulkUnhide(requestIds: targetIDs)
+    }
+
+    func bulkUnhide(requestIds: [Int]) async -> Bool {
+        guard let context, !isMutating else { return false }
+        var seen = Set<Int>()
+        let normalizedIDs = Array(
+            requestIds
+                .filter { $0 > 0 && seen.insert($0).inserted }
+                .prefix(Self.maxBulkSelectionLimit)
+        )
+        guard !normalizedIDs.isEmpty else { return false }
+
+        isMutating = true
+        clearBanners()
+        defer { isMutating = false }
+
+        do {
+            let response = try await apiClient.bulkUnhideRequests(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id,
+                requestIds: normalizedIDs
+            )
+            hiddenCount = max(0, response.hiddenCount)
+            let unhiddenSet = Set(response.unhiddenIds)
+            if let detail = activeDetail, unhiddenSet.contains(detail.id) {
+                activeDetail = detail.withHidden(false)
+            }
+            if visibility == .hidden {
+                requests.removeAll { unhiddenSet.contains($0.id) }
+            }
+            clearSelection(exitSelectionMode: true)
+
+            let restoredCount = response.unhiddenIds.count
+            if restoredCount > 0 {
+                feedbackBanner = "Restored \(restoredCount) \(restoredCount == 1 ? "request" : "requests")."
+            } else {
+                warningBanner = "No hidden requests were restored."
+            }
+            undoAction = nil
+
+            if visibility == .hidden && hiddenCount == 0 {
+                await setVisibility(.active)
+            } else {
+                await refreshPageOne(silent: true)
+            }
+            return restoredCount > 0
+        } catch {
+            if let apiError = error as? APIError,
+               case .http(let statusCode, _, _, _, _) = apiError,
+               statusCode == 404 {
+                loadError = "Bulk restore requires a newer Bro Watch server version."
+            } else {
+                loadError = error.localizedDescription
+            }
+            return false
+        }
+    }
+
     func performUndo() async -> Bool {
         guard let action = undoAction else { return false }
         if action.wasHidden {
+            if action.requestIds.count > 1 {
+                return await bulkUnhide(requestIds: action.requestIds)
+            }
             return await unhideRequest(id: action.requestId, title: action.title)
         }
         return false
@@ -689,12 +948,18 @@ final class RequestsStore {
 
         do {
             let requestedVisibility = visibility
+            let requestedStatus = requestedVisibility == .hidden ? nil : activeFilter.statusQuery
+            let requestedSortBy = sortBy
+            let requestedSortDir = sortDir
+            let previousCurrentPage = currentPage
             let response = try await apiClient.fetchRequests(
                 baseURL: context.server.baseURL,
                 token: context.token,
                 serverID: context.server.id,
-                status: requestedVisibility == .hidden ? nil : activeFilter.statusQuery,
+                status: requestedStatus,
                 visibility: requestedVisibility,
+                sortBy: requestedSortBy,
+                sortDir: requestedSortDir,
                 page: targetPage,
                 pageSize: pageSize
             )
@@ -706,6 +971,10 @@ final class RequestsStore {
 
             if requestedVisibility == .hidden && targetPage == 1 && response.requests.isEmpty && response.hiddenCount == 0 {
                 visibility = .active
+                if sortBy == .hiddenAt {
+                    sortBy = .createdAt
+                }
+                clearSelection()
                 listGeneration += 1
                 currentPage = 1
                 totalPages = 1
@@ -715,42 +984,57 @@ final class RequestsStore {
                 return
             }
 
-            let effectiveSinglePage = (response.pagination?.totalPages ?? 1) <= 1
-            if requestedVisibility == .hidden {
-                if replace || effectiveSinglePage {
-                    requests = RequestUtils.mergePaginatedPreservingOrder(existing: [], incoming: response.requests)
-                    currentPage = response.pagination?.page ?? targetPage
-                } else {
-                    requests = RequestUtils.mergePageOneRefreshPreservingOrder(
-                        existing: requests,
-                        pageOne: response.requests,
-                        currentPage: currentPage
-                    )
-                    currentPage = max(currentPage, response.pagination?.page ?? 1)
+            var merged = RequestUtils.mergePaginatedPreservingOrder(existing: [], incoming: response.requests)
+            var loadedPage = response.pagination?.page ?? targetPage
+            var nextTotalPages = max(1, response.pagination?.totalPages ?? 1)
+            var nextTotal = response.pagination?.total ?? merged.count
+
+            let shouldRefetchLoadedPages = !replace
+                && targetPage == 1
+                && previousCurrentPage > 1
+                && nextTotalPages > 1
+                && previousCurrentPage <= Self.maxSilentRefetchPages
+
+            if shouldRefetchLoadedPages {
+                let targetMaxPage = min(previousCurrentPage, nextTotalPages)
+                if targetMaxPage >= 2 {
+                    for page in 2...targetMaxPage {
+                        let pageResponse = try await apiClient.fetchRequests(
+                            baseURL: context.server.baseURL,
+                            token: context.token,
+                            serverID: context.server.id,
+                            status: requestedStatus,
+                            visibility: requestedVisibility,
+                            sortBy: requestedSortBy,
+                            sortDir: requestedSortDir,
+                            page: page,
+                            pageSize: pageSize
+                        )
+                        guard gen == listGeneration else { return }
+
+                        applyStatusCounts(pageResponse.statusCounts)
+                        hiddenCount = max(0, pageResponse.hiddenCount)
+                        merged = RequestUtils.mergePaginatedPreservingOrder(existing: merged, incoming: pageResponse.requests)
+                        if let pagination = pageResponse.pagination {
+                            loadedPage = pagination.page
+                            nextTotalPages = max(1, pagination.totalPages)
+                            nextTotal = pagination.total
+                        } else {
+                            loadedPage = page
+                            nextTotal = merged.count
+                        }
+                        if pageResponse.requests.isEmpty || loadedPage >= nextTotalPages {
+                            break
+                        }
+                    }
                 }
-            } else if replace || effectiveSinglePage {
-                requests = RequestUtils.mergePaginated(existing: [], incoming: response.requests)
-                currentPage = response.pagination?.page ?? targetPage
-            } else {
-                requests = RequestUtils.mergePageOneRefresh(
-                    existing: requests,
-                    pageOne: response.requests,
-                    currentPage: currentPage,
-                    filter: activeFilter
-                )
-                currentPage = max(currentPage, response.pagination?.page ?? 1)
             }
 
-            if let pagination = response.pagination {
-                totalPages = max(1, pagination.totalPages)
-                total = pagination.total
-                if currentPage > totalPages {
-                    currentPage = totalPages
-                }
-            } else {
-                totalPages = 1
-                total = requests.count
-            }
+            requests = merged
+            currentPage = min(loadedPage, nextTotalPages)
+            totalPages = nextTotalPages
+            total = nextTotal
+            pruneSelectionToSelectableLoaded()
             loadError = nil
         } catch {
             guard gen == listGeneration else { return }
@@ -820,17 +1104,18 @@ final class RequestsStore {
             if let nextHiddenCount = payload?.hiddenCount {
                 hiddenCount = max(0, nextHiddenCount)
             }
-            if let requestId = payload?.requestId, let hidden = payload?.hidden {
-                if activeDetail?.id == requestId {
-                    activeDetail = activeDetail?.withHidden(hidden)
+            let affectedIDs = payload?.affectedRequestIDs ?? []
+            if !affectedIDs.isEmpty, let hidden = payload?.hidden {
+                let affectedSet = Set(affectedIDs)
+                if let detail = activeDetail, affectedSet.contains(detail.id) {
+                    activeDetail = detail.withHidden(hidden)
                 }
-                if visibility == .active && hidden {
-                    requests.removeAll { $0.id == requestId }
-                } else if visibility == .hidden && !hidden {
-                    requests.removeAll { $0.id == requestId }
+                if (visibility == .active && hidden) || (visibility == .hidden && !hidden) {
+                    requests.removeAll { affectedSet.contains($0.id) }
+                    selectedRequestIDs.subtract(affectedSet)
                 }
             }
-            scheduleLifecycleRefresh(targetRequestID: payload?.requestId)
+            scheduleLifecycleRefresh(targetRequestIDs: affectedIDs)
 
         case "request.created", "request.updated", "request.fulfilled", "request.declined":
             if let liveStore {
@@ -862,11 +1147,15 @@ final class RequestsStore {
     }
 
     private func scheduleLifecycleRefresh(targetRequestID: Int?) {
+        scheduleLifecycleRefresh(targetRequestIDs: targetRequestID.map { [$0] } ?? [])
+    }
+
+    private func scheduleLifecycleRefresh(targetRequestIDs: [Int]) {
         guard context != nil else { return }
-        if let targetRequestID {
-            pendingLifecycleDetailIDs.insert(targetRequestID)
-        } else {
+        if targetRequestIDs.isEmpty {
             pendingLifecycleDetailRefreshAll = true
+        } else {
+            pendingLifecycleDetailIDs.formUnion(targetRequestIDs)
         }
         guard lifecycleRefreshTask == nil else { return }
         let delay = lifecycleDebounceSeconds
@@ -955,17 +1244,24 @@ final class RequestsStore {
         switch visibility {
         case .active:
             if !updated.hidden && activeFilter.matches(updated.status) {
-                requests = RequestUtils.mergePaginated(existing: requests, incoming: [updated])
+                requests = RequestUtils.updateInPlacePreservingOrder(existing: requests, updated: updated)
             } else {
                 requests.removeAll { $0.id == updated.id }
             }
         case .hidden:
             if updated.hidden {
-                requests = RequestUtils.mergePaginatedPreservingOrder(existing: requests, incoming: [updated])
+                requests = RequestUtils.updateInPlacePreservingOrder(existing: requests, updated: updated)
             } else {
                 requests.removeAll { $0.id == updated.id }
             }
         }
+        pruneSelectionToSelectableLoaded()
+    }
+
+    private func pruneSelectionToSelectableLoaded() {
+        guard !selectedRequestIDs.isEmpty else { return }
+        let validIDs = Set(selectableLoadedRequestIDs)
+        selectedRequestIDs.formIntersection(validIDs)
     }
 
     private func resetState() {
@@ -975,6 +1271,10 @@ final class RequestsStore {
         recentlyResolvedDeepLinkID = nil
         activeFilter = .all
         visibility = .active
+        sortBy = .createdAt
+        sortDir = .desc
+        isSelecting = false
+        selectedRequestIDs = []
         hiddenCount = 0
         requests = []
         statusCounts = .zero

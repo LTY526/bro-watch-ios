@@ -2524,6 +2524,7 @@ struct SourcePickerSheet: View {
                     imdbId: context.imdbId,
                     title: context.title,
                     year: context.year,
+                    posterUrl: context.posterUrl,
                     season: context.mediaType == .series ? (context.episodes.first?.season ?? activeSeason) : nil,
                     episode: context.mediaType == .series ? (context.episodes.first?.episode ?? 1) : nil,
                     episodeTitle: context.mediaType == .series ? context.episodes.first?.episodeTitle : nil,
@@ -2551,6 +2552,7 @@ struct SourcePickerSheet: View {
                         payload: payload
                     )
                 }
+                liveStore.bumpRequestsRevision()
                 AppHaptics.success()
                 onCompleted(.directSingle(response.download, subtitleWarnings: response.subtitleWarnings ?? []))
                 dismiss()
@@ -2608,6 +2610,7 @@ struct SourcePickerSheet: View {
                     imdbId: context.imdbId,
                     title: context.title,
                     year: context.year,
+                    posterUrl: context.posterUrl,
                     destinationDir: destinationDir,
                     useJellyfinNaming: useJellyfinNaming,
                     smartNaming: context.mediaType == .series ? smartNaming : nil,
@@ -2630,6 +2633,7 @@ struct SourcePickerSheet: View {
                         items: items
                     )
                 }
+                liveStore.bumpRequestsRevision()
                 AppHaptics.success()
                 onCompleted(.directBatch(response.downloads, subtitleWarnings: response.subtitleWarnings ?? []))
                 dismiss()

@@ -431,13 +431,14 @@ final class SourcePickerTests: XCTestCase {
         XCTAssertEqual(fulfillPayload.dispositions[2].action, .decline)
         XCTAssertEqual(fulfillPayload.dispositions[2].reason, "Not released yet")
 
-        // Direct download payload assembly skips non-download rows
+        // Direct download payload assembly skips non-download rows and forwards posterUrl
         let directPayloads = SourcePickerUtils.buildDirectDownloadPayloads(
             rows: rows,
             mediaType: .series,
             imdbId: "tt11280740",
             title: "Severance",
             year: "2022",
+            posterUrl: "https://images.example.com/severance.jpg",
             destinationDir: "/media/tv",
             useJellyfinNaming: true,
             smartNaming: true,
@@ -447,6 +448,11 @@ final class SourcePickerTests: XCTestCase {
         XCTAssertEqual(directPayloads[0].episode, 1)
         XCTAssertEqual(directPayloads[1].episode, 2)
         XCTAssertEqual(directPayloads[1].extension, "mp4")
+        XCTAssertEqual(directPayloads[0].posterUrl, "https://images.example.com/severance.jpg")
+        XCTAssertEqual(directPayloads[1].posterUrl, "https://images.example.com/severance.jpg")
+        let encodedDirect = try JSONEncoder().encode(directPayloads[0])
+        let encodedDirectJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: encodedDirect) as? [String: Any])
+        XCTAssertEqual(encodedDirectJSON["posterUrl"] as? String, "https://images.example.com/severance.jpg")
     }
 
     // MARK: - API Client Methods (Streams, Batch Match, Files)

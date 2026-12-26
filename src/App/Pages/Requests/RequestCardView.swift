@@ -92,6 +92,9 @@ struct RequestItemStatusPill: View {
 struct RequestCardView: View {
     let request: RequestDTO
     let isAdmin: Bool
+    var isSelecting: Bool = false
+    var isSelected: Bool = false
+    var isSelectable: Bool = true
 
     private var timeline: [RequestTimelineEvent] {
         RequestUtils.buildTimeline(for: request)
@@ -119,6 +122,22 @@ struct RequestCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
+                if isSelecting {
+                    Image(
+                        systemName: isSelected
+                            ? "checkmark.circle.fill"
+                            : (isSelectable ? "circle" : "circle.slash")
+                    )
+                    .font(.title3)
+                    .foregroundStyle(
+                        isSelected
+                            ? Color.watchAccent
+                            : (isSelectable ? Color.secondary : Color.secondary.opacity(0.45))
+                    )
+                    .padding(.top, 2)
+                    .accessibilityIdentifier("requests.card.selectIndicator.\(request.id)")
+                }
+
                 RequestPosterThumbnail(
                     posterURL: request.posterUrl,
                     mediaType: request.mediaType,
@@ -142,9 +161,11 @@ struct RequestCardView: View {
 
                         Spacer(minLength: 4)
 
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+                        if !isSelecting {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
                     }
 
                     // Badges row
@@ -159,6 +180,15 @@ struct RequestCardView: View {
                             fulfillmentMode: request.fulfillmentMode,
                             isAdmin: isAdmin
                         )
+
+                        if request.origin == .direct {
+                            StatusPillBadge(
+                                "DIRECT",
+                                systemImage: "arrow.down.circle.fill",
+                                tint: .indigo
+                            )
+                            .accessibilityIdentifier("requests.card.direct.\(request.id)")
+                        }
 
                         if isAdmin, request.hasOverlap == true {
                             StatusPillBadge(
@@ -247,5 +277,12 @@ struct RequestCardView: View {
         .padding(EditorialLayoutMetrics.outerCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .registrySurface()
+        .overlay {
+            if isSelecting && isSelected {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.watchAccent, lineWidth: 1.5)
+            }
+        }
+        .opacity(isSelecting && !isSelectable ? 0.55 : 1)
     }
 }
