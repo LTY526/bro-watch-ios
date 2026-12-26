@@ -1378,18 +1378,78 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             return encodeJSON(url: url, status: 200, value: BatchMatchResponse(results: results))
 
         case ("GET", "/api/files/roots"):
+            var roots: [MediaRootInfo] = [
+                MediaRootInfo(path: "/media/movies", exists: true, writable: true),
+                MediaRootInfo(path: "/media/tv", exists: true, writable: true),
+            ]
+            var seenPaths = Set(roots.map(\.path))
+            for configured in state.settings.libraryRoots where seenPaths.insert(configured.containerPath).inserted {
+                roots.append(MediaRootInfo(path: configured.containerPath, exists: true, writable: true))
+            }
             return encodeJSON(
                 url: url,
                 status: 200,
-                value: MediaRootsResponse(roots: [
-                    MediaRootInfo(path: "/media/movies", exists: true, writable: true),
-                    MediaRootInfo(path: "/media/tv", exists: true, writable: true),
-                ])
+                value: MediaRootsResponse(
+                    roots: roots,
+                    mode: "dynamic",
+                    browseFilesystemAllowed: true
+                )
             )
 
         case ("GET", "/api/files/browse"):
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            let requested = components?.queryItems?.first(where: { $0.name == "path" })?.value ?? "/media/movies"
+            let scope = components?.queryItems?.first(where: { $0.name == "scope" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawRequested = components?.queryItems?.first(where: { $0.name == "path" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if scope == "filesystem" {
+                let requested = (rawRequested?.isEmpty == false ? rawRequested! : "/")
+                let parentPath: String?
+                if requested == "/" {
+                    parentPath = nil
+                } else {
+                    let parts = requested.split(separator: "/").map(String.init)
+                    parentPath = parts.count <= 1 ? "/" : "/" + parts.dropLast().joined(separator: "/")
+                }
+
+                var dirs: [MediaDirEntry] = []
+                switch requested {
+                case "/":
+                    dirs = [
+                        MediaDirEntry(name: "media", path: "/media", type: "directory", sizeBytes: nil),
+                    ]
+                case "/media":
+                    dirs = [
+                        MediaDirEntry(name: "movies", path: "/media/movies", type: "directory", sizeBytes: nil),
+                        MediaDirEntry(name: "tv", path: "/media/tv", type: "directory", sizeBytes: nil),
+                    ]
+                case "/media/movies":
+                    dirs = [
+                        MediaDirEntry(name: "4K", path: "/media/movies/4K", type: "directory", sizeBytes: nil),
+                    ]
+                case "/media/tv":
+                    dirs = [
+                        MediaDirEntry(name: "Severance (2022)", path: "/media/tv/Severance (2022)", type: "directory", sizeBytes: nil),
+                    ]
+                default:
+                    dirs = []
+                }
+                if let extra = state.customSubdirs[requested] {
+                    dirs.append(contentsOf: extra)
+                }
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: BrowseMediaResult(
+                        path: requested,
+                        mountRoot: "/",
+                        parentPath: parentPath,
+                        directories: dirs,
+                        files: []
+                    )
+                )
+            }
+
+            let requested = (rawRequested?.isEmpty == false ? rawRequested! : "/media/movies")
             let mountRoot = requested.hasPrefix("/media/tv") ? "/media/tv" : "/media/movies"
             let parentPath: String? = (requested == mountRoot) ? nil : mountRoot
             var dirs: [MediaDirEntry] = []

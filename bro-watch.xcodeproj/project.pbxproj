@@ -35,6 +35,7 @@
 		311E7DB19B4A1E890563BB31 /* RequestsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CFD802A8951A14B3BF2DB34 /* RequestsStore.swift */; };
 		33EF4DC8562D37ABBD3AFB1A /* OutboxModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19854F65574CF036404D2D96 /* OutboxModels.swift */; };
 		36C5D1A37FE69E92BB1C24C4 /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9FF3FB864ACF8B3AC9E08F8 /* DownloadsView.swift */; };
+		38AB06008D25E90D7656E53C /* ContainerFolderPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B81A782B2AAC655323FDF3C /* ContainerFolderPickerSheet.swift */; };
 		3C48F54AB4DB7EFFECD5312D /* SettingsPayloadBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FBE0522BFC4EDD9B80CAF04 /* SettingsPayloadBuilder.swift */; };
 		3DC2FD1FA5895808CFACA2C7 /* FulfillExternalSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 044CE578940C03B239059117 /* FulfillExternalSheet.swift */; };
 		43581DA95AFE5BEC60E0E07E /* CatalogCustomizeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62901541ECC206A8D72CBC85 /* CatalogCustomizeSheet.swift */; };
@@ -146,6 +147,7 @@
 		3939137AC5DD00FDE9AC42B3 /* URLNormalizerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URLNormalizerTests.swift; sourceTree = "<group>"; };
 		3C7CEAEA70494AEAC949CA33 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		454E3DF30FB94CE13D6D543E /* NotificationAndCreditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationAndCreditTests.swift; sourceTree = "<group>"; };
+		4B81A782B2AAC655323FDF3C /* ContainerFolderPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContainerFolderPickerSheet.swift; sourceTree = "<group>"; };
 		4DC492B1760DBA9FC5F2E28D /* DiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverView.swift; sourceTree = "<group>"; };
 		4F454E11E198A80B5885E516 /* DeclineRequestSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeclineRequestSheet.swift; sourceTree = "<group>"; };
 		4F53CC41673908FB4DE78DE0 /* bro-watch.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "bro-watch.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -376,6 +378,7 @@
 			isa = PBXGroup;
 			children = (
 				F009B6CD13F074E613D93CBE /* AdminSettingsStore.swift */,
+				4B81A782B2AAC655323FDF3C /* ContainerFolderPickerSheet.swift */,
 				892775839FAC35D9E38D8720 /* CreditsSettingsView.swift */,
 				63180307C2ACE6CFD23C8630 /* DownloaderSettingsView.swift */,
 				75AA86FA65E98C3D80587E69 /* JellyfinSettingsView.swift */,
@@ -644,6 +647,7 @@
 				54D12DA1FC29FFBB693A9695 /* BroWatchApp.swift in Sources */,
 				43581DA95AFE5BEC60E0E07E /* CatalogCustomizeSheet.swift in Sources */,
 				2AA8DB6A404F333935A3756F /* CatalogModels.swift in Sources */,
+				38AB06008D25E90D7656E53C /* ContainerFolderPickerSheet.swift in Sources */,
 				616CB450F49DC4051F789EC1 /* CreateRequestSheet.swift in Sources */,
 				490AE486C13179C3D06194EE /* CreditHistorySheet.swift in Sources */,
 				5F497CDCD816C768DF2597C3 /* CreditModels.swift in Sources */,

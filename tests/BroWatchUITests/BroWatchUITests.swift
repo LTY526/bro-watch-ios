@@ -523,12 +523,40 @@ final class BroWatchUITests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(mountsCard.waitForExistence(timeout: 5))
+
+        let browseFolderButton = app.buttons["admin.settings.jellyfin.browseFolderButton"]
+        XCTAssertTrue(browseFolderButton.waitForExistence(timeout: 5))
+        for _ in 0..<5 where !browseFolderButton.isHittable || browseFolderButton.frame.maxY > app.frame.height - 160 {
+            app.swipeUp()
+        }
+        browseFolderButton.tap()
+
+        let folderPicker = app.descendants(matching: .any)["containerFolderPicker.root"]
+        XCTAssertTrue(folderPicker.waitForExistence(timeout: 5))
+        let confirmFolderButton = app.buttons["containerFolderPicker.confirmButton"]
+        XCTAssertTrue(confirmFolderButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(confirmFolderButton.isEnabled)
+
+        let mediaDir = app.buttons["containerFolderPicker.dir.media"]
+        XCTAssertTrue(mediaDir.waitForExistence(timeout: 5))
+        mediaDir.tap()
+
+        let tvDir = app.buttons["containerFolderPicker.dir.tv"]
+        XCTAssertTrue(tvDir.waitForExistence(timeout: 5))
+        tvDir.tap()
+
+        let enabledPredicate = NSPredicate(format: "isEnabled == true")
+        expectation(for: enabledPredicate, evaluatedWith: confirmFolderButton)
+        waitForExpectations(timeout: 5)
+        confirmFolderButton.tap()
+        XCTAssertTrue(app.buttons["admin.settings.jellyfin.browseRoot.tv"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let downloaderLink = app.buttons["admin.settings.downloaderLink"]
         XCTAssertTrue(downloaderLink.waitForExistence(timeout: 5))
         downloaderLink.tap()
         XCTAssertTrue(app.descendants(matching: .any)["admin.settings.downloader.concurrentStepper"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.downloader.splitStepper"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let creditsSettingsLink = app.buttons["admin.settings.creditsLink"]

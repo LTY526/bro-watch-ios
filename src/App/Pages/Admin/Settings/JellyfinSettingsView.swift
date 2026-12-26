@@ -13,9 +13,31 @@ struct JellyfinSettingsView: View {
     @State private var excludedLibraryIds: [String] = []
     @State private var excludedTags: [String] = []
     @State private var newTagInput: String = ""
+    private enum FolderPickerTarget: Identifiable, Equatable {
+        case newRoot
+        case existingRoot(localID: UUID, initialPath: String)
+
+        var id: String {
+            switch self {
+            case .newRoot: "new"
+            case .existingRoot(let localID, _): localID.uuidString
+            }
+        }
+
+        var initialPath: String? {
+            switch self {
+            case .newRoot: nil
+            case .existingRoot(_, let path): path
+            }
+        }
+    }
+
     @State private var libraryRoots: [LibraryRootDraft] = []
     @State private var autoSlugLocalIDs: Set<UUID> = []
     @State private var detectedRoots: [MediaRootInfo] = []
+    @State private var rootsMode: String? = nil
+    @State private var browseFilesystemAllowed: Bool = false
+    @State private var folderPickerTarget: FolderPickerTarget? = nil
     @State private var hasHydrated: Bool = false
 
     @State private var libraries: [JellyfinLibraryDTO] = []
@@ -39,6 +61,14 @@ struct JellyfinSettingsView: View {
     private var unmatchedExcludedLibraryIds: [String] {
         let fetchedIds = Set(libraries.map(\.id))
         return excludedLibraryIds.filter { !fetchedIds.contains($0) }
+    }
+
+    private var isDynamicRootsMode: Bool {
+        rootsMode == "dynamic"
+    }
+
+    private var canBrowseFolders: Bool {
+        browseFilesystemAllowed || !detectedRoots.isEmpty
     }
 
     var body: some View {
@@ -137,6 +167,16 @@ struct JellyfinSettingsView: View {
             }
         } message: {
             Text("Saving will remove the stored Jellyfin API key.")
+        }
+        .sheet(item: $folderPickerTarget) { target in
+            ContainerFolderPickerSheet(
+                server: server,
+                initialPath: target.initialPath,
+                browseFilesystemAllowed: browseFilesystemAllowed,
+                detectedRoots: detectedRoots
+            ) { selectedPath in
+                handlePickedFolder(selectedPath, for: target)
+            }
         }
     }
 
@@ -413,10 +453,16 @@ struct JellyfinSettingsView: View {
         EditorialCardContainer(
             title: "Detected Container Mounts",
             trailing: "\(detectedRoots.count)",
-            footer: "Reported from MEDIA_ROOTS in your server container. Tap Use to create a preset."
+            footer: isDynamicRootsMode
+                ? "Active container roots derived from your saved Library Root presets. Use Browse Folder below to pick any mounted directory."
+                : "Reported from MEDIA_ROOTS in your server container. Tap Use to create a preset."
         ) {
             if detectedRoots.isEmpty {
-                Text("No media mount paths reported by the server.")
+                Text(
+                    isDynamicRootsMode
+                        ? "No library roots saved yet. Use Browse Folder below to pick a mounted container directory."
+                        : "No media mount paths reported by the server."
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -566,29 +612,49 @@ struct JellyfinSettingsView: View {
                                 Text("Container Path")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
-                                TextField("Container path (e.g. /media/movies)", text: $root.containerPath)
-                                    .font(.caption)
-                                    .monospaced()
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 8)
-                                    .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                                    }
-                                    .onChange(of: root.containerPath) { _, newPath in
-                                        let labelTrimmed = root.label.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        if labelTrimmed.isEmpty && (autoSlugLocalIDs.contains(root.localID) || root.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-                                            autoSlugLocalIDs.insert(root.localID)
-                                            let segment = newPath.split(separator: "/").last.map(String.init) ?? ""
-                                            let existing = libraryRoots.filter { $0.localID != root.localID }.map(\.id)
-                                            root.id = segment.isEmpty
-                                                ? ""
-                                                : SettingsPayloadBuilder.slugifyRootId(segment, existingIds: existing)
+                                HStack(spacing: 8) {
+                                    TextField("Container path (e.g. /media/movies)", text: $root.containerPath)
+                                        .font(.caption)
+                                        .monospaced()
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 8)
+                                        .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                                         }
+                                        .onChange(of: root.containerPath) { _, newPath in
+                                            let labelTrimmed = root.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            if labelTrimmed.isEmpty && (autoSlugLocalIDs.contains(root.localID) || root.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                                                autoSlugLocalIDs.insert(root.localID)
+                                                let segment = newPath.split(separator: "/").last.map(String.init) ?? ""
+                                                let existing = libraryRoots.filter { $0.localID != root.localID }.map(\.id)
+                                                root.id = segment.isEmpty
+                                                    ? ""
+                                                    : SettingsPayloadBuilder.slugifyRootId(segment, existingIds: existing)
+                                            }
+                                        }
+
+                                    Button {
+                                        AppHaptics.selection()
+                                        folderPickerTarget = .existingRoot(
+                                            localID: root.localID,
+                                            initialPath: root.containerPath
+                                        )
+                                    } label: {
+                                        Label("Browse", systemImage: "folder")
+                                            .font(.caption.weight(.semibold))
                                     }
+                                    .buttonStyle(.registryOutline)
+                                    .controlSize(.small)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .disabled(!canBrowseFolders)
+                                    .accessibilityIdentifier(
+                                        "admin.settings.jellyfin.browseRoot.\(root.id.isEmpty ? root.localID.uuidString : root.id)"
+                                    )
+                                }
                             }
 
                             VStack(alignment: .leading, spacing: 4) {
@@ -614,22 +680,35 @@ struct JellyfinSettingsView: View {
                     }
                 }
 
-                Button {
-                    AppHaptics.selection()
-                    let newRoot = LibraryRootDraft(
-                        id: "",
-                        label: "",
-                        containerPath: "",
-                        jellyfinPath: ""
-                    )
-                    autoSlugLocalIDs.insert(newRoot.localID)
-                    libraryRoots.append(newRoot)
-                } label: {
-                    Label("Add Library Root", systemImage: "plus.circle.fill")
-                        .frame(maxWidth: .infinity)
+                VStack(spacing: 8) {
+                    Button {
+                        AppHaptics.selection()
+                        folderPickerTarget = .newRoot
+                    } label: {
+                        Label("Browse Folder", systemImage: "folder.badge.plus")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.registryOutline)
+                    .disabled(!canBrowseFolders)
+                    .accessibilityIdentifier("admin.settings.jellyfin.browseFolderButton")
+
+                    Button {
+                        AppHaptics.selection()
+                        let newRoot = LibraryRootDraft(
+                            id: "",
+                            label: "",
+                            containerPath: "",
+                            jellyfinPath: ""
+                        )
+                        autoSlugLocalIDs.insert(newRoot.localID)
+                        libraryRoots.append(newRoot)
+                    } label: {
+                        Label("Add Library Root", systemImage: "plus.circle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.registryOutline)
+                    .accessibilityIdentifier("admin.settings.jellyfin.addRootButton")
                 }
-                .buttonStyle(.registryOutline)
-                .accessibilityIdentifier("admin.settings.jellyfin.addRootButton")
             }
         }
     }
@@ -677,6 +756,29 @@ struct JellyfinSettingsView: View {
         newTagInput = ""
     }
 
+    private func handlePickedFolder(_ selectedPath: String, for target: FolderPickerTarget) {
+        switch target {
+        case .newRoot:
+            let draft = SettingsPayloadBuilder.makeLibraryRootDraft(
+                containerPath: selectedPath,
+                existingIds: libraryRoots.map(\.id)
+            )
+            libraryRoots.append(draft)
+            errorMessage = nil
+
+        case .existingRoot(let localID, _):
+            guard let idx = libraryRoots.firstIndex(where: { $0.localID == localID }) else { return }
+            let otherIDs = libraryRoots.filter { $0.localID != localID }.map(\.id)
+            SettingsPayloadBuilder.applyPickedContainerPath(
+                selectedPath,
+                to: &libraryRoots[idx],
+                existingIds: otherIDs,
+                allowAutoSlug: autoSlugLocalIDs.contains(localID)
+            )
+            errorMessage = nil
+        }
+    }
+
     private func loadDetectedRoots() async {
         guard let token = session.activeToken else { return }
         if let res = try? await session.apiClient.fetchMediaRoots(
@@ -685,6 +787,8 @@ struct JellyfinSettingsView: View {
             serverID: server.id
         ) {
             detectedRoots = res.roots
+            rootsMode = res.mode
+            browseFilesystemAllowed = res.canBrowseFilesystem
         }
     }
 
@@ -817,6 +921,7 @@ struct JellyfinSettingsView: View {
                 )
             }
             autoSlugLocalIDs = []
+            await loadDetectedRoots()
             successMessage = "Jellyfin and library settings saved."
             AppHaptics.success()
         } catch {
