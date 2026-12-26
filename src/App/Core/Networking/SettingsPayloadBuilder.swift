@@ -1,6 +1,6 @@
 import Foundation
 
-struct LibraryRootDraft: Equatable, Identifiable, Sendable {
+struct LibraryRootDraft: Equatable, Sendable {
     var localID: UUID = UUID()
     var id: String
     var label: String

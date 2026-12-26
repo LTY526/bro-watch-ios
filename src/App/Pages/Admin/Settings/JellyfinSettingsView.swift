@@ -532,7 +532,7 @@ struct JellyfinSettingsView: View {
                         .padding(10)
                         .editorialInsetSubCard()
                 } else {
-                    ForEach($libraryRoots) { $root in
+                    ForEach($libraryRoots, id: \.localID) { $root in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(alignment: .bottom, spacing: 8) {
                                 VStack(alignment: .leading, spacing: 4) {
