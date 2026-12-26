@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SwiftUI
 import UIKit
 import XCTest
 @testable import BroWatch
@@ -879,5 +880,46 @@ final class DiscoverTests: XCTestCase {
         store.updateSearchQuery("e")
         XCTAssertEqual(store.trimmedSearchQuery, "e")
         XCTAssertEqual(store.lastExecutedQuery, "emptyquery")
+    }
+
+    @MainActor
+    func testFlowChipsLayoutClampsLongChipToProposedWidthWithoutOverflow() {
+        let maxColumnWidth: CGFloat = 210
+        let sample = FlowChipsLayout(spacing: 6) {
+            Text("2026")
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            Text("8.0")
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            Text("United States, Canada, United Kingdom, Germany, France, Japan, Australia")
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            Text("tt22084616")
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+        }
+
+        let host = UIHostingController(rootView: sample)
+        let fitted = host.sizeThatFits(in: CGSize(width: maxColumnWidth, height: .greatestFiniteMagnitude))
+
+        XCTAssertLessThanOrEqual(
+            fitted.width,
+            maxColumnWidth + 0.5,
+            "FlowChipsLayout must never exceed proposed width when a single chip is wider than the container"
+        )
+        XCTAssertGreaterThan(
+            fitted.height,
+            40,
+            "Long chip and trailing chip should wrap onto separate rows"
+        )
     }
 }

@@ -297,6 +297,7 @@ struct TitleDetailView: View {
                                 Text(genre)
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(Color.watchAccent)
+                                    .lineLimit(1)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
                                     .background(Color.watchAccent.opacity(0.14), in: Capsule())
@@ -612,6 +613,7 @@ struct TitleDetailView: View {
             Text(person)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
+                .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(Color.watchPaper, in: Capsule())
@@ -855,15 +857,24 @@ struct TitleDetailView: View {
 struct FlowChipsLayout: Layout {
     var spacing: CGFloat = 6
 
+    private func measuredSize(for subview: LayoutSubview, maxWidth: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        guard maxWidth.isFinite, ideal.width > maxWidth else {
+            return ideal
+        }
+        let constrained = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        return CGSize(width: min(constrained.width, maxWidth), height: constrained.height)
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
+        let maxWidth: CGFloat = proposal.width.map { max(0, $0) } ?? .infinity
         var currentX: CGFloat = 0
         var currentY: CGFloat = 0
         var lineHeight: CGFloat = 0
         var maxLineWidth: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = measuredSize(for: subview, maxWidth: maxWidth)
             if currentX + size.width > maxWidth, currentX > 0 {
                 maxLineWidth = max(maxLineWidth, currentX - spacing)
                 currentX = 0
@@ -874,22 +885,27 @@ struct FlowChipsLayout: Layout {
             lineHeight = max(lineHeight, size.height)
         }
         maxLineWidth = max(maxLineWidth, max(0, currentX - spacing))
-        return CGSize(width: maxLineWidth, height: currentY + lineHeight)
+        let fittedWidth = maxWidth.isFinite ? min(maxLineWidth, maxWidth) : maxLineWidth
+        return CGSize(width: fittedWidth, height: currentY + lineHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = max(0, bounds.width)
         var currentX = bounds.minX
         var currentY = bounds.minY
         var lineHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = measuredSize(for: subview, maxWidth: maxWidth)
             if currentX + size.width > bounds.maxX, currentX > bounds.minX {
                 currentX = bounds.minX
                 currentY += lineHeight + spacing
                 lineHeight = 0
             }
-            subview.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
+            subview.place(
+                at: CGPoint(x: currentX, y: currentY),
+                proposal: ProposedViewSize(width: size.width, height: size.height)
+            )
             currentX += size.width + spacing
             lineHeight = max(lineHeight, size.height)
         }
