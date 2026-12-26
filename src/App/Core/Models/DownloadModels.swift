@@ -242,20 +242,32 @@ struct DownloadsListResponse: Codable, Equatable, Sendable {
 
 struct DownloadResponse: Codable, Equatable, Sendable {
     let download: DownloadDTO
+    let request: RequestDTO?
     let subtitleWarnings: [SubtitleWarningDTO]?
 
-    init(download: DownloadDTO, subtitleWarnings: [SubtitleWarningDTO]? = nil) {
+    init(
+        download: DownloadDTO,
+        request: RequestDTO? = nil,
+        subtitleWarnings: [SubtitleWarningDTO]? = nil
+    ) {
         self.download = download
+        self.request = request
         self.subtitleWarnings = subtitleWarnings
     }
 }
 
 struct BatchDownloadResponse: Codable, Equatable, Sendable {
     let downloads: [DownloadDTO]
+    let requests: [RequestDTO]?
     let subtitleWarnings: [SubtitleWarningDTO]?
 
-    init(downloads: [DownloadDTO], subtitleWarnings: [SubtitleWarningDTO]? = nil) {
+    init(
+        downloads: [DownloadDTO],
+        requests: [RequestDTO]? = nil,
+        subtitleWarnings: [SubtitleWarningDTO]? = nil
+    ) {
         self.downloads = downloads
+        self.requests = requests
         self.subtitleWarnings = subtitleWarnings
     }
 }
@@ -269,6 +281,7 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
     let imdbId: String
     let title: String
     let year: String?
+    let posterUrl: String?
     let season: Int?
     let episode: Int?
     let episodeTitle: String?
@@ -291,6 +304,7 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         imdbId: String,
         title: String,
         year: String?,
+        posterUrl: String? = nil,
         season: Int?,
         episode: Int?,
         episodeTitle: String?,
@@ -312,6 +326,7 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         self.imdbId = imdbId
         self.title = title
         self.year = year
+        self.posterUrl = posterUrl
         self.season = season
         self.episode = episode
         self.episodeTitle = episodeTitle
@@ -329,7 +344,7 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case requestId, requestItemId, mediaType, imdbId, title, year
+        case requestId, requestItemId, mediaType, imdbId, title, year, posterUrl
         case season, episode, episodeTitle, sourceUrl, sourceHeaders, sourceFingerprint
         case destinationBaseDir, originalFilename, `extension`
         case useJellyfinNaming, smartNaming, collisionPolicy, expectedBytes, subtitles
@@ -343,6 +358,9 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         try container.encode(imdbId, forKey: .imdbId)
         try container.encode(title, forKey: .title)
         if let year { try container.encode(year, forKey: .year) }
+        if let posterUrl = posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !posterUrl.isEmpty {
+            try container.encode(posterUrl, forKey: .posterUrl)
+        }
         if let season { try container.encode(season, forKey: .season) }
         if let episode { try container.encode(episode, forKey: .episode) }
         if let episodeTitle { try container.encode(episodeTitle, forKey: .episodeTitle) }

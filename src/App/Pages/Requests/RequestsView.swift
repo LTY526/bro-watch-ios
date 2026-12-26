@@ -119,10 +119,16 @@ struct RequestsView: View {
             LazyVStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
                 headerStatusRow
 
+                controlsBar(store: store)
+
                 if store.visibility == .active {
                     filterChipsRow(store: store)
                 } else {
                     hiddenModeBanner(store: store)
+                }
+
+                if store.isSelecting {
+                    bulkSelectionToolbar(store: store)
                 }
 
                 if let feedback = store.feedbackBanner {
@@ -150,6 +156,17 @@ struct RequestsView: View {
                     .accessibilityIdentifier("requests.feedbackBanner")
                 }
 
+                if let warning = store.warningBanner {
+                    InlineStatusBanner(
+                        message: warning,
+                        style: .warning,
+                        onDismiss: {
+                            store.clearBanners()
+                        }
+                    )
+                    .accessibilityIdentifier("requests.warningBanner")
+                }
+
                 if let missingID = store.missingDeepLinkRequestID {
                     missingRequestBanner(missingID: missingID, store: store)
                 }
@@ -172,31 +189,52 @@ struct RequestsView: View {
                     emptyStateCard(store: store)
                 } else {
                     ForEach(store.requests) { req in
-                        NavigationLink(value: RequestDetailRoute(requestID: req.id)) {
-                            RequestCardView(request: req, isAdmin: user.role == .admin)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("requests.card.\(req.id)")
-                        .contextMenu {
-                            if req.hidden {
+                        Group {
+                            if store.isSelecting {
+                                let selectable = store.isSelectable(req)
                                 Button {
                                     AppHaptics.selection()
-                                    Task {
-                                        let ok = await store.unhideRequest(req)
-                                        if ok { AppHaptics.success() } else { AppHaptics.error() }
-                                    }
+                                    store.toggleSelection(for: req)
                                 } label: {
-                                    Label("Restore Request", systemImage: "eye")
+                                    RequestCardView(
+                                        request: req,
+                                        isAdmin: user.role == .admin,
+                                        isSelecting: true,
+                                        isSelected: store.selectedRequestIDs.contains(req.id),
+                                        isSelectable: selectable
+                                    )
                                 }
-                            } else if RequestUtils.canHide(req) {
-                                Button {
-                                    AppHaptics.selection()
-                                    Task {
-                                        let ok = await store.hideRequest(req)
-                                        if ok { AppHaptics.success() } else { AppHaptics.error() }
+                                .buttonStyle(.plain)
+                                .disabled(!selectable)
+                                .accessibilityIdentifier("requests.card.\(req.id)")
+                            } else {
+                                NavigationLink(value: RequestDetailRoute(requestID: req.id)) {
+                                    RequestCardView(request: req, isAdmin: user.role == .admin)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("requests.card.\(req.id)")
+                                .contextMenu {
+                                    if req.hidden {
+                                        Button {
+                                            AppHaptics.selection()
+                                            Task {
+                                                let ok = await store.unhideRequest(req)
+                                                if ok { AppHaptics.success() } else { AppHaptics.error() }
+                                            }
+                                        } label: {
+                                            Label("Restore Request", systemImage: "eye")
+                                        }
+                                    } else if RequestUtils.canHide(req) {
+                                        Button {
+                                            AppHaptics.selection()
+                                            Task {
+                                                let ok = await store.hideRequest(req)
+                                                if ok { AppHaptics.success() } else { AppHaptics.error() }
+                                            }
+                                        } label: {
+                                            Label("Hide Request", systemImage: "eye.slash")
+                                        }
                                     }
-                                } label: {
-                                    Label("Hide Request", systemImage: "eye.slash")
                                 }
                             }
                         }
@@ -267,6 +305,193 @@ struct RequestsView: View {
                     .monospacedDigit()
             }
         }
+    }
+
+    private func controlsBar(store: RequestsStore) -> some View {
+        let sortOptions = RequestSortBy.availableOptions(
+            isAdmin: user.role == .admin,
+            visibility: store.visibility
+        )
+        return HStack(spacing: 8) {
+            Menu {
+                Section("Sort By") {
+                    ForEach(sortOptions) { option in
+                        Button {
+                            AppHaptics.selection()
+                            Task { await store.setSort(by: option) }
+                        } label: {
+                            if store.sortBy == option {
+                                Label(option.displayLabel, systemImage: "checkmark")
+                            } else {
+                                Text(option.displayLabel)
+                            }
+                        }
+                    }
+                }
+                Section("Direction") {
+                    ForEach(RequestSortDir.allCases) { dir in
+                        Button {
+                            AppHaptics.selection()
+                            Task { await store.setSort(by: store.sortBy, dir: dir) }
+                        } label: {
+                            if store.sortDir == dir {
+                                Label(dir.displayLabel, systemImage: "checkmark")
+                            } else {
+                                Text(dir.displayLabel)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.caption2.weight(.semibold))
+                    Text(store.sortBy.displayLabel)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.watchCard, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                }
+            }
+            .accessibilityIdentifier("requests.sortMenu")
+
+            Button {
+                AppHaptics.selection()
+                Task { await store.toggleSortDirection() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: store.sortDir.systemImage)
+                        .font(.caption2.weight(.semibold))
+                    Text(store.sortDir.shortLabel)
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.watchCard, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Sort Direction: \(store.sortDir.displayLabel)")
+            .accessibilityIdentifier("requests.sortDirectionButton")
+
+            Spacer(minLength: 4)
+
+            if !store.requests.isEmpty || store.isSelecting {
+                Button {
+                    AppHaptics.selection()
+                    store.setSelecting(!store.isSelecting)
+                } label: {
+                    Text(store.isSelecting ? "Done" : "Select")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(store.isSelecting ? Color.watchAccent : .primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            store.isSelecting ? Color.watchAccent.opacity(0.12) : Color.watchCard,
+                            in: Capsule()
+                        )
+                        .overlay {
+                            Capsule().strokeBorder(
+                                store.isSelecting ? Color.watchAccent.opacity(0.4) : Color.primary.opacity(0.08),
+                                lineWidth: 1
+                            )
+                        }
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isMutating)
+                .accessibilityIdentifier("requests.selectModeButton")
+            }
+        }
+    }
+
+    private func bulkSelectionToolbar(store: RequestsStore) -> some View {
+        let selectedCount = store.selectedRequestIDs.count
+        let allSelected = store.allSelectableLoadedAreSelected
+        let hasSelectable = !store.selectableLoadedRequestIDs.isEmpty
+
+        return HStack(spacing: 10) {
+            Button {
+                AppHaptics.selection()
+                if allSelected {
+                    store.clearSelection(exitSelectionMode: false)
+                } else {
+                    store.selectAllLoaded()
+                }
+            } label: {
+                Text(allSelected ? "Deselect All" : "Select All")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.registryOutline)
+            .controlSize(.small)
+            .disabled(!hasSelectable || store.isMutating)
+            .accessibilityIdentifier("requests.bulk.selectAllButton")
+
+            Text("\(selectedCount) selected")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+
+            Spacer(minLength: 4)
+
+            if store.visibility == .hidden {
+                Button {
+                    AppHaptics.selection()
+                    Task {
+                        let ok = await store.bulkUnhideSelected()
+                        if ok { AppHaptics.success() } else { AppHaptics.error() }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if store.isMutating {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "eye")
+                        }
+                        Text("Restore (\(selectedCount))")
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.registry)
+                .controlSize(.small)
+                .disabled(selectedCount == 0 || store.isMutating)
+                .accessibilityIdentifier("requests.bulk.restoreButton")
+            } else {
+                Button {
+                    AppHaptics.selection()
+                    Task {
+                        let ok = await store.bulkHideSelected()
+                        if ok { AppHaptics.success() } else { AppHaptics.error() }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if store.isMutating {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "eye.slash")
+                        }
+                        Text("Hide (\(selectedCount))")
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.registry)
+                .controlSize(.small)
+                .disabled(selectedCount == 0 || store.isMutating)
+                .accessibilityIdentifier("requests.bulk.hideButton")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .editorialInsetSubCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("requests.bulkToolbar")
     }
 
     private func filterChipsRow(store: RequestsStore) -> some View {

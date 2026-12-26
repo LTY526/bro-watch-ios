@@ -830,6 +830,75 @@ final class BroWatchUITests: XCTestCase {
     }
 
     @MainActor
+    func testRequestSortingAndBulkHideRestoreFlow() {
+        let app = launchApp(appearance: "light", scenario: "admin")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("admin")
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        app.tabBars.buttons["Requests"].tap()
+        XCTAssertTrue(app.buttons["requests.card.41"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["requests.card.42"].waitForExistence(timeout: 5))
+
+        // Sort controls are visible and interactive
+        let sortDirection = app.buttons["requests.sortDirectionButton"]
+        XCTAssertTrue(sortDirection.waitForExistence(timeout: 5))
+        sortDirection.tap()
+
+        // Enter multi-select mode -> pending #42 is disabled, finished #41 is selectable
+        let selectBtn = app.buttons["requests.selectModeButton"]
+        XCTAssertTrue(selectBtn.waitForExistence(timeout: 5))
+        selectBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["requests.bulkToolbar"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["requests.card.42"].isEnabled)
+        XCTAssertTrue(app.buttons["requests.card.41"].isEnabled)
+
+        // Select All selects only eligible #41 -> tap Hide (1)
+        app.buttons["requests.bulk.selectAllButton"].tap()
+        let bulkHideBtn = app.buttons["requests.bulk.hideButton"]
+        XCTAssertTrue(bulkHideBtn.waitForExistence(timeout: 5))
+        XCTAssertTrue(bulkHideBtn.isEnabled)
+        bulkHideBtn.tap()
+
+        XCTAssertFalse(app.buttons["requests.card.41"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["requests.feedbackBanner"].waitForExistence(timeout: 5))
+
+        // Switch to Hidden view -> sort controls stay visible -> bulk restore #41 -> auto-returns to Active
+        let toggleHidden = app.buttons["requests.toggleHiddenButton"]
+        if !toggleHidden.waitForExistence(timeout: 3) || !toggleHidden.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(toggleHidden.waitForExistence(timeout: 5))
+        toggleHidden.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["requests.hiddenModeBanner"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["requests.sortDirectionButton"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["requests.card.41"].waitForExistence(timeout: 5))
+
+        app.buttons["requests.selectModeButton"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["requests.bulkToolbar"].waitForExistence(timeout: 5))
+        app.buttons["requests.bulk.selectAllButton"].tap()
+        let bulkRestoreBtn = app.buttons["requests.bulk.restoreButton"]
+        XCTAssertTrue(bulkRestoreBtn.waitForExistence(timeout: 5))
+        bulkRestoreBtn.tap()
+
+        XCTAssertTrue(app.buttons["requests.filter.all"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["requests.card.41"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testDisabledEmailHidesCreateRequestEmailSectionAndRendersReadOnlyDeleteOnlyAccount() {
         let app = launchApp(appearance: "light", scenario: "user-email-disabled")
 

@@ -253,6 +253,15 @@ struct RequestDetailView: View {
                                 isAdmin: isAdmin
                             )
 
+                            if req.origin == .direct {
+                                StatusPillBadge(
+                                    "DIRECT",
+                                    systemImage: "arrow.down.circle.fill",
+                                    tint: .indigo
+                                )
+                                .accessibilityIdentifier("requests.detail.directBadge")
+                            }
+
                             if req.hidden {
                                 StatusPillBadge(
                                     "HIDDEN",

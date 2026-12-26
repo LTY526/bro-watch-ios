@@ -320,6 +320,106 @@ struct RequestItemDTO: Codable, Equatable, Identifiable, Sendable {
     let downloadId: Int?
 }
 
+enum RequestOrigin: Equatable, Hashable, Sendable, Codable {
+    case request
+    case direct
+    case unknown(String)
+
+    init(rawValue: String) {
+        switch rawValue.lowercased() {
+        case "request": self = .request
+        case "direct": self = .direct
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .request: "request"
+        case .direct: "direct"
+        case .unknown(let value): value
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+enum RequestSortBy: String, CaseIterable, Identifiable, Codable, Equatable, Hashable, Sendable {
+    case createdAt
+    case fulfilledAt
+    case updatedAt
+    case title
+    case status
+    case username
+    case hiddenAt
+
+    var id: String { rawValue }
+
+    var displayLabel: String {
+        switch self {
+        case .createdAt: "Date Requested"
+        case .fulfilledAt: "Fulfilled Date"
+        case .updatedAt: "Last Updated"
+        case .title: "Title"
+        case .status: "Status"
+        case .username: "User"
+        case .hiddenAt: "Hidden Date"
+        }
+    }
+
+    static func availableOptions(isAdmin: Bool, visibility: RequestVisibility) -> [RequestSortBy] {
+        var options: [RequestSortBy] = [.createdAt, .fulfilledAt, .updatedAt, .title, .status]
+        if isAdmin {
+            options.append(.username)
+        }
+        if visibility == .hidden {
+            options.append(.hiddenAt)
+        }
+        return options
+    }
+}
+
+enum RequestSortDir: String, CaseIterable, Identifiable, Codable, Equatable, Hashable, Sendable {
+    case asc
+    case desc
+
+    var id: String { rawValue }
+
+    var displayLabel: String {
+        switch self {
+        case .asc: "Ascending"
+        case .desc: "Descending"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .asc: "Asc"
+        case .desc: "Desc"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .asc: "arrow.up"
+        case .desc: "arrow.down"
+        }
+    }
+
+    var toggled: RequestSortDir {
+        self == .asc ? .desc : .asc
+    }
+}
+
 enum RequestVisibility: String, Codable, Equatable, Hashable, Sendable {
     case active
     case hidden
@@ -328,6 +428,21 @@ enum RequestVisibility: String, Codable, Equatable, Hashable, Sendable {
 struct RequestVisibilityResponse: Codable, Equatable, Sendable {
     let requestId: Int
     let hidden: Bool
+    let hiddenCount: Int
+}
+
+struct BulkRequestVisibilityPayload: Encodable, Equatable, Sendable {
+    let requestIds: [Int]
+}
+
+struct BulkHideResponse: Codable, Equatable, Sendable {
+    let hiddenIds: [Int]
+    let skippedIds: [Int]
+    let hiddenCount: Int
+}
+
+struct BulkUnhideResponse: Codable, Equatable, Sendable {
+    let unhiddenIds: [Int]
     let hiddenCount: Int
 }
 
@@ -342,6 +457,8 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
     let posterUrl: String?
     let note: String?
     let status: RequestStatus
+    let origin: RequestOrigin
+    let fulfilledAt: Int64?
     let fulfillmentMode: FulfillmentMode?
     let fulfillmentNote: String?
     let declineReason: String?
@@ -367,6 +484,8 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
         posterUrl: String?,
         note: String?,
         status: RequestStatus,
+        origin: RequestOrigin = .request,
+        fulfilledAt: Int64? = nil,
         fulfillmentMode: FulfillmentMode?,
         fulfillmentNote: String?,
         declineReason: String?,
@@ -391,6 +510,8 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
         self.posterUrl = posterUrl
         self.note = note
         self.status = status
+        self.origin = origin
+        self.fulfilledAt = fulfilledAt
         self.fulfillmentMode = fulfillmentMode
         self.fulfillmentNote = fulfillmentNote
         self.declineReason = declineReason
@@ -408,7 +529,7 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, userId, username, mediaType, imdbId, title, year, posterUrl, note
-        case status, fulfillmentMode, fulfillmentNote, declineReason, version
+        case status, origin, fulfilledAt, fulfillmentMode, fulfillmentNote, declineReason, version
         case counts, progress, items, notifyTargets, createdAt, updatedAt
         case hasOverlap, overlappingRequests, hidden
     }
@@ -431,6 +552,8 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
         posterUrl = try container.decodeIfPresent(String.self, forKey: .posterUrl)
         note = try container.decodeIfPresent(String.self, forKey: .note)
         status = try container.decode(RequestStatus.self, forKey: .status)
+        origin = try container.decodeIfPresent(RequestOrigin.self, forKey: .origin) ?? .request
+        fulfilledAt = try container.decodeIfPresent(Int64.self, forKey: .fulfilledAt)
         fulfillmentMode = try container.decodeIfPresent(FulfillmentMode.self, forKey: .fulfillmentMode)
         fulfillmentNote = try container.decodeIfPresent(String.self, forKey: .fulfillmentNote)
         declineReason = try container.decodeIfPresent(String.self, forKey: .declineReason)
@@ -459,6 +582,8 @@ struct RequestDTO: Codable, Equatable, Identifiable, Sendable {
             posterUrl: posterUrl,
             note: note,
             status: status,
+            origin: origin,
+            fulfilledAt: fulfilledAt,
             fulfillmentMode: fulfillmentMode,
             fulfillmentNote: fulfillmentNote,
             declineReason: declineReason,
@@ -796,6 +921,18 @@ enum RequestUtils: Sendable {
         return merged
     }
 
+    static func updateInPlacePreservingOrder(
+        existing: [RequestDTO],
+        updated: RequestDTO
+    ) -> [RequestDTO] {
+        guard let index = existing.firstIndex(where: { $0.id == updated.id }) else {
+            return existing
+        }
+        var copy = existing
+        copy[index] = updated
+        return copy
+    }
+
     static func mergePageOneRefreshPreservingOrder(
         existing: [RequestDTO],
         pageOne: [RequestDTO],
@@ -872,12 +1009,16 @@ enum RequestUtils: Sendable {
             )
         }
 
+        let fulfilledEpoch = request.fulfilledAt.flatMap { $0 > 0 ? $0 : nil }
+            ?? latestResolvedAt(in: request.items, matching: .available)
+            ?? request.updatedAt
+
         let secondary: RequestTimelineEvent? = switch request.status {
         case .available:
             makeEvent(
                 kind: "fulfilled",
                 label: "Fulfilled",
-                epochMs: latestResolvedAt(in: request.items, matching: .available) ?? request.updatedAt,
+                epochMs: fulfilledEpoch,
                 tone: .success
             )
         case .partial:
@@ -885,7 +1026,7 @@ enum RequestUtils: Sendable {
                 makeEvent(
                     kind: "fulfilled",
                     label: "Fulfilled",
-                    epochMs: latestResolvedAt(in: request.items, matching: .available) ?? request.updatedAt,
+                    epochMs: fulfilledEpoch,
                     tone: .success
                 )
             } else {

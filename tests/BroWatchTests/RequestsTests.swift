@@ -1291,6 +1291,394 @@ final class RequestsTests: XCTestCase {
         store.detach(from: liveStore)
     }
 
+    func testServerOrderPreservedAcrossPaginationGhostFreeRefreshInPlaceUpsertAndBulkSSE() async {
+        let alpha = Self.makeRequest(id: 1, title: "Alpha", status: .available, createdAt: 100)
+        let bravo = Self.makeRequest(id: 2, title: "Bravo", status: .available, createdAt: 300)
+        let charlie = Self.makeRequest(id: 3, title: "Charlie", status: .available, createdAt: 200)
+        let delta = Self.makeRequest(id: 4, title: "Delta", status: .available, createdAt: 400)
+        let unseen = Self.makeRequest(id: 99, title: "Zulu", status: .available, createdAt: 999)
+        let serverItems = LockedBox<[RequestDTO]>([alpha, bravo, charlie, delta])
+
+        RequestsTestURLProtocol.handler = { request in
+            let url = request.url!
+            if url.path == "/api/requests/99" {
+                return Self.encodeResponse(url: url, status: 200, value: RequestResponse(request: unseen))
+            }
+            if url.path == "/api/requests/2" {
+                let updatedBravo = Self.makeRequest(id: 2, title: "Bravo", status: .available, createdAt: 300, version: 2)
+                return Self.encodeResponse(url: url, status: 200, value: RequestResponse(request: updatedBravo))
+            }
+            if url.path == "/api/requests" {
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                let page = Int(items?.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
+                let pageSize = Int(items?.first(where: { $0.name == "pageSize" })?.value ?? "2") ?? 2
+                let all = serverItems.value
+                let start = (page - 1) * pageSize
+                let slice: [RequestDTO] = start < all.count ? Array(all[start..<min(all.count, start + pageSize)]) : []
+                let totalPages = max(1, Int(ceil(Double(all.count) / Double(pageSize))))
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: slice,
+                        pagination: PaginationMeta(page: page, pageSize: pageSize, total: all.count, totalPages: totalPages),
+                        statusCounts: RequestStatusCounts(all: all.count, pending: 0, active: 0, partialFailed: 0, completed: all.count, declined: 0),
+                        hiddenCount: 0
+                    )
+                )
+            }
+            return Self.json(url: url, status: 404, body: #"{"error":"Not found"}"#)
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let mockSSE = RequestsMockSSE()
+        let sseContinuation = LockedBox<AsyncThrowingStream<SSEStreamMessage, Error>.Continuation?>(nil)
+        mockSSE.onStreamOpened = { _, continuation in
+            sseContinuation.set(continuation)
+            continuation.yield(.connected)
+        }
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: mockSSE, sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient, pageSize: 2, lifecycleDebounceSeconds: 5.0)
+        liveStore.sync(user: adminUser, server: server, token: "tok")
+        let connectDeadline = Date().addingTimeInterval(2)
+        while sseContinuation.value == nil && Date() < connectDeadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+
+        // 1. Page 1 + Page 2 preserve exact server order (Alpha, Bravo, Charlie, Delta), never re-sorting by createdAt DESC.
+        await store.refreshPageOne(replace: true)
+        XCTAssertEqual(store.requests.map(\.id), [1, 2], "Page 1 must preserve server sort order")
+        await store.loadNextPage()
+        XCTAssertEqual(store.requests.map(\.id), [1, 2, 3, 4], "Pagination must preserve server sort order")
+
+        // 2. Unseen deep-linked item must not be appended out of order; existing item updates in place without reordering.
+        _ = await store.resolveDeepLink(requestID: 99)
+        XCTAssertEqual(store.requests.map(\.id), [1, 2, 3, 4], "Unseen deep-linked request must not be appended out of order")
+        _ = await store.resolveDeepLink(requestID: 2)
+        XCTAssertEqual(store.requests.map(\.id), [1, 2, 3, 4], "In-place upsert must preserve server order")
+        XCTAssertEqual(store.requests[1].version, 2)
+
+        // 3. Vanished page-1 item (Alpha) must not ghost when silently refreshing while currentPage > 1.
+        serverItems.set([bravo, charlie, delta])
+        await store.refreshPageOne(silent: true)
+        XCTAssertEqual(store.requests.map(\.id), [2, 3, 4], "Silent refresh with currentPage > 1 must drop vanished page-1 item without ghosting")
+
+        // 4. Bulk SSE request.visibility_updated removes all requestIds immediately.
+        sseContinuation.value?.yield(.event(SSEEvent(
+            event: "request.visibility_updated",
+            data: #"{"userId":1,"requestId":2,"requestIds":[2,3],"hidden":true,"hiddenCount":2}"#,
+            id: nil
+        )))
+        let waitDeadline = Date().addingTimeInterval(2)
+        while store.hiddenCount != 2 && Date() < waitDeadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(store.hiddenCount, 2)
+        XCTAssertEqual(store.requests.map(\.id), [4], "Bulk SSE visibility_updated must remove every ID in requestIds")
+
+        store.detach(from: liveStore)
+        liveStore.disconnect()
+    }
+
+    func testRequestOriginAndFulfilledAtDecodingDefaultsAndPreservation() throws {
+        let json = """
+        {
+          "requests": [
+            {
+              "id": 70,
+              "userId": 1,
+              "username": "admin",
+              "mediaType": "movie",
+              "imdbId": "tt15239678",
+              "title": "Dune: Part Two",
+              "year": "2024",
+              "posterUrl": "https://example.com/dune.jpg",
+              "note": null,
+              "status": "available",
+              "origin": "direct",
+              "fulfilledAt": 1700000900000,
+              "fulfillmentMode": "download",
+              "fulfillmentNote": null,
+              "declineReason": null,
+              "version": 2,
+              "counts": { "total": 1, "available": 1, "downloading": 0, "pending": 0, "failed": 0, "declined": 0, "cancelled": 0 },
+              "progress": 100,
+              "items": [],
+              "createdAt": 1700000000000,
+              "updatedAt": 1700000500000
+            },
+            {
+              "id": 71,
+              "userId": 2,
+              "username": "alex",
+              "mediaType": "movie",
+              "imdbId": "tt0133093",
+              "title": "The Matrix",
+              "year": "1999",
+              "posterUrl": null,
+              "note": null,
+              "status": "pending",
+              "fulfillmentMode": null,
+              "fulfillmentNote": null,
+              "declineReason": null,
+              "version": 1,
+              "counts": { "total": 1, "available": 0, "downloading": 0, "pending": 1, "failed": 0, "declined": 0, "cancelled": 0 },
+              "progress": 0,
+              "items": [],
+              "createdAt": 1700000000000,
+              "updatedAt": 1700000000000
+            },
+            {
+              "id": 72,
+              "userId": 2,
+              "username": "alex",
+              "mediaType": "movie",
+              "imdbId": "tt2543164",
+              "title": "Arrival",
+              "year": "2016",
+              "posterUrl": null,
+              "note": null,
+              "status": "pending",
+              "origin": "future_origin",
+              "fulfilledAt": null,
+              "fulfillmentMode": null,
+              "fulfillmentNote": null,
+              "declineReason": null,
+              "version": 1,
+              "counts": { "total": 1, "available": 0, "downloading": 0, "pending": 1, "failed": 0, "declined": 0, "cancelled": 0 },
+              "progress": 0,
+              "items": [],
+              "createdAt": 1700000000000,
+              "updatedAt": 1700000000000
+            }
+          ]
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(RequestsListResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.requests.count, 3)
+
+        let direct = decoded.requests[0]
+        XCTAssertEqual(direct.origin, .direct)
+        XCTAssertEqual(direct.fulfilledAt, 1_700_000_900_000)
+        let hiddenDirect = direct.withHidden(true)
+        XCTAssertEqual(hiddenDirect.origin, .direct)
+        XCTAssertEqual(hiddenDirect.fulfilledAt, 1_700_000_900_000)
+        XCTAssertEqual(RequestUtils.buildTimeline(for: direct).last?.epochMs, 1_700_000_900_000)
+
+        let legacy = decoded.requests[1]
+        XCTAssertEqual(legacy.origin, .request)
+        XCTAssertNil(legacy.fulfilledAt)
+
+        let future = decoded.requests[2]
+        XCTAssertEqual(future.origin, .unknown("future_origin"))
+        XCTAssertNil(future.fulfilledAt)
+    }
+
+    func testSortOptionsVisibilityGuardsAndStoreSortBehavior() async {
+        XCTAssertEqual(
+            RequestSortBy.availableOptions(isAdmin: false, visibility: .active),
+            [.createdAt, .fulfilledAt, .updatedAt, .title, .status]
+        )
+        XCTAssertEqual(
+            RequestSortBy.availableOptions(isAdmin: true, visibility: .active),
+            [.createdAt, .fulfilledAt, .updatedAt, .title, .status, .username]
+        )
+        XCTAssertEqual(
+            RequestSortBy.availableOptions(isAdmin: false, visibility: .hidden),
+            [.createdAt, .fulfilledAt, .updatedAt, .title, .status, .hiddenAt]
+        )
+        XCTAssertEqual(
+            RequestSortBy.availableOptions(isAdmin: true, visibility: .hidden),
+            [.createdAt, .fulfilledAt, .updatedAt, .title, .status, .username, .hiddenAt]
+        )
+
+        let recordedQueries = LockedBox<[String]>([])
+        let req = Self.makeRequest(id: 1, title: "Alpha", status: .available, createdAt: 100)
+
+        RequestsTestURLProtocol.handler = { request in
+            let url = request.url!
+            recordedQueries.mutate { $0.append(url.query ?? "") }
+            return Self.encodeResponse(
+                url: url,
+                status: 200,
+                value: RequestsListResponse(
+                    requests: [req],
+                    pagination: PaginationMeta(page: 1, pageSize: 20, total: 1, totalPages: 1),
+                    statusCounts: RequestStatusCounts(all: 1, pending: 0, active: 0, partialFailed: 0, completed: 1, declined: 0),
+                    hiddenCount: 1
+                )
+            )
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: RequestsMockSSE(), sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient)
+        store.attach(user: standardUser, server: server, token: "tok", liveStore: liveStore)
+
+        // Default is createdAt DESC on active
+        await store.loadInitialIfNeeded()
+        XCTAssertEqual(store.sortBy, .createdAt)
+        XCTAssertEqual(store.sortDir, .desc)
+        XCTAssertTrue(recordedQueries.value.last?.contains("sortBy=createdAt") == true)
+        XCTAssertTrue(recordedQueries.value.last?.contains("sortDir=desc") == true)
+
+        // Non-admin cannot switch to username sort
+        await store.setSort(by: .username)
+        XCTAssertEqual(store.sortBy, .createdAt)
+
+        // Active view rejects hiddenAt sort
+        await store.setSort(by: .hiddenAt)
+        XCTAssertEqual(store.sortBy, .createdAt)
+
+        // Switch to title ASC
+        await store.setSort(by: .title, dir: .asc)
+        XCTAssertEqual(store.sortBy, .title)
+        XCTAssertEqual(store.sortDir, .asc)
+        XCTAssertTrue(recordedQueries.value.last?.contains("sortBy=title") == true)
+        XCTAssertTrue(recordedQueries.value.last?.contains("sortDir=asc") == true)
+
+        // Hidden view allows hiddenAt; returning to Active auto-resets hiddenAt -> createdAt
+        await store.setVisibility(.hidden)
+        await store.setSort(by: .hiddenAt, dir: .desc)
+        XCTAssertEqual(store.sortBy, .hiddenAt)
+        await store.setVisibility(.active)
+        XCTAssertEqual(store.sortBy, .createdAt, "Leaving Hidden view must reset hiddenAt sort to createdAt")
+
+        store.detach(from: liveStore)
+    }
+
+    func testBulkHideAndUnhideSelectionStateSkippedFeedbackUndoAndAutoReturn() async {
+        let reqFinishedA = Self.makeRequest(id: 201, title: "Alpha", status: .available, createdAt: 100)
+        let reqFinishedB = Self.makeRequest(id: 202, title: "Bravo", status: .declined, createdAt: 200)
+        let reqPending = Self.makeRequest(id: 203, title: "Charlie Pending", status: .pending, createdAt: 300)
+        let reqBecameActive = Self.makeRequest(id: 204, title: "Delta Race", status: .available, createdAt: 400)
+        let all = [reqFinishedA, reqFinishedB, reqPending, reqBecameActive]
+        let hiddenIDs = LockedBox<Set<Int>>([])
+        let recordedCalls = LockedBox<[(method: String, path: String, body: String)]>([])
+
+        RequestsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let method = request.httpMethod ?? "GET"
+            let body = Self.readBody(request)
+            recordedCalls.mutate { $0.append((method: method, path: url.path, body: body)) }
+
+            if method == "GET" && url.path == "/api/requests" {
+                let visibility = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "visibility" })?.value ?? "active"
+                let hidden = hiddenIDs.value
+                let list: [RequestDTO] = visibility == "hidden"
+                    ? all.filter { hidden.contains($0.id) }.map { $0.withHidden(true) }
+                    : all.filter { !hidden.contains($0.id) }.map { $0.withHidden(false) }
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: RequestsListResponse(
+                        requests: list,
+                        pagination: PaginationMeta(page: 1, pageSize: 20, total: list.count, totalPages: 1),
+                        statusCounts: RequestStatusCounts(all: list.count, pending: 1, active: 0, partialFailed: 0, completed: 2, declined: 1),
+                        hiddenCount: hidden.count
+                    )
+                )
+            }
+            if method == "POST" && url.path == "/api/requests/bulk-hide" {
+                let obj = (try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]) ?? [:]
+                let ids = (obj["requestIds"] as? [Int]) ?? []
+                // Simulate #204 transitioning back to active mid-flight -> server skips #204
+                var hid: [Int] = []
+                var skipped: [Int] = []
+                for id in ids {
+                    if id == 204 {
+                        skipped.append(id)
+                    } else {
+                        hiddenIDs.mutate { _ = $0.insert(id) }
+                        hid.append(id)
+                    }
+                }
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: BulkHideResponse(hiddenIds: hid, skippedIds: skipped, hiddenCount: hiddenIDs.value.count)
+                )
+            }
+            if method == "POST" && url.path == "/api/requests/bulk-unhide" {
+                let obj = (try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]) ?? [:]
+                let ids = (obj["requestIds"] as? [Int]) ?? []
+                var restored: [Int] = []
+                for id in ids {
+                    hiddenIDs.mutate {
+                        if $0.remove(id) != nil {
+                            restored.append(id)
+                        }
+                    }
+                }
+                return Self.encodeResponse(
+                    url: url,
+                    status: 200,
+                    value: BulkUnhideResponse(unhiddenIds: restored, hiddenCount: hiddenIDs.value.count)
+                )
+            }
+            return Self.json(url: url, status: 404, body: #"{"error":"Not found"}"#)
+        }
+
+        let apiClient = BroWatchAPIClient(protocolClasses: [RequestsTestURLProtocol.self])
+        let liveStore = LiveSessionStore(apiClient: apiClient, sseClient: RequestsMockSSE(), sleep: { _ in })
+        let store = RequestsStore(apiClient: apiClient)
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        await store.loadInitialIfNeeded()
+
+        // Active selection guards non-hideable pending item #203
+        store.setSelecting(true)
+        XCTAssertFalse(store.isSelectable(reqPending))
+        store.toggleSelection(for: reqPending)
+        XCTAssertTrue(store.selectedRequestIDs.isEmpty)
+
+        store.selectAllLoaded()
+        XCTAssertEqual(store.selectedRequestIDs, Set([201, 202, 204]))
+        XCTAssertTrue(store.allSelectableLoadedAreSelected)
+
+        // Bulk hide hides 201 & 202, skips 204, exits selection mode, surfaces skipped count + bulk undo
+        let hid = await store.bulkHideSelected()
+        XCTAssertTrue(hid)
+        XCTAssertFalse(store.isSelecting)
+        XCTAssertTrue(store.selectedRequestIDs.isEmpty)
+        XCTAssertEqual(store.hiddenCount, 2)
+        XCTAssertEqual(store.requests.map(\.id), [203, 204])
+        XCTAssertTrue(store.feedbackBanner?.contains("Hid 2 requests") == true)
+        XCTAssertTrue(store.feedbackBanner?.contains("1 skipped") == true)
+        XCTAssertEqual(store.undoAction?.requestIds, [201, 202])
+
+        // Undo calls POST /api/requests/bulk-unhide and restores both
+        let undone = await store.performUndo()
+        XCTAssertTrue(undone)
+        XCTAssertEqual(store.hiddenCount, 0)
+        XCTAssertEqual(store.requests.map(\.id), [201, 202, 203, 204])
+        XCTAssertTrue(recordedCalls.value.contains { $0.method == "POST" && $0.path == "/api/requests/bulk-unhide" })
+
+        // Hide 201 & 202 again, switch to Hidden view, Select All, Bulk Restore -> auto-returns to Active
+        store.setSelecting(true)
+        store.toggleSelection(for: reqFinishedA)
+        store.toggleSelection(for: reqFinishedB)
+        _ = await store.bulkHideSelected()
+        XCTAssertEqual(store.hiddenCount, 2)
+
+        await store.setVisibility(.hidden)
+        XCTAssertEqual(store.requests.map(\.id), [201, 202])
+        store.setSelecting(true)
+        store.selectAllLoaded()
+        XCTAssertEqual(store.selectedRequestIDs, Set([201, 202]))
+
+        let restored = await store.bulkUnhideSelected()
+        XCTAssertTrue(restored)
+        XCTAssertEqual(store.hiddenCount, 0)
+        XCTAssertEqual(store.visibility, .active, "Bulk restoring all hidden items must auto-return to Active view")
+        XCTAssertEqual(store.requests.map(\.id), [201, 202, 203, 204])
+        XCTAssertTrue(store.feedbackBanner?.contains("Restored 2 requests") == true)
+
+        store.detach(from: liveStore)
+    }
+
     // MARK: - Helpers
 
     nonisolated private static func makeRequest(

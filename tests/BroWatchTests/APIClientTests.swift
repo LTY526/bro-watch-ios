@@ -751,4 +751,177 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(mediaBrowse.directories.contains { $0.path == "/media/movies" })
         XCTAssertTrue(mediaBrowse.directories.contains { $0.path == "/media/tv" })
     }
+
+    func testRequestsSortQueryBulkVisibilityAndDownloadPosterUrlEncoding() async throws {
+        let seenRequests = LockedBox<[(method: String, path: String, query: [String: String], body: String)]>([])
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let query = Dictionary(
+                uniqueKeysWithValues: (components?.queryItems ?? []).compactMap { item in
+                    item.value.map { (item.name, $0) }
+                }
+            )
+            let body = StubURLProtocol.readBody(from: request)
+            seenRequests.value.append((method: request.httpMethod ?? "GET", path: url.path, query: query, body: body))
+
+            if url.path == "/api/requests" {
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"requests":[],"pagination":{"page":1,"pageSize":20,"total":0,"totalPages":1},"hiddenCount":0}"#
+                )
+            }
+            if url.path == "/api/requests/bulk-hide" {
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"hiddenIds":[12,15],"skippedIds":[19],"hiddenCount":2}"#
+                )
+            }
+            if url.path == "/api/requests/bulk-unhide" {
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"unhiddenIds":[12,15],"hiddenCount":0}"#
+                )
+            }
+            if url.path == "/api/downloads" {
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 201,
+                    body: """
+                    {
+                      "download": {
+                        "id": 91,
+                        "requestId": 77,
+                        "requestItemId": 771,
+                        "mediaType": "movie",
+                        "imdbId": "tt15239678",
+                        "title": "Dune: Part Two",
+                        "seasonKey": -1,
+                        "episodeKey": -1,
+                        "status": "queued",
+                        "destinationRoot": "/media/movies",
+                        "destinationPath": "/media/movies/Dune.mkv",
+                        "stagingDir": "/media/movies/.incomplete/91",
+                        "collisionPolicy": "error",
+                        "jellyfinNaming": true,
+                        "downloadedBytes": 0,
+                        "totalBytes": 1000,
+                        "speedBytes": 0,
+                        "createdAt": 1700000000000,
+                        "updatedAt": 1700000000000
+                      },
+                      "request": {
+                        "id": 77,
+                        "userId": 1,
+                        "username": "admin",
+                        "mediaType": "movie",
+                        "imdbId": "tt15239678",
+                        "title": "Dune: Part Two",
+                        "year": "2024",
+                        "posterUrl": "https://images.example.com/dune.jpg",
+                        "note": null,
+                        "status": "downloading",
+                        "origin": "direct",
+                        "fulfilledAt": null,
+                        "fulfillmentMode": "download",
+                        "fulfillmentNote": null,
+                        "declineReason": null,
+                        "version": 1,
+                        "counts": {"total":1,"available":0,"downloading":1,"pending":0,"failed":0,"declined":0,"cancelled":0},
+                        "progress": 0,
+                        "items": [],
+                        "createdAt": 1700000000000,
+                        "updatedAt": 1700000000000
+                      }
+                    }
+                    """
+                )
+            }
+            return StubURLProtocol.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
+        }
+
+        let client = makeClient()
+        let serverID = UUID()
+
+        _ = try await client.fetchRequests(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            status: "pending",
+            visibility: .active,
+            sortBy: .title,
+            sortDir: .asc,
+            page: 1,
+            pageSize: 20
+        )
+
+        let hideResp = try await client.bulkHideRequests(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            requestIds: [12, 15, 19]
+        )
+        XCTAssertEqual(hideResp.hiddenIds, [12, 15])
+        XCTAssertEqual(hideResp.skippedIds, [19])
+        XCTAssertEqual(hideResp.hiddenCount, 2)
+
+        let unhideResp = try await client.bulkUnhideRequests(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            requestIds: [12, 15]
+        )
+        XCTAssertEqual(unhideResp.unhiddenIds, [12, 15])
+        XCTAssertEqual(unhideResp.hiddenCount, 0)
+
+        let dlResp = try await client.enqueueDownload(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            payload: EnqueueDownloadPayload(
+                requestId: nil,
+                requestItemId: nil,
+                mediaType: .movie,
+                imdbId: "tt15239678",
+                title: "Dune: Part Two",
+                year: "2024",
+                posterUrl: "https://images.example.com/dune.jpg",
+                season: nil,
+                episode: nil,
+                episodeTitle: nil,
+                sourceUrl: "https://cdn.example.com/dune.mkv",
+                sourceHeaders: nil,
+                sourceFingerprint: nil,
+                destinationBaseDir: "/media/movies",
+                originalFilename: "Dune.mkv",
+                extension: "mkv",
+                useJellyfinNaming: true,
+                smartNaming: nil,
+                collisionPolicy: .error,
+                expectedBytes: 1000
+            )
+        )
+        XCTAssertEqual(dlResp.download.id, 91)
+        XCTAssertEqual(dlResp.request?.id, 77)
+        XCTAssertEqual(dlResp.request?.origin, .direct)
+        XCTAssertEqual(dlResp.request?.posterUrl, "https://images.example.com/dune.jpg")
+
+        let calls = seenRequests.value
+        XCTAssertEqual(calls.count, 4)
+        XCTAssertEqual(calls[0].query["sortBy"], "title")
+        XCTAssertEqual(calls[0].query["sortDir"], "asc")
+        XCTAssertEqual(calls[1].method, "POST")
+        XCTAssertEqual(calls[1].path, "/api/requests/bulk-hide")
+        XCTAssertTrue(calls[1].body.contains("[12,15,19]"))
+        XCTAssertEqual(calls[2].method, "POST")
+        XCTAssertEqual(calls[2].path, "/api/requests/bulk-unhide")
+        XCTAssertTrue(calls[2].body.contains("[12,15]"))
+        XCTAssertEqual(calls[3].method, "POST")
+        XCTAssertEqual(calls[3].path, "/api/downloads")
+        let dlBodyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(calls[3].body.utf8)) as? [String: Any])
+        XCTAssertEqual(dlBodyJSON["posterUrl"] as? String, "https://images.example.com/dune.jpg")
+    }
 }

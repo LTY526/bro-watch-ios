@@ -317,7 +317,7 @@ final class DownloadsStore {
             payload: payload
         )
         applyUpsertedDownload(response.download)
-        if response.download.requestId != nil {
+        if response.download.requestId != nil || response.request != nil {
             liveStore?.bumpRequestsRevision()
         }
         return response
@@ -352,7 +352,7 @@ final class DownloadsStore {
         for download in response.downloads {
             applyUpsertedDownload(download)
         }
-        if response.downloads.contains(where: { $0.requestId != nil }) {
+        if response.downloads.contains(where: { $0.requestId != nil }) || (response.requests?.isEmpty == false) {
             liveStore?.bumpRequestsRevision()
         }
         return response

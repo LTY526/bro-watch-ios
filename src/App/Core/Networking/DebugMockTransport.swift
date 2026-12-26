@@ -478,6 +478,8 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
             let visibilityParam = queryItems?.first(where: { $0.name == "visibility" })?.value ?? "active"
             let statusParam = queryItems?.first(where: { $0.name == "status" })?.value
+            let sortByParam = queryItems?.first(where: { $0.name == "sortBy" })?.value ?? "createdAt"
+            let sortDirParam = (queryItems?.first(where: { $0.name == "sortDir" })?.value ?? "desc").lowercased()
             let allowedStatuses: Set<String>? = statusParam.map { Set($0.split(separator: ",").map(String.init)) }
 
             let visibleRequests = state.requests
@@ -486,16 +488,22 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let counts = Self.computeStatusCounts(visibleRequests)
             let hiddenCount = state.hiddenRequestIDs.count
 
-            let filtered: [RequestDTO]
+            let unsorted: [RequestDTO]
             if visibilityParam == "hidden" {
                 let byID = Dictionary(uniqueKeysWithValues: state.requests.map { ($0.id, $0.withHidden(true)) })
-                filtered = state.hiddenOrder.compactMap { byID[$0] }
+                unsorted = state.hiddenOrder.compactMap { byID[$0] }
             } else {
-                filtered = visibleRequests.filter { req in
+                unsorted = visibleRequests.filter { req in
                     guard let allowedStatuses else { return true }
                     return allowedStatuses.contains(req.status.rawValue)
                 }
             }
+            let filtered = Self.sortMockRequests(
+                unsorted,
+                sortBy: sortByParam,
+                sortDir: sortDirParam,
+                hiddenOrder: state.hiddenOrder
+            )
             return encodeJSON(
                 url: url,
                 status: 200,
@@ -504,6 +512,53 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                     pagination: PaginationMeta(page: 1, pageSize: 20, total: filtered.count, totalPages: 1),
                     statusCounts: counts,
                     hiddenCount: hiddenCount
+                )
+            )
+
+        case ("POST", "/api/requests/bulk-hide"):
+            let obj = (try? JSONSerialization.jsonObject(with: Data(readBody(from: request).utf8)) as? [String: Any]) ?? [:]
+            let rawIDs = (obj["requestIds"] as? [Int]) ?? []
+            var seen = Set<Int>()
+            var hiddenIds: [Int] = []
+            var skippedIds: [Int] = []
+            for id in rawIDs where id > 0 && seen.insert(id).inserted {
+                guard let req = state.requests.first(where: { $0.id == id }),
+                      RequestUtils.canHide(req) else {
+                    skippedIds.append(id)
+                    continue
+                }
+                if state.hiddenRequestIDs.insert(id).inserted {
+                    state.hiddenOrder.insert(id, at: 0)
+                }
+                hiddenIds.append(id)
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: BulkHideResponse(
+                    hiddenIds: hiddenIds,
+                    skippedIds: skippedIds,
+                    hiddenCount: state.hiddenRequestIDs.count
+                )
+            )
+
+        case ("POST", "/api/requests/bulk-unhide"):
+            let obj = (try? JSONSerialization.jsonObject(with: Data(readBody(from: request).utf8)) as? [String: Any]) ?? [:]
+            let rawIDs = (obj["requestIds"] as? [Int]) ?? []
+            var seen = Set<Int>()
+            var unhiddenIds: [Int] = []
+            for id in rawIDs where id > 0 && seen.insert(id).inserted {
+                if state.hiddenRequestIDs.remove(id) != nil {
+                    state.hiddenOrder.removeAll { $0 == id }
+                    unhiddenIds.append(id)
+                }
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: BulkUnhideResponse(
+                    unhiddenIds: unhiddenIds,
+                    hiddenCount: state.hiddenRequestIDs.count
                 )
             )
 
@@ -1859,6 +1914,89 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             completed: completed,
             declined: declined
         )
+    }
+
+    private static func statusSortRank(_ status: RequestStatus) -> Int {
+        switch status {
+        case .pending: 0
+        case .downloading: 1
+        case .partial: 2
+        case .failed: 3
+        case .available: 4
+        case .declined: 5
+        case .cancelled: 6
+        case .unknown: 7
+        }
+    }
+
+    private static func sortMockRequests(
+        _ requests: [RequestDTO],
+        sortBy: String,
+        sortDir: String,
+        hiddenOrder: [Int]
+    ) -> [RequestDTO] {
+        let ascending = sortDir == "asc"
+        let hiddenRankByID: [Int: Int] = Dictionary(
+            uniqueKeysWithValues: hiddenOrder.enumerated().map { ($0.element, hiddenOrder.count - $0.offset) }
+        )
+
+        return requests.sorted { lhs, rhs in
+            switch sortBy {
+            case "fulfilledAt":
+                let lf = lhs.fulfilledAt
+                let rf = rhs.fulfilledAt
+                switch (lf, rf) {
+                case (nil, nil):
+                    return lhs.id > rhs.id
+                case (nil, _):
+                    return false
+                case (_, nil):
+                    return true
+                case let (l?, r?) where l != r:
+                    return ascending ? (l < r) : (l > r)
+                default:
+                    return lhs.id > rhs.id
+                }
+            case "updatedAt":
+                if lhs.updatedAt != rhs.updatedAt {
+                    return ascending ? (lhs.updatedAt < rhs.updatedAt) : (lhs.updatedAt > rhs.updatedAt)
+                }
+                return lhs.id > rhs.id
+            case "title":
+                let cmp = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+                if cmp != .orderedSame {
+                    return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+                }
+                return lhs.id > rhs.id
+            case "status":
+                let lr = statusSortRank(lhs.status)
+                let rr = statusSortRank(rhs.status)
+                if lr != rr {
+                    return ascending ? (lr < rr) : (lr > rr)
+                }
+                return lhs.id > rhs.id
+            case "username":
+                let lu = lhs.username ?? ""
+                let ru = rhs.username ?? ""
+                let cmp = lu.localizedCaseInsensitiveCompare(ru)
+                if cmp != .orderedSame {
+                    return ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+                }
+                return lhs.id > rhs.id
+            case "hiddenAt":
+                let lr = hiddenRankByID[lhs.id] ?? 0
+                let rr = hiddenRankByID[rhs.id] ?? 0
+                if lr != rr {
+                    return ascending ? (lr < rr) : (lr > rr)
+                }
+                return lhs.id > rhs.id
+            default:
+                if lhs.createdAt != rhs.createdAt {
+                    return ascending ? (lhs.createdAt < rhs.createdAt) : (lhs.createdAt > rhs.createdAt)
+                }
+                return lhs.id > rhs.id
+            }
+        }
     }
 
     private static func mutateMockRequest(
