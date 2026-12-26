@@ -70,6 +70,26 @@ struct MediaRootInfo: Codable, Equatable, Hashable, Identifiable, Sendable {
 
 struct MediaRootsResponse: Codable, Equatable, Sendable {
     let roots: [MediaRootInfo]
+    let mode: String?
+    let browseFilesystemAllowed: Bool?
+
+    init(
+        roots: [MediaRootInfo],
+        mode: String? = nil,
+        browseFilesystemAllowed: Bool? = nil
+    ) {
+        self.roots = roots
+        self.mode = mode
+        self.browseFilesystemAllowed = browseFilesystemAllowed
+    }
+
+    var isDynamicMode: Bool {
+        mode == "dynamic"
+    }
+
+    var canBrowseFilesystem: Bool {
+        browseFilesystemAllowed ?? false
+    }
 }
 
 struct MediaDirEntry: Codable, Equatable, Hashable, Identifiable, Sendable {

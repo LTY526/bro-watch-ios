@@ -54,23 +54,23 @@ struct DownloaderSettingsView: View {
                     footer: "Controls aria2 active download slots and per-file connection splitting (1–16)."
                 ) {
                     VStack(spacing: 12) {
-                        Stepper(
-                            "Max Concurrent Downloads: \(maxConcurrentDownloads)",
+                        concurrencyRow(
+                            title: "Max Concurrent Downloads",
                             value: $maxConcurrentDownloads,
-                            in: SettingsPayloadBuilder.minConcurrentDownloads...SettingsPayloadBuilder.maxConcurrentDownloads
+                            singularUnit: "active download",
+                            pluralUnit: "active downloads",
+                            range: SettingsPayloadBuilder.minConcurrentDownloads...SettingsPayloadBuilder.maxConcurrentDownloads,
+                            identifier: "admin.settings.downloader.concurrentStepper"
                         )
-                        .padding(12)
-                        .editorialInsetSubCard()
-                        .accessibilityIdentifier("admin.settings.downloader.concurrentStepper")
 
-                        Stepper(
-                            "Connection Split: \(downloadSplit)",
+                        concurrencyRow(
+                            title: "Connection Split",
                             value: $downloadSplit,
-                            in: SettingsPayloadBuilder.minDownloadSplit...SettingsPayloadBuilder.maxDownloadSplit
+                            singularUnit: "connection / file",
+                            pluralUnit: "connections / file",
+                            range: SettingsPayloadBuilder.minDownloadSplit...SettingsPayloadBuilder.maxDownloadSplit,
+                            identifier: "admin.settings.downloader.splitStepper"
                         )
-                        .padding(12)
-                        .editorialInsetSubCard()
-                        .accessibilityIdentifier("admin.settings.downloader.splitStepper")
                     }
                 }
 
@@ -159,6 +159,38 @@ struct DownloaderSettingsView: View {
         }
         .onAppear {
             hydrateIfNeeded()
+        }
+    }
+
+    private func concurrencyRow(
+        title: String,
+        value: Binding<Int>,
+        singularUnit: String,
+        pluralUnit: String,
+        range: ClosedRange<Int>,
+        identifier: String
+    ) -> some View {
+        let unit = value.wrappedValue == 1 ? singularUnit : pluralUnit
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            Stepper(value: value, in: range) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(value.wrappedValue)")
+                        .font(.subheadline.weight(.semibold).monospaced())
+                        .foregroundStyle(.primary)
+                    Text(unit)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .editorialInsetSubCard()
+            .accessibilityLabel(title)
+            .accessibilityIdentifier(identifier)
         }
     }
 

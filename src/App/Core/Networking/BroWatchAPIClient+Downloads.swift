@@ -63,11 +63,18 @@ extension BroWatchAPIClient {
         baseURL: String,
         token: String,
         serverID: UUID,
-        path: String? = nil
+        path: String? = nil,
+        scope: String? = nil
     ) async throws -> BrowseMediaResult {
         var queryItems: [URLQueryItem] = []
         if let path, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             queryItems.append(URLQueryItem(name: "path", value: path))
+        }
+        if let scope {
+            let trimmedScope = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedScope.isEmpty {
+                queryItems.append(URLQueryItem(name: "scope", value: trimmedScope))
+            }
         }
         return try await request(
             baseURL: baseURL,

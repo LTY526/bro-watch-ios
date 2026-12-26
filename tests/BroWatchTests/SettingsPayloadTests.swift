@@ -132,6 +132,87 @@ final class SettingsPayloadTests: XCTestCase {
         XCTAssertEqual(fallbackDraft.id, "media")
     }
 
+    func testContainerFolderPickerPathGuardsAndDraftAutoFill() {
+        XCTAssertFalse(SettingsPayloadBuilder.canSelectLibraryRootPath(nil))
+        XCTAssertFalse(SettingsPayloadBuilder.canSelectLibraryRootPath(""))
+        XCTAssertFalse(SettingsPayloadBuilder.canSelectLibraryRootPath("   "))
+        XCTAssertFalse(SettingsPayloadBuilder.canSelectLibraryRootPath("/"))
+        XCTAssertFalse(SettingsPayloadBuilder.canSelectLibraryRootPath("///"))
+        XCTAssertFalse(SettingsPayloadBuilder.canSelectLibraryRootPath("media/movies"))
+        XCTAssertTrue(SettingsPayloadBuilder.canSelectLibraryRootPath("/media"))
+        XCTAssertTrue(SettingsPayloadBuilder.canSelectLibraryRootPath("/media/rclone/gdrive/plex/tv"))
+
+        let slashRootError = SettingsPayloadBuilder.validateLibraryRoots([
+            LibraryRootDraft(id: "root", label: "Root", containerPath: "/")
+        ])
+        XCTAssertNotNil(slashRootError)
+
+        let newDraft = SettingsPayloadBuilder.makeLibraryRootDraft(
+            containerPath: "/media/rclone/gdrive/plex/tv",
+            existingIds: ["tv"]
+        )
+        XCTAssertEqual(newDraft.containerPath, "/media/rclone/gdrive/plex/tv")
+        XCTAssertEqual(newDraft.label, "Tv")
+        XCTAssertEqual(newDraft.id, "tv-2")
+
+        var blankRow = LibraryRootDraft(id: "", label: "", containerPath: "")
+        SettingsPayloadBuilder.applyPickedContainerPath(
+            "/media/anime",
+            to: &blankRow,
+            existingIds: ["movies"],
+            allowAutoSlug: true
+        )
+        XCTAssertEqual(blankRow.containerPath, "/media/anime")
+        XCTAssertEqual(blankRow.label, "Anime")
+        XCTAssertEqual(blankRow.id, "anime")
+
+        var existingRow = LibraryRootDraft(id: "my-custom-id", label: "4K Films", containerPath: "/media/old")
+        SettingsPayloadBuilder.applyPickedContainerPath(
+            "/media/movies/4k",
+            to: &existingRow,
+            existingIds: ["movies"],
+            allowAutoSlug: false
+        )
+        XCTAssertEqual(existingRow.containerPath, "/media/movies/4k")
+        XCTAssertEqual(existingRow.label, "4K Films")
+        XCTAssertEqual(existingRow.id, "my-custom-id")
+    }
+
+    func testDownloaderConcurrencyBoundsMatchOneToSixteen() throws {
+        XCTAssertEqual(SettingsPayloadBuilder.minConcurrentDownloads, 1)
+        XCTAssertEqual(SettingsPayloadBuilder.maxConcurrentDownloads, 16)
+        XCTAssertEqual(SettingsPayloadBuilder.minDownloadSplit, 1)
+        XCTAssertEqual(SettingsPayloadBuilder.maxDownloadSplit, 16)
+
+        let minPayload = try encodeToDictionary(
+            SettingsPayloadBuilder.buildDownloaderUpdatePayload(
+                DownloaderDraft(
+                    maxConcurrentDownloads: SettingsPayloadBuilder.minConcurrentDownloads,
+                    downloadSplit: SettingsPayloadBuilder.minDownloadSplit,
+                    downloadSpeedLimit: "0",
+                    downloadPerFileSpeedLimit: "0",
+                    jellyfinNamingEnabled: true
+                )
+            )
+        )
+        XCTAssertEqual(minPayload["maxConcurrentDownloads"] as? Int, 1)
+        XCTAssertEqual(minPayload["downloadSplit"] as? Int, 1)
+
+        let maxPayload = try encodeToDictionary(
+            SettingsPayloadBuilder.buildDownloaderUpdatePayload(
+                DownloaderDraft(
+                    maxConcurrentDownloads: SettingsPayloadBuilder.maxConcurrentDownloads,
+                    downloadSplit: SettingsPayloadBuilder.maxDownloadSplit,
+                    downloadSpeedLimit: "0",
+                    downloadPerFileSpeedLimit: "0",
+                    jellyfinNamingEnabled: false
+                )
+            )
+        )
+        XCTAssertEqual(maxPayload["maxConcurrentDownloads"] as? Int, 16)
+        XCTAssertEqual(maxPayload["downloadSplit"] as? Int, 16)
+    }
+
     // MARK: - Downloader & Speed Limits
 
     func testDownloaderPayloadAndSpeedLimitHelpers() throws {

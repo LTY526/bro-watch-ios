@@ -457,6 +457,9 @@ enum SettingsPayloadBuilder: Sendable {
             if containerPath.isEmpty || containerPath.count > 512 {
                 return "Each library root requires a container path (1–512 characters)."
             }
+            if containerPath.hasPrefix("/") && containerPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty {
+                return "Library root container path cannot be \"/\"."
+            }
             if jellyfinPath.count > 512 {
                 return "Jellyfin path must be at most 512 characters."
             }
@@ -512,21 +515,62 @@ enum SettingsPayloadBuilder: Sendable {
         return "\(clean)\(unit.rawValue)"
     }
 
-    static func makeDetectedRootDraft(
-        from root: MediaRootInfo,
-        existingIds: [String]
-    ) -> LibraryRootDraft {
-        let segment = root.path.split(separator: "/").last.map(String.init) ?? "Media"
-        let label = segment.isEmpty
+    static func canSelectLibraryRootPath(_ rawPath: String?) -> Bool {
+        guard let rawPath else { return false }
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return false }
+        return !trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty
+    }
+
+    static func defaultLibraryRootLabel(for containerPath: String) -> String {
+        let segment = containerPath.split(separator: "/").last.map(String.init) ?? "Media"
+        return segment.isEmpty
             ? "Media"
             : segment.prefix(1).uppercased() + segment.dropFirst()
+    }
+
+    static func makeLibraryRootDraft(
+        containerPath: String,
+        existingIds: [String]
+    ) -> LibraryRootDraft {
+        let trimmedPath = containerPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = defaultLibraryRootLabel(for: trimmedPath)
         let id = slugifyRootId(label, existingIds: existingIds)
         return LibraryRootDraft(
             id: id,
             label: label,
-            containerPath: root.path,
+            containerPath: trimmedPath,
             jellyfinPath: ""
         )
+    }
+
+    static func applyPickedContainerPath(
+        _ selectedPath: String,
+        to draft: inout LibraryRootDraft,
+        existingIds: [String],
+        allowAutoSlug: Bool
+    ) {
+        let trimmedPath = selectedPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.containerPath = trimmedPath
+        guard !trimmedPath.isEmpty else { return }
+
+        if draft.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draft.label = defaultLibraryRootLabel(for: trimmedPath)
+        }
+
+        let hasBlankID = draft.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasBlankID || allowAutoSlug {
+            let labelTrimmed = draft.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let source = labelTrimmed.isEmpty ? defaultLibraryRootLabel(for: trimmedPath) : labelTrimmed
+            draft.id = slugifyRootId(source, existingIds: existingIds)
+        }
+    }
+
+    static func makeDetectedRootDraft(
+        from root: MediaRootInfo,
+        existingIds: [String]
+    ) -> LibraryRootDraft {
+        makeLibraryRootDraft(containerPath: root.path, existingIds: existingIds)
     }
 
     static func speedLimitToKbps(value: Int, unit: SpeedLimitUnit) -> Int {

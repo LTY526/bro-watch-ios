@@ -620,4 +620,135 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(updated.preferences.sortOrder, .sizeAsc)
         XCTAssertTrue(updated.preferences.cachedOnly)
     }
+
+    func testMediaRootsResponsePreservesModeAndBrowseFilesystemAllowedOnRoundTrip() throws {
+        let v3Data = Data(
+            #"{"roots":[{"path":"/media/movies","exists":true,"writable":true}],"mode":"dynamic","browseFilesystemAllowed":true}"#.utf8
+        )
+        let decoded = try JSONDecoder().decode(MediaRootsResponse.self, from: v3Data)
+        XCTAssertEqual(decoded.roots.map(\.path), ["/media/movies"])
+        XCTAssertEqual(decoded.mode, "dynamic")
+        XCTAssertEqual(decoded.browseFilesystemAllowed, true)
+        XCTAssertTrue(decoded.isDynamicMode)
+        XCTAssertTrue(decoded.canBrowseFilesystem)
+
+        let encoded = try JSONEncoder().encode(decoded)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(json["mode"] as? String, "dynamic")
+        XCTAssertEqual(json["browseFilesystemAllowed"] as? Bool, true)
+
+        let explicitData = Data(
+            #"{"roots":[{"path":"/media","exists":true,"writable":true}],"mode":"explicit","browseFilesystemAllowed":false}"#.utf8
+        )
+        let explicitDecoded = try JSONDecoder().decode(MediaRootsResponse.self, from: explicitData)
+        XCTAssertEqual(explicitDecoded.mode, "explicit")
+        XCTAssertEqual(explicitDecoded.browseFilesystemAllowed, false)
+        XCTAssertFalse(explicitDecoded.isDynamicMode)
+        XCTAssertFalse(explicitDecoded.canBrowseFilesystem)
+
+        let v2Data = Data(
+            #"{"roots":[{"path":"/media/movies","exists":true,"writable":true}]}"#.utf8
+        )
+        let v2Decoded = try JSONDecoder().decode(MediaRootsResponse.self, from: v2Data)
+        XCTAssertEqual(v2Decoded.roots.map(\.path), ["/media/movies"])
+        XCTAssertNil(v2Decoded.mode)
+        XCTAssertNil(v2Decoded.browseFilesystemAllowed)
+        XCTAssertFalse(v2Decoded.isDynamicMode)
+        XCTAssertFalse(v2Decoded.canBrowseFilesystem)
+    }
+
+    func testBrowseMediaDirectoryEncodesOptionalScopeQueryParameter() async throws {
+        let seenQueryItems = LockedBox<[[String: String]]>([])
+        StubURLProtocol.setHandler { request in
+            let url = request.url!
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            var dict: [String: String] = [:]
+            for item in items {
+                dict[item.name] = item.value ?? ""
+            }
+            seenQueryItems.value.append(dict)
+            return StubURLProtocol.jsonResponse(
+                url: url,
+                status: 200,
+                body: #"{"path":"/media/movies","mountRoot":"/","parentPath":"/media","directories":[],"files":[]}"#
+            )
+        }
+
+        let client = makeClient()
+        let serverID = UUID()
+
+        let fsResult = try await client.browseMediaDirectory(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            path: "/",
+            scope: "filesystem"
+        )
+        XCTAssertEqual(fsResult.breadcrumbs, [
+            FolderBreadcrumb(label: "/", path: "/"),
+            FolderBreadcrumb(label: "media", path: "/media"),
+            FolderBreadcrumb(label: "movies", path: "/media/movies"),
+        ])
+
+        _ = try await client.browseMediaDirectory(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            path: "/media/movies"
+        )
+
+        _ = try await client.browseMediaDirectory(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            path: "/media/movies",
+            scope: "   "
+        )
+
+        XCTAssertEqual(seenQueryItems.value, [
+            ["path": "/", "scope": "filesystem"],
+            ["path": "/media/movies"],
+            ["path": "/media/movies"],
+        ])
+    }
+
+    func testDebugMockSupportsDynamicRootsAndFilesystemScopeBrowse() async throws {
+        DebugMockURLProtocol.configure(scenario: "admin")
+        let client = BroWatchAPIClient(protocolClasses: [DebugMockURLProtocol.self])
+        let serverID = UUID()
+
+        let rootsResponse = try await client.fetchMediaRoots(
+            baseURL: "https://watch.example.com",
+            token: "mock-admin-token",
+            serverID: serverID
+        )
+        let encodedRoots = try JSONEncoder().encode(rootsResponse)
+        let rootsJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: encodedRoots) as? [String: Any])
+        XCTAssertEqual(rootsJSON["mode"] as? String, "dynamic")
+        XCTAssertEqual(rootsJSON["browseFilesystemAllowed"] as? Bool, true)
+
+        let rootBrowse = try await client.browseMediaDirectory(
+            baseURL: "https://watch.example.com",
+            token: "mock-admin-token",
+            serverID: serverID,
+            path: "/",
+            scope: "filesystem"
+        )
+        XCTAssertEqual(rootBrowse.path, "/")
+        XCTAssertEqual(rootBrowse.mountRoot, "/")
+        XCTAssertNil(rootBrowse.parentPath)
+        XCTAssertEqual(rootBrowse.breadcrumbs, [FolderBreadcrumb(label: "/", path: "/")])
+        XCTAssertTrue(rootBrowse.directories.contains { $0.name == "media" && $0.path == "/media" })
+
+        let mediaBrowse = try await client.browseMediaDirectory(
+            baseURL: "https://watch.example.com",
+            token: "mock-admin-token",
+            serverID: serverID,
+            path: "/media",
+            scope: "filesystem"
+        )
+        XCTAssertEqual(mediaBrowse.parentPath, "/")
+        XCTAssertTrue(mediaBrowse.directories.contains { $0.path == "/media/movies" })
+        XCTAssertTrue(mediaBrowse.directories.contains { $0.path == "/media/tv" })
+    }
 }
