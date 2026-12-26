@@ -686,69 +686,74 @@ struct TitleDetailView: View {
     private func episodeRow(_ episode: CatalogEpisodeDTO) -> some View {
         let inLib = availableEpisodeKeys.contains(episode.key)
 
-        return HStack(alignment: .top, spacing: 10) {
-            Text(WatchFormatting.episodeCode(season: episode.season, episode: episode.episode))
-                .font(.caption.weight(.bold))
-                .monospacedDigit()
-                .foregroundStyle(Color.watchAccent)
-                .frame(width: 56, alignment: .leading)
+        return HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                Text(WatchFormatting.episodeCode(season: episode.season, episode: episode.episode))
+                    .font(.caption.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.watchAccent)
+                    .frame(width: 56, alignment: .leading)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(episode.title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(episode.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: 6) {
-                    Text(TitleCatalogUtils.formatReleaseDate(episode.released))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Text(TitleCatalogUtils.formatReleaseDate(episode.released))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
 
-                    if episode.isUnreleased {
-                        StatusPillBadge("Unreleased", tint: .orange)
+                        if episode.isUnreleased {
+                            StatusPillBadge("Unreleased", tint: .orange)
+                        }
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 6)
+            if inLib || (user.role == .admin && meta != nil) {
+                HStack(alignment: .center, spacing: 2) {
+                    if inLib {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.green)
+                            .accessibilityLabel("In Library")
+                    }
 
-            if inLib {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.green)
-                    .accessibilityLabel("In Library")
-            }
-
-            if user.role == .admin, let title = meta {
-                Button {
-                    AppHaptics.selection()
-                    sourcePickerContext = SourcePickerContext(
-                        mediaType: .series,
-                        imdbId: title.imdbId,
-                        title: title.title,
-                        year: title.year,
-                        posterUrl: title.posterUrl,
-                        episodes: [
-                            BatchEpisodeSelection(
-                                season: episode.season,
-                                episode: episode.episode,
-                                episodeTitle: episode.title,
-                                requestItemId: nil
+                    if user.role == .admin, let title = meta {
+                        Button {
+                            AppHaptics.selection()
+                            sourcePickerContext = SourcePickerContext(
+                                mediaType: .series,
+                                imdbId: title.imdbId,
+                                title: title.title,
+                                year: title.year,
+                                posterUrl: title.posterUrl,
+                                episodes: [
+                                    BatchEpisodeSelection(
+                                        season: episode.season,
+                                        episode: episode.episode,
+                                        episodeTitle: episode.title,
+                                        requestItemId: nil
+                                    )
+                                ],
+                                requestId: nil,
+                                expectedVersion: nil
                             )
-                        ],
-                        requestId: nil,
-                        expectedVersion: nil
-                    )
-                } label: {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.watchAccent)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                        } label: {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.watchAccent)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Download \(WatchFormatting.episodeCode(season: episode.season, episode: episode.episode))")
+                        .accessibilityIdentifier("title.episodeDownload.\(episode.season).\(episode.episode)")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Download \(WatchFormatting.episodeCode(season: episode.season, episode: episode.episode))")
-                .accessibilityIdentifier("title.episodeDownload.\(episode.season).\(episode.episode)")
             }
         }
         .padding(.vertical, 4)
