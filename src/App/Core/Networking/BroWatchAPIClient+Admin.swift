@@ -281,6 +281,24 @@ extension BroWatchAPIClient {
         )
     }
 
+    func refreshJellyfinLibrary(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: TestJellyfinPayload = TestJellyfinPayload(jellyfinUrl: nil, jellyfinApiKey: nil)
+    ) async throws -> JellyfinRefreshResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/jellyfin/refresh",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 20
+        )
+    }
+
     // MARK: - Outbox Jobs
 
     func fetchOutboxJobs(

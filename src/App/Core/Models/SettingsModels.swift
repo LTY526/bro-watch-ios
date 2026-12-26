@@ -438,6 +438,10 @@ struct JellyfinLibrariesResponse: Codable, Equatable, Sendable {
     let libraries: [JellyfinLibraryDTO]
 }
 
+struct JellyfinRefreshResponse: Codable, Equatable, Sendable {
+    let ok: Bool
+}
+
 struct TestEmailPayload: Encodable, Equatable, Sendable {
     var to: String
     var emailProvider: EmailProviderId?

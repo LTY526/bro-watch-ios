@@ -1304,6 +1304,13 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                 ])
             )
 
+        case ("POST", "/api/jellyfin/refresh"):
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: JellyfinRefreshResponse(ok: true)
+            )
+
         case ("GET", "/api/outbox"):
             let statusParam = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "status" })?.value

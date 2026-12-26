@@ -924,4 +924,41 @@ final class APIClientTests: XCTestCase {
         let dlBodyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(calls[3].body.utf8)) as? [String: Any])
         XCTAssertEqual(dlBodyJSON["posterUrl"] as? String, "https://images.example.com/dune.jpg")
     }
+
+    func testRefreshJellyfinLibraryPostsCandidateAndWorksWithDebugMock() async throws {
+        let seen = LockedBox<(method: String, path: String, body: String)?>(nil)
+        StubURLProtocol.setHandler { request in
+            let url = try XCTUnwrap(request.url)
+            let body = StubURLProtocol.readBody(from: request)
+            seen.value = (request.httpMethod ?? "", url.path, body)
+            return StubURLProtocol.jsonResponse(url: url, status: 200, body: #"{"ok":true}"#)
+        }
+
+        let client = makeClient()
+        let serverID = UUID()
+        let response = try await client.refreshJellyfinLibrary(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            payload: TestJellyfinPayload(jellyfinUrl: "http://jellyfin.local:8096", jellyfinApiKey: "jf-secret")
+        )
+        XCTAssertTrue(response.ok)
+
+        let call = try XCTUnwrap(seen.value)
+        XCTAssertEqual(call.method, "POST")
+        XCTAssertEqual(call.path, "/api/jellyfin/refresh")
+        let bodyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(call.body.utf8)) as? [String: Any])
+        XCTAssertEqual(bodyJSON["jellyfinUrl"] as? String, "http://jellyfin.local:8096")
+        XCTAssertEqual(bodyJSON["jellyfinApiKey"] as? String, "jf-secret")
+
+        #if DEBUG
+        let mockClient = BroWatchAPIClient(protocolClasses: [DebugMockURLProtocol.self])
+        let mockResponse = try await mockClient.refreshJellyfinLibrary(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID
+        )
+        XCTAssertTrue(mockResponse.ok)
+        #endif
+    }
 }

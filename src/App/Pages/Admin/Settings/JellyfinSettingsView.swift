@@ -46,6 +46,7 @@ struct JellyfinSettingsView: View {
     @State private var librariesError: String?
 
     @State private var isTesting: Bool = false
+    @State private var isRefreshingLibrary: Bool = false
     @State private var testError: String?
     @State private var testResult: JellyfinTestResult?
 
@@ -69,6 +70,11 @@ struct JellyfinSettingsView: View {
 
     private var canBrowseFolders: Bool {
         browseFilesystemAllowed || !detectedRoots.isEmpty
+    }
+
+    private var canRefreshLibrary: Bool {
+        !jellyfinUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !(store.settings?.jellyfinUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
     }
 
     var body: some View {
@@ -285,6 +291,24 @@ struct JellyfinSettingsView: View {
                     .disabled(isLoadingLibraries || isSaving)
                     .accessibilityIdentifier("admin.settings.jellyfin.fetchLibrariesButton")
                 }
+
+                Button {
+                    Task { await refreshJellyfinLibrary() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if isRefreshingLibrary {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        Text(isRefreshingLibrary ? "Refreshing Library…" : "Refresh Library")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.registryOutline)
+                .disabled(isRefreshingLibrary || isSaving || !canRefreshLibrary)
+                .accessibilityIdentifier("admin.settings.jellyfin.refreshLibraryButton")
             }
         }
     }
@@ -845,6 +869,38 @@ struct JellyfinSettingsView: View {
             AppHaptics.selection()
         } catch {
             librariesError = error.localizedDescription
+        }
+    }
+
+    private func refreshJellyfinLibrary() async {
+        errorMessage = nil
+        successMessage = nil
+        let trimmedUrl = jellyfinUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedUrl.isEmpty && !SettingsPayloadBuilder.isValidHTTPURL(trimmedUrl) {
+            errorMessage = "Jellyfin URL must be a valid http:// or https:// address."
+            return
+        }
+        guard let token = session.activeToken else { return }
+
+        isRefreshingLibrary = true
+        defer { isRefreshingLibrary = false }
+
+        do {
+            let payload = SettingsPayloadBuilder.buildTestJellyfinPayload(
+                jellyfinUrl: trimmedUrl,
+                candidateApiKey: clearApiKey ? "" : apiKeyInput
+            )
+            _ = try await session.apiClient.refreshJellyfinLibrary(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id,
+                payload: payload
+            )
+            successMessage = "Jellyfin library refresh triggered."
+            AppHaptics.success()
+        } catch {
+            errorMessage = error.localizedDescription
+            AppHaptics.warning()
         }
     }
 
