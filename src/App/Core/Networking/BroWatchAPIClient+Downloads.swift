@@ -504,11 +504,14 @@ extension BroWatchAPIClient {
         baseURL: String,
         token: String,
         serverID: UUID,
+        endpoint: String = "/api/external/probe-urls",
         payload: ProbeURLsPayload
     ) async throws -> ProbeURLsResponse {
-        try await request(
+        let trimmed = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedPath = trimmed.isEmpty ? "/api/external/probe-urls" : (trimmed.hasPrefix("/") ? trimmed : "/\(trimmed)")
+        return try await request(
             baseURL: baseURL,
-            path: "/api/external/probe-urls",
+            path: resolvedPath,
             method: "POST",
             body: payload,
             token: token,

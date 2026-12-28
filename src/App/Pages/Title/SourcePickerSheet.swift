@@ -79,7 +79,11 @@ struct SourcePickerSheet: View {
     let onCompleted: (SourcePickerCompletionResult) -> Void
     let onVersionConflict: ((String) -> Void)?
 
-    @State private var sourceTab: FulfillmentSourceTab = .aiostreams
+    @State private var providers: [FulfillmentProviderDTO] = []
+    @State private var isLoadingProviders: Bool = false
+    @State private var providersError: String?
+    @State private var selectedProviderID: String?
+    @State private var hasLoadedAnchorStreams: Bool = false
     @State private var externalCandidates: [ExternalSourceCandidate] = []
     @State private var lastExternalPlan: ExternalMapperSubmissionPlan?
 
@@ -180,6 +184,22 @@ struct SourcePickerSheet: View {
     }
 
     // MARK: - Derived State
+
+    private var availableProviders: [FulfillmentProviderDTO] {
+        ExternalFulfillmentUtils.availableSourceProviders(from: providers)
+    }
+
+    private var selectedProvider: FulfillmentProviderDTO? {
+        if let id = selectedProviderID,
+           let match = availableProviders.first(where: { $0.id == id }) {
+            return match
+        }
+        return availableProviders.first
+    }
+
+    private var isStreamSearchSelected: Bool {
+        selectedProvider?.uiKind == .streamSearch
+    }
 
     private var seasonGroups: [(season: Int, episodes: [BatchEpisodeSelection])] {
         guard context.mediaType == .series, !context.episodes.isEmpty else { return [] }
@@ -334,71 +354,160 @@ struct SourcePickerSheet: View {
                 VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
                     headerBanner
 
-                    sourceSwitcherCard
-
-                    if sourceTab == .aiostreams {
-                        if isMultiEpisode && seasonGroups.count > 1 {
-                            seasonSwitcherBar
+                    if isLoadingProviders && providers.isEmpty {
+                        EditorialCardContainer(title: "Fulfillment Sources") {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                    .tint(Color.watchAccent)
+                                Text("Loading available providers…")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
                         }
+                    } else if let providersError, availableProviders.isEmpty {
+                        VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                            EditorialCardContainer(title: "Could Not Load Providers") {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    InlineStatusBanner(message: providersError, style: .error)
+                                    Button {
+                                        AppHaptics.selection()
+                                        Task { await reloadProvidersOnly() }
+                                    } label: {
+                                        Label("Retry", systemImage: "arrow.clockwise")
+                                    }
+                                    .buttonStyle(.registryOutline)
+                                    .controlSize(.small)
+                                }
+                            }
 
-                        if step == .anchor {
-                            anchorStepContent
-                        } else {
-                            batchReviewStepContent
+                            if context.requestId != nil {
+                                EditorialCardContainer(title: "Request Fallback Actions") {
+                                    requestFallbackActionsBlock
+                                }
+                            }
+
+                            if let submitError {
+                                errorBanner(submitError)
+                            }
                         }
-
-                        destinationSummaryCard
-
-                        if step == .anchor && !isMultiEpisode {
-                            singleSubtitleAttachmentCard
-                        } else if step == .review {
-                            batchSubtitleAttachmentCard
-                        }
+                    } else if availableProviders.isEmpty {
+                        noProvidersAvailableCard
 
                         if let submitError {
                             errorBanner(submitError)
                         }
-                    } else if !externalCandidates.isEmpty {
-                        ExternalEpisodeMapperView(
-                            server: server,
-                            context: context,
-                            candidates: externalCandidates,
-                            rootPresets: rootPresets,
-                            preferredSubtitleLanguages: settings?.subtitlePreferredLanguages ?? SettingsPayloadBuilder.defaultSubtitlePreferredLanguages,
-                            destinationDir: $destinationDir,
-                            rememberedDestinationDir: rememberedDestinationDir,
-                            useJellyfinNaming: $useJellyfinNaming,
-                            smartNaming: $smartNaming,
-                            collisionPolicy: $collisionPolicy,
-                            isSubmitting: isSubmitting,
-                            submitError: submitError,
-                            onBack: {
-                                externalCandidates = []
-                                lastExternalPlan = nil
-                                submitError = nil
-                            },
-                            onSubmit: { plan in
-                                Task { await submitExternalPlan(plan) }
+                    } else if let activeProvider = selectedProvider {
+                        sourceSwitcherCard
+
+                        switch activeProvider.uiKind {
+                        case .streamSearch:
+                            if isMultiEpisode && seasonGroups.count > 1 {
+                                seasonSwitcherBar
                             }
-                        )
-                    } else if sourceTab == .openlist {
-                        OpenListBrowserView(
-                            server: server,
-                            openlistEnabled: settings?.openlistEnabled ?? false,
-                            openlistUrl: settings?.openlistUrl,
-                            onProceedToMapper: { candidates in
-                                externalCandidates = candidates
-                                submitError = nil
+
+                            if step == .anchor {
+                                anchorStepContent
+                            } else {
+                                batchReviewStepContent
                             }
-                        )
-                    } else {
-                        DirectURLInputView(
-                            server: server,
-                            onProceedToMapper: { candidates in
-                                externalCandidates = candidates
-                                submitError = nil
+
+                            destinationSummaryCard
+
+                            // In-picker OpenSubtitles attachment stays scoped to `.streamSearch` providers (V15).
+                            if step == .anchor && !isMultiEpisode {
+                                singleSubtitleAttachmentCard
+                            } else if step == .review {
+                                batchSubtitleAttachmentCard
                             }
-                        )
+
+                            if let submitError {
+                                errorBanner(submitError)
+                            }
+
+                        case .remoteBrowser:
+                            if !externalCandidates.isEmpty {
+                                ExternalEpisodeMapperView(
+                                    server: server,
+                                    context: context,
+                                    candidates: externalCandidates,
+                                    rootPresets: rootPresets,
+                                    preferredSubtitleLanguages: settings?.subtitlePreferredLanguages ?? SettingsPayloadBuilder.defaultSubtitlePreferredLanguages,
+                                    destinationDir: $destinationDir,
+                                    rememberedDestinationDir: rememberedDestinationDir,
+                                    useJellyfinNaming: $useJellyfinNaming,
+                                    smartNaming: $smartNaming,
+                                    collisionPolicy: $collisionPolicy,
+                                    isSubmitting: isSubmitting,
+                                    submitError: submitError,
+                                    onBack: {
+                                        externalCandidates = []
+                                        lastExternalPlan = nil
+                                        submitError = nil
+                                    },
+                                    onSubmit: { plan in
+                                        Task { await submitExternalPlan(plan) }
+                                    }
+                                )
+                            } else {
+                                OpenListBrowserView(
+                                    server: server,
+                                    provider: activeProvider,
+                                    onProceedToMapper: { candidates in
+                                        externalCandidates = candidates
+                                        submitError = nil
+                                    }
+                                )
+                                .id(activeProvider.id)
+                            }
+
+                        case .urlPaste:
+                            if !externalCandidates.isEmpty {
+                                ExternalEpisodeMapperView(
+                                    server: server,
+                                    context: context,
+                                    candidates: externalCandidates,
+                                    rootPresets: rootPresets,
+                                    preferredSubtitleLanguages: settings?.subtitlePreferredLanguages ?? SettingsPayloadBuilder.defaultSubtitlePreferredLanguages,
+                                    destinationDir: $destinationDir,
+                                    rememberedDestinationDir: rememberedDestinationDir,
+                                    useJellyfinNaming: $useJellyfinNaming,
+                                    smartNaming: $smartNaming,
+                                    collisionPolicy: $collisionPolicy,
+                                    isSubmitting: isSubmitting,
+                                    submitError: submitError,
+                                    onBack: {
+                                        externalCandidates = []
+                                        lastExternalPlan = nil
+                                        submitError = nil
+                                    },
+                                    onSubmit: { plan in
+                                        Task { await submitExternalPlan(plan) }
+                                    }
+                                )
+                            } else {
+                                DirectURLInputView(
+                                    server: server,
+                                    provider: activeProvider,
+                                    onProceedToMapper: { candidates in
+                                        externalCandidates = candidates
+                                        submitError = nil
+                                    }
+                                )
+                                .id(activeProvider.id)
+                            }
+
+                        case .unknown(let rawKind):
+                            EditorialCardContainer(title: activeProvider.displayName) {
+                                InlineStatusBanner(
+                                    title: "Unsupported Provider Type",
+                                    message: "This version of Bro Watch does not support the \"\(rawKind)\" fulfillment UI yet. Update the iOS app or pick another provider.",
+                                    style: .info
+                                )
+                            }
+                            .accessibilityIdentifier("sourcePicker.unsupportedProviderCard")
+                        }
                     }
                 }
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
@@ -417,7 +526,7 @@ struct SourcePickerSheet: View {
                     .disabled(isSubmitting || isMatchingBatch)
                 }
 
-                if sourceTab == .aiostreams {
+                if isStreamSearchSelected {
                     if step == .review {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
@@ -440,7 +549,7 @@ struct SourcePickerSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if sourceTab == .aiostreams {
+                if isStreamSearchSelected {
                     bottomActionBar
                 }
             }
@@ -510,31 +619,73 @@ struct SourcePickerSheet: View {
     }
 
     private var navigationBarTitle: String {
-        switch sourceTab {
-        case .aiostreams:
-            step == .review ? "Batch Season Review" : "Source Picker"
-        case .openlist:
-            externalCandidates.isEmpty ? "OpenList Cloud Drive" : "Episode Mapper"
-        case .directUrls:
-            externalCandidates.isEmpty ? "Direct URLs" : "Episode Mapper"
+        guard let provider = selectedProvider else { return "Source Picker" }
+        switch provider.uiKind {
+        case .streamSearch:
+            return step == .review ? "Batch Season Review" : "Source Picker"
+        case .remoteBrowser, .urlPaste:
+            return externalCandidates.isEmpty ? provider.displayName : "Episode Mapper"
+        case .unknown:
+            return provider.displayName
         }
     }
 
     private var sourceSwitcherCard: some View {
-        Picker("Fulfillment Source", selection: $sourceTab) {
-            ForEach(FulfillmentSourceTab.allCases) { tab in
-                Text(tab.title).tag(tab)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(availableProviders) { provider in
+                    EditorialFilterChip(
+                        title: provider.shortLabel,
+                        systemImage: provider.sfSymbolName,
+                        isSelected: selectedProvider?.id == provider.id
+                    ) {
+                        guard selectedProvider?.id != provider.id else { return }
+                        AppHaptics.selection()
+                        selectedProviderID = provider.id
+                        externalCandidates = []
+                        lastExternalPlan = nil
+                        submitError = nil
+                        if provider.uiKind == .streamSearch && !hasLoadedAnchorStreams && !isLoadingStreams {
+                            Task { await loadAnchorStreams() }
+                        }
+                    }
+                    .disabled(isSubmitting || isMatchingBatch)
+                    .accessibilityIdentifier("sourcePicker.providerChip.\(provider.id)")
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sourcePicker.providerBar")
+    }
+
+    private var noProvidersAvailableCard: some View {
+        EditorialCardContainer(title: "No Fulfillment Providers Available") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "square.stack.3d.up.slash")
+                        .font(.title3)
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("No enabled and configured providers")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("Enable and configure at least one fulfillment source under Admin → Server Settings → Fulfillment Providers (such as AIOStreams, OpenList, or Direct URLs).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(10)
+                .editorialInsetSubCard()
+
+                if context.requestId != nil {
+                    requestFallbackActionsBlock
+                }
             }
         }
-        .pickerStyle(.segmented)
-        .disabled(isSubmitting || isMatchingBatch)
-        .accessibilityIdentifier("sourcePicker.sourceTabPicker")
-        .onChange(of: sourceTab) { _, _ in
-            AppHaptics.selection()
-            externalCandidates = []
-            lastExternalPlan = nil
-            submitError = nil
-        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("sourcePicker.noProvidersCard")
     }
 
     private var currentAnchorSelection: BatchEpisodeSelection? {
@@ -638,6 +789,7 @@ struct SourcePickerSheet: View {
                                 streamVisibleLimit = SourcePickerUtils.streamBatchSize
                                 selectedStreamID = nil
                                 allowUncached = false
+                                hasLoadedAnchorStreams = false
                                 Task {
                                     await loadAnchorStreams()
                                     await refreshPathPreview()
@@ -668,7 +820,7 @@ struct SourcePickerSheet: View {
                 HStack(spacing: 10) {
                     ProgressView()
                         .tint(Color.watchAccent)
-                    Text("Querying AIOStreams for available HTTP streams…")
+                    Text("Querying \(selectedProvider?.displayName ?? "AIOStreams") for available HTTP streams…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -1009,56 +1161,60 @@ struct SourcePickerSheet: View {
                 }
 
                 if context.requestId != nil {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Fulfillment Note or Rejection Reason")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-
-                        TextField(
-                            "Optional fulfillment note or rejection reason…",
-                            text: $fallbackReason
-                        )
-                        .font(.subheadline)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                        }
-                        .accessibilityIdentifier("sourcePicker.fallbackReasonField")
-
-                        HStack(spacing: 8) {
-                            Button {
-                                Task { await applyZeroSourceExternal() }
-                            } label: {
-                                Text("Mark Fulfilled Externally")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.registryOutline)
-                            .controlSize(.small)
-                            .disabled(isSubmitting)
-                            .accessibilityIdentifier("sourcePicker.zeroSourceExternalButton")
-
-                            Button(role: .destructive) {
-                                Task { await applyZeroSourceReject() }
-                            } label: {
-                                Text("Reject with Reason")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.registryDestructive)
-                            .controlSize(.small)
-                            .disabled(isSubmitting)
-                            .accessibilityIdentifier("sourcePicker.zeroSourceRejectButton")
-                        }
-                    }
-                    .padding(10)
-                    .editorialInsetSubCard()
+                    requestFallbackActionsBlock
                 }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sourcePicker.zeroPlayableWarning")
+    }
+
+    private var requestFallbackActionsBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Fulfillment Note or Rejection Reason")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            TextField(
+                "Optional fulfillment note or rejection reason…",
+                text: $fallbackReason
+            )
+            .font(.subheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            }
+            .accessibilityIdentifier("sourcePicker.fallbackReasonField")
+
+            HStack(spacing: 8) {
+                Button {
+                    Task { await applyZeroSourceExternal() }
+                } label: {
+                    Text("Mark Fulfilled Externally")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.registryOutline)
+                .controlSize(.small)
+                .disabled(isSubmitting)
+                .accessibilityIdentifier("sourcePicker.zeroSourceExternalButton")
+
+                Button(role: .destructive) {
+                    Task { await applyZeroSourceReject() }
+                } label: {
+                    Text("Reject with Reason")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.registryDestructive)
+                .controlSize(.small)
+                .disabled(isSubmitting)
+                .accessibilityIdentifier("sourcePicker.zeroSourceRejectButton")
+            }
+        }
+        .padding(10)
+        .editorialInsetSubCard()
     }
 
     // MARK: - Batch Review Step
@@ -2104,7 +2260,10 @@ struct SourcePickerSheet: View {
     }
 
     private func initializeForContext() async {
-        sourceTab = .aiostreams
+        providers = []
+        providersError = nil
+        selectedProviderID = nil
+        hasLoadedAnchorStreams = false
         externalCandidates = []
         lastExternalPlan = nil
         step = .anchor
@@ -2153,13 +2312,62 @@ struct SourcePickerSheet: View {
         }
 
         await loadDefaultsAndRoots()
-        await loadAnchorStreams()
+        if selectedProvider?.uiKind == .streamSearch {
+            await loadAnchorStreams()
+        }
+    }
+
+    private func reloadProvidersOnly() async {
+        guard let token = session.activeToken else { return }
+        isLoadingProviders = true
+        providersError = nil
+        defer { isLoadingProviders = false }
+
+        do {
+            let response = try await session.apiClient.fetchProviders(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id
+            )
+            providers = ExternalFulfillmentUtils.sortProviders(response.providers)
+        } catch let apiError as APIError where apiError.httpStatusCode == 404 {
+            if let settings {
+                providers = FulfillmentProviderFallback.synthesize(from: settings)
+            } else {
+                providers = []
+            }
+        } catch {
+            providersError = error.localizedDescription
+        }
+
+        selectedProviderID = ExternalFulfillmentUtils.resolveSelectedProviderID(
+            current: selectedProviderID,
+            available: availableProviders
+        )
+        if selectedProvider?.uiKind == .streamSearch && !hasLoadedAnchorStreams && !isLoadingStreams {
+            await loadAnchorStreams()
+        }
     }
 
     private func loadDefaultsAndRoots() async {
         guard let token = session.activeToken else { return }
         let apiClient = session.apiClient
 
+        isLoadingProviders = true
+        defer { isLoadingProviders = false }
+
+        async let providersFetch: Result<ProvidersListResponse, Error> = {
+            do {
+                let res = try await apiClient.fetchProviders(
+                    baseURL: server.baseURL,
+                    token: token,
+                    serverID: server.id
+                )
+                return .success(res)
+            } catch {
+                return .failure(error)
+            }
+        }()
         async let prefsFetch = try? apiClient.fetchSourcePickerPreferences(
             baseURL: server.baseURL,
             token: token,
@@ -2183,7 +2391,8 @@ struct SourcePickerSheet: View {
             imdbId: context.imdbId
         )
 
-        let (prefsRes, settingsRes, rootsRes, lastDestRes) = await (
+        let (providersResult, prefsRes, settingsRes, rootsRes, lastDestRes) = await (
+            providersFetch,
             prefsFetch,
             settingsFetch,
             rootsFetch,
@@ -2211,6 +2420,28 @@ struct SourcePickerSheet: View {
             syncFilterStateFromCoordinator()
             useJellyfinNaming = true
         }
+
+        switch providersResult {
+        case .success(let res):
+            providers = ExternalFulfillmentUtils.sortProviders(res.providers)
+            providersError = nil
+        case .failure(let error):
+            if let apiError = error as? APIError, apiError.httpStatusCode == 404 {
+                providersError = nil
+                if let s = settingsRes?.settings {
+                    providers = FulfillmentProviderFallback.synthesize(from: s)
+                } else {
+                    providers = []
+                }
+            } else {
+                providersError = error.localizedDescription
+                providers = []
+            }
+        }
+        selectedProviderID = ExternalFulfillmentUtils.resolveSelectedProviderID(
+            current: selectedProviderID,
+            available: availableProviders
+        )
 
         detectedRoots = rootsRes?.roots ?? []
 
@@ -2267,6 +2498,7 @@ struct SourcePickerSheet: View {
                 stremioId: stremioId
             )
             guard seq == streamsReqSeq else { return }
+            hasLoadedAnchorStreams = true
             allStreams = response.streams
             streamVisibleLimit = SourcePickerUtils.streamBatchSize
 
@@ -2289,6 +2521,7 @@ struct SourcePickerSheet: View {
             await refreshPathPreview()
         } catch {
             guard seq == streamsReqSeq else { return }
+            hasLoadedAnchorStreams = true
             allStreams = []
             selectedStreamID = nil
             streamsError = error.localizedDescription
@@ -2303,6 +2536,7 @@ struct SourcePickerSheet: View {
         selectedStreamID = nil
         expandedRawStreamID = nil
         allowUncached = false
+        hasLoadedAnchorStreams = false
         Task {
             await loadAnchorStreams()
             await refreshPathPreview()

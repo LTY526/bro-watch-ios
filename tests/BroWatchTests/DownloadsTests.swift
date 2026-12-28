@@ -880,6 +880,274 @@ final class DownloadsTests: XCTestCase {
         store.detach(from: liveStore)
     }
 
+    // MARK: - Dynamic Provider Filter, Unfiltered Badge Invariant, Cross-Provider Guard & v0.4.0 Fallback (T05)
+
+    func testDownloadsStoreProviderFilterPreservesUnfilteredBadgeQueriesHistoryAndGuardsUpserts() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [DownloadsTestURLProtocol.self])
+        let sse = DownloadsStubSSEClient()
+        let liveStore = LiveSessionStore(apiClient: client, sseClient: sse)
+        let store = DownloadsStore(apiClient: client, historyPageSize: 1)
+
+        let capturedHistoryQueries = DownloadsLockedBox<[(provider: String?, page: Int)]>([])
+
+        let activeAIO = Self.staticDownload(id: 901, title: "Active AIO", status: .downloading, createdAt: 5000, sourceProvider: .aiostreams)
+        let activeOpenList = Self.staticDownload(id: 902, title: "Active OpenList", status: .downloading, createdAt: 4000, sourceProvider: .openlist)
+        let historyAIO = Self.staticDownload(id: 903, title: "History AIO", status: .completed, createdAt: 3000, sourceProvider: .aiostreams)
+        let historyDirect = Self.staticDownload(id: 904, title: "History Direct", status: .failed, createdAt: 2000, sourceProvider: .directUrl)
+        let historyWebDAV = Self.staticDownload(id: 905, title: "History WebDAV", status: .failed, createdAt: 1000, sourceProvider: .unknown("webdav"))
+
+        let providersResponse = ProvidersListResponse(
+            providers: [
+                FulfillmentProviderDTO(
+                    id: "aiostreams",
+                    displayName: "AIOStreams",
+                    shortLabel: "AIOStreams",
+                    description: "Streams",
+                    icon: "sparkles",
+                    accentToken: "cyan",
+                    showBadge: true,
+                    order: 10,
+                    enabled: true,
+                    configured: true,
+                    uiKind: .streamSearch,
+                    retryStrategy: .autoRefetchStream,
+                    supportsTest: true
+                ),
+                FulfillmentProviderDTO(
+                    id: "openlist",
+                    displayName: "OpenList",
+                    shortLabel: "OpenList",
+                    description: "Cloud",
+                    icon: "cloud",
+                    accentToken: "teal",
+                    showBadge: true,
+                    order: 20,
+                    enabled: true,
+                    configured: true,
+                    uiKind: .remoteBrowser,
+                    retryStrategy: .autoResolveRef,
+                    supportsTest: true
+                ),
+                FulfillmentProviderDTO(
+                    id: "webdav",
+                    displayName: "WebDAV NAS",
+                    shortLabel: "WebDAV",
+                    description: "NAS",
+                    icon: "folder",
+                    accentToken: "indigo",
+                    showBadge: true,
+                    order: 25,
+                    enabled: true,
+                    configured: true,
+                    uiKind: .remoteBrowser,
+                    retryStrategy: .autoResolveRef,
+                    supportsTest: true
+                ),
+                FulfillmentProviderDTO(
+                    id: "direct_url",
+                    displayName: "Direct URLs",
+                    shortLabel: "Direct URL",
+                    description: "Direct",
+                    icon: "link",
+                    accentToken: "amber",
+                    showBadge: true,
+                    order: 30,
+                    enabled: true,
+                    configured: true,
+                    uiKind: .urlPaste,
+                    retryStrategy: .freshUrlRequired,
+                    supportsTest: false
+                ),
+            ]
+        )
+
+        DownloadsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+
+            switch (request.httpMethod, url.path) {
+            case ("GET", "/api/providers"):
+                return (
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    try JSONEncoder().encode(providersResponse)
+                )
+            case ("GET", "/api/downloads"):
+                let statusParam = components?.queryItems?.first(where: { $0.name == "status" })?.value ?? ""
+                let providerParam = components?.queryItems?.first(where: { $0.name == "sourceProvider" })?.value
+                let page = Int(components?.queryItems?.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
+                if statusParam.contains("completed") {
+                    capturedHistoryQueries.mutate { $0.append((provider: providerParam, page: page)) }
+                    let allHistory = [historyAIO, historyDirect, historyWebDAV].filter { dl in
+                        guard let providerParam else { return true }
+                        return dl.sourceProvider.rawValue == providerParam
+                    }
+                    let total = allHistory.count
+                    let totalPages = max(1, total)
+                    let itemSlice: [DownloadDTO] = (page >= 1 && page <= allHistory.count) ? [allHistory[page - 1]] : []
+                    let res = DownloadsListResponse(
+                        downloads: itemSlice,
+                        pagination: PaginationMeta(page: page, pageSize: 1, total: total, totalPages: totalPages)
+                    )
+                    return (
+                        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                        try JSONEncoder().encode(res)
+                    )
+                } else {
+                    let res = DownloadsListResponse(downloads: [activeAIO, activeOpenList], pagination: nil)
+                    return (
+                        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                        try JSONEncoder().encode(res)
+                    )
+                }
+            case ("POST", "/api/downloads/901/cancel"):
+                var cancelled = activeAIO
+                cancelled.status = .cancelled
+                return (
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    try JSONEncoder().encode(DownloadResponse(download: cancelled))
+                )
+            case ("POST", "/api/downloads/905/retry"):
+                var retried = historyWebDAV
+                retried.status = .queued
+                return (
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    try JSONEncoder().encode(DownloadResponse(download: retried))
+                )
+            default:
+                return (
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+        }
+
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        await store.loadProvidersIfNeeded()
+        await store.refreshActive(silent: false)
+        await store.refreshHistoryPageOne(silent: false)
+        await store.loadNextHistoryPage()
+
+        XCTAssertFalse(store.isLegacyFallbackMode)
+        XCTAssertEqual(store.activeDownloads.count, 2)
+        XCTAssertEqual(store.filteredActiveDownloads.count, 2)
+        XCTAssertEqual(liveStore.activeDownloadCount, 2)
+        XCTAssertEqual(store.historyPage, 2)
+        XCTAssertEqual(store.historyTotal, 3)
+
+        // Filter to direct_url -> Active filters to 0, but liveStore badge stays unfiltered at 2 (D11, V13)
+        // History resets to page 1 with replace: true and queries sourceProvider=direct_url
+        await store.setProviderFilter("direct_url")
+        XCTAssertEqual(store.selectedProviderFilter, "direct_url")
+        XCTAssertEqual(store.filteredActiveDownloads.count, 0)
+        XCTAssertEqual(store.activeDownloads.count, 2)
+        XCTAssertEqual(liveStore.activeDownloadCount, 2, "Tab-bar badge must stay bound to unfiltered active count")
+        XCTAssertEqual(store.historyPage, 1)
+        XCTAssertEqual(store.historyTotal, 1)
+        XCTAssertEqual(store.historyDownloads.map(\.id), [904])
+        XCTAssertEqual(capturedHistoryQueries.value.last?.provider, "direct_url")
+        XCTAssertEqual(capturedHistoryQueries.value.last?.page, 1)
+
+        // Cancelling an aiostreams active item while filtered to direct_url must NOT leak into historyDownloads (V13)
+        let cancelled = await store.cancelDownload(id: 901)
+        XCTAssertTrue(cancelled)
+        XCTAssertEqual(store.historyDownloads.map(\.id), [904])
+        XCTAssertEqual(liveStore.activeDownloadCount, 1)
+
+        // Metadata-driven retry toast text for synthetic webdav provider (V16)
+        let retried = await store.retryDownload(id: 905)
+        XCTAssertTrue(retried)
+        XCTAssertEqual(store.feedbackMessage, "Re-queued History WebDAV via WebDAV.")
+
+        // Clearing filter back to All ("all" or nil) refreshes unfiltered History
+        await store.setProviderFilter(nil)
+        XCTAssertNil(store.selectedProviderFilter)
+        XCTAssertEqual(store.historyTotal, 3)
+
+        store.detach(from: liveStore)
+    }
+
+    func testDownloadsStoreLegacyV040FallbackDisablesHistoryProviderFilterWhileKeepingActiveFilter() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [DownloadsTestURLProtocol.self])
+        let sse = DownloadsStubSSEClient()
+        let liveStore = LiveSessionStore(apiClient: client, sseClient: sse)
+        let store = DownloadsStore(apiClient: client, historyPageSize: 1)
+
+        let historyQueries = DownloadsLockedBox<[String?]>([])
+        let activeAIO = Self.staticDownload(id: 921, title: "Legacy Active AIO", status: .downloading, sourceProvider: .aiostreams)
+        let activeOpenList = Self.staticDownload(id: 922, title: "Legacy Active OL", status: .downloading, sourceProvider: .openlist)
+        let hist1 = Self.staticDownload(id: 923, title: "Legacy Hist 1", status: .completed, createdAt: 2000, sourceProvider: .aiostreams)
+        let hist2 = Self.staticDownload(id: 924, title: "Legacy Hist 2", status: .completed, createdAt: 1000, sourceProvider: .openlist)
+
+        DownloadsTestURLProtocol.handler = { request in
+            let url = request.url!
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+
+            switch (request.httpMethod, url.path) {
+            case ("GET", "/api/providers"):
+                return (
+                    HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!,
+                    Data(#"{"error":"Not found"}"#.utf8)
+                )
+            case ("GET", "/api/settings"):
+                return (
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    Data(#"{"settings":{"hasAIOStreamsUrl":true,"cachedOnlyDefault":true,"jellyfinNamingEnabled":true,"jellyfinEnabled":false,"libraryRoots":[],"openlistEnabled":true,"openlistUrl":"http://openlist.local:5244","openlistDownloadMode":"proxy"}}"#.utf8)
+                )
+            case ("GET", "/api/downloads"):
+                let statusParam = components?.queryItems?.first(where: { $0.name == "status" })?.value ?? ""
+                let providerParam = components?.queryItems?.first(where: { $0.name == "sourceProvider" })?.value
+                let page = Int(components?.queryItems?.first(where: { $0.name == "page" })?.value ?? "1") ?? 1
+                if statusParam.contains("completed") {
+                    historyQueries.mutate { $0.append(providerParam) }
+                    let slice = page == 1 ? [hist1] : [hist2]
+                    let res = DownloadsListResponse(
+                        downloads: slice,
+                        pagination: PaginationMeta(page: page, pageSize: 1, total: 2, totalPages: 2)
+                    )
+                    return (
+                        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                        try JSONEncoder().encode(res)
+                    )
+                }
+                let res = DownloadsListResponse(downloads: [activeAIO, activeOpenList], pagination: nil)
+                return (
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    try JSONEncoder().encode(res)
+                )
+            default:
+                return (
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+        }
+
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        await store.loadProvidersIfNeeded()
+        await store.refreshActive(silent: false)
+        await store.refreshHistoryPageOne(silent: false)
+
+        XCTAssertTrue(store.isLegacyFallbackMode)
+        XCTAssertEqual(store.providers.map(\.id), ["aiostreams", "openlist", "direct_url"])
+
+        let historyFetchCountBefore = historyQueries.value.count
+        await store.setProviderFilter("openlist")
+
+        // Active filters client-side while badge stays unfiltered
+        XCTAssertEqual(store.filteredActiveDownloads.map(\.id), [922])
+        XCTAssertEqual(liveStore.activeDownloadCount, 2)
+        // V12: History provider filter stays disabled in fallback mode (no extra refetch, sourceProvider stays nil, pagination intact)
+        XCTAssertNil(store.effectiveHistoryProviderFilter)
+        XCTAssertEqual(historyQueries.value.count, historyFetchCountBefore)
+        XCTAssertTrue(store.hasMoreHistory)
+
+        await store.loadNextHistoryPage()
+        XCTAssertEqual(store.historyDownloads.map(\.id), [923, 924])
+        XCTAssertTrue(historyQueries.value.allSatisfy { $0 == nil })
+
+        store.detach(from: liveStore)
+    }
+
     // MARK: - Helpers
 
     private func makeEnqueuePayload(title: String, episode: Int? = nil) -> EnqueueDownloadPayload {
@@ -942,7 +1210,8 @@ final class DownloadsTests: XCTestCase {
         speedBytes: Int64 = 0,
         etaSeconds: Double? = nil,
         errorMessage: String? = nil,
-        createdAt: Int64 = 1_700_000_000_000
+        createdAt: Int64 = 1_700_000_000_000,
+        sourceProvider: DownloadSourceProvider = .aiostreams
     ) -> DownloadDTO {
         DownloadDTO(
             id: id,
@@ -972,7 +1241,8 @@ final class DownloadsTests: XCTestCase {
             createdBy: 1,
             createdAt: createdAt,
             updatedAt: createdAt,
-            completedAt: status == .completed ? createdAt : nil
+            completedAt: status == .completed ? createdAt : nil,
+            sourceProvider: sourceProvider
         )
     }
 

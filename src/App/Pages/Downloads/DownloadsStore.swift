@@ -31,6 +31,10 @@ final class DownloadsStore {
     private(set) var historyTotal: Int = 0
     private(set) var historyTotalPages: Int = 1
 
+    private(set) var providers: [FulfillmentProviderDTO] = []
+    private(set) var isLegacyFallbackMode: Bool = false
+    private(set) var selectedProviderFilter: String? = nil
+
     private(set) var isLoadingActive: Bool = false
     private(set) var isLoadingHistory: Bool = false
     private(set) var isLoadingMoreHistory: Bool = false
@@ -52,12 +56,38 @@ final class DownloadsStore {
     @ObservationIgnored private var historyGeneration: Int = 0
     @ObservationIgnored private var hasLoadedActiveOnce: Bool = false
     @ObservationIgnored private var hasLoadedHistoryOnce: Bool = false
+    @ObservationIgnored private var hasLoadedProvidersOnce: Bool = false
     @ObservationIgnored private var activeRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var historyRefreshTask: Task<Void, Never>?
     @ObservationIgnored private let decoder = JSONDecoder()
 
     var hasMoreHistory: Bool {
         historyPage < historyTotalPages
+    }
+
+    var providerMap: [String: FulfillmentProviderDTO] {
+        Dictionary(providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    var filteredActiveDownloads: [DownloadDTO] {
+        guard let filter = selectedProviderFilter else { return activeDownloads }
+        return activeDownloads.filter {
+            $0.sourceProvider.rawValue.caseInsensitiveCompare(filter) == .orderedSame
+        }
+    }
+
+    var activeProviderFilterOptions: [DownloadsProviderFilterOption] {
+        ExternalFulfillmentUtils.buildDownloadsProviderFilterOptions(
+            providers: providers,
+            activeDownloads: activeDownloads,
+            selectedProviderID: selectedProviderFilter
+        )
+    }
+
+    /// In `v0.4.0` fallback mode (`isLegacyFallbackMode == true`), History stays unfiltered so pagination
+    /// never traps users behind `emptyStateCard` (`V12`).
+    var effectiveHistoryProviderFilter: String? {
+        isLegacyFallbackMode ? nil : selectedProviderFilter
     }
 
     init(
@@ -139,7 +169,64 @@ final class DownloadsStore {
         context = nil
     }
 
-    // MARK: - Loading & Pagination
+    // MARK: - Loading, Providers & Pagination
+
+    func loadProvidersIfNeeded() async {
+        guard !hasLoadedProvidersOnce else { return }
+        await refreshProviders()
+    }
+
+    func refreshProviders() async {
+        guard let context else { return }
+        let gen = sessionGeneration
+        do {
+            let response = try await apiClient.fetchProviders(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id
+            )
+            guard gen == sessionGeneration else { return }
+            providers = ExternalFulfillmentUtils.sortProviders(response.providers)
+            isLegacyFallbackMode = false
+            hasLoadedProvidersOnce = true
+        } catch let apiError as APIError where apiError.httpStatusCode == 404 {
+            guard gen == sessionGeneration else { return }
+            isLegacyFallbackMode = true
+            hasLoadedProvidersOnce = true
+            if let defaultsResponse = try? await apiClient.fetchDownloadDefaultsSettings(
+                baseURL: context.server.baseURL,
+                token: context.token,
+                serverID: context.server.id
+            ) {
+                guard gen == sessionGeneration else { return }
+                providers = FulfillmentProviderFallback.synthesize(from: defaultsResponse.settings)
+            }
+        } catch {
+            // Non-fatal: Downloads queue remains functional using fallback badge/retry defaults.
+        }
+    }
+
+    func setProviderFilter(_ providerID: String?) async {
+        let normalized: String? = {
+            guard let raw = providerID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  raw.lowercased() != "all" else {
+                return nil
+            }
+            return raw
+        }()
+        guard normalized != selectedProviderFilter else { return }
+
+        selectedProviderFilter = normalized
+        historyRefreshTask?.cancel()
+        historyRefreshTask = nil
+
+        if !isLegacyFallbackMode {
+            historyPage = 1
+            isLoadingMoreHistory = false
+            await refreshHistoryPageOne(silent: false, replace: true)
+        }
+    }
 
     func loadInitialActiveIfNeeded() async {
         guard !hasLoadedActiveOnce else { return }
@@ -152,9 +239,10 @@ final class DownloadsStore {
     }
 
     func refreshAll() async {
+        async let providersTask: Void = refreshProviders()
         async let activeTask: Void = refreshActive(silent: false)
         async let historyTask: Void = refreshHistoryPageOne(silent: false, replace: true)
-        _ = await (activeTask, historyTask)
+        _ = await (providersTask, activeTask, historyTask)
     }
 
     func refreshActive(silent: Bool = false) async {
@@ -197,6 +285,10 @@ final class DownloadsStore {
         guard let context else { return }
         historyGeneration += 1
         let gen = historyGeneration
+        let providerFilter = effectiveHistoryProviderFilter
+        if replace {
+            isLoadingMoreHistory = false
+        }
         if !silent {
             isLoadingHistory = true
         }
@@ -212,6 +304,7 @@ final class DownloadsStore {
                 token: context.token,
                 serverID: context.server.id,
                 status: DownloadUtils.historyStatusQuery,
+                sourceProvider: providerFilter,
                 page: 1,
                 pageSize: historyPageSize
             )
@@ -250,6 +343,7 @@ final class DownloadsStore {
         guard let context, hasMoreHistory, !isLoadingHistory, !isLoadingMoreHistory else { return }
         let targetPage = historyPage + 1
         let gen = historyGeneration
+        let providerFilter = effectiveHistoryProviderFilter
         isLoadingMoreHistory = true
         defer {
             if gen == historyGeneration {
@@ -263,6 +357,7 @@ final class DownloadsStore {
                 token: context.token,
                 serverID: context.server.id,
                 status: DownloadUtils.historyStatusQuery,
+                sourceProvider: providerFilter,
                 page: targetPage,
                 pageSize: historyPageSize
             )
@@ -452,14 +547,10 @@ final class DownloadsStore {
                 payload: payload
             )
             applyUpsertedDownload(response.download)
-            switch response.download.sourceProvider {
-            case .openlist:
-                feedbackMessage = "Re-queued \(response.download.title) via OpenList."
-            case .directUrl:
-                feedbackMessage = "Re-queued \(response.download.title) with fresh URL."
-            case .aiostreams, .unknown:
-                feedbackMessage = "Re-queued \(response.download.title) with fresh stream URL."
-            }
+            feedbackMessage = ExternalFulfillmentUtils.retryFeedbackMessage(
+                for: response.download,
+                providerMap: providerMap
+            )
             liveStore?.bumpRequestsRevision()
             await refreshHistoryPageOne(silent: true)
             return true
@@ -535,9 +626,9 @@ final class DownloadsStore {
                 historyDownloads.removeAll { $0.id == queuedID }
                 historyTotal = max(historyDownloads.count, historyTotal - 1)
                 recomputeHistoryPagination()
-                if hasLoadedHistoryOnce {
-                    scheduleHistoryRefresh()
-                }
+            }
+            if hasLoadedHistoryOnce {
+                scheduleHistoryRefresh()
             }
 
         case "download.completed", "download.failed", "download.cancelled":
@@ -586,6 +677,11 @@ final class DownloadsStore {
         }
     }
 
+    private func matchesHistoryProviderFilter(_ download: DownloadDTO) -> Bool {
+        guard let filter = effectiveHistoryProviderFilter else { return true }
+        return download.sourceProvider.rawValue.caseInsensitiveCompare(filter) == .orderedSame
+    }
+
     private func applyUpsertedDownload(_ updated: DownloadDTO) {
         activeRequestSeq += 1
         if updated.status.isActive {
@@ -598,10 +694,14 @@ final class DownloadsStore {
             }
         } else {
             activeDownloads.removeAll { $0.id == updated.id }
-            historyDownloads = DownloadUtils.mergeHistoryPaginated(
-                existing: historyDownloads,
-                incoming: [updated]
-            )
+            if matchesHistoryProviderFilter(updated) {
+                historyDownloads = DownloadUtils.mergeHistoryPaginated(
+                    existing: historyDownloads,
+                    incoming: [updated]
+                )
+                historyTotal = max(historyDownloads.count, historyTotal)
+                recomputeHistoryPagination()
+            }
         }
         syncBadgeCount()
     }
@@ -647,6 +747,9 @@ final class DownloadsStore {
         historyPage = 1
         historyTotal = 0
         historyTotalPages = 1
+        providers = []
+        isLegacyFallbackMode = false
+        selectedProviderFilter = nil
         isLoadingActive = false
         isLoadingHistory = false
         isLoadingMoreHistory = false
@@ -656,6 +759,7 @@ final class DownloadsStore {
         isSubmittingEnqueue = false
         hasLoadedActiveOnce = false
         hasLoadedHistoryOnce = false
+        hasLoadedProvidersOnce = false
         clearBanners()
     }
 }

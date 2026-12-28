@@ -1465,31 +1465,48 @@ final class BroWatchUITests: XCTestCase {
         passwordField.typeText("password123")
         app.buttons["login.submitButton"].tap()
 
-        // 1. Downloads tab History -> verify OpenList, Extra, and Direct URL badges + Retry with Fresh URL sheet
+        // 1. Downloads tab: verify dynamic provider filter chips on Active & History + uniform badges + Direct URL retry sheet
         app.tabBars.buttons["Downloads"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.providerFilterBar"].waitForExistence(timeout: 5))
+        // Uniform provider badge on active AIOStreams card #601 (V16)
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.providerBadge.601"].waitForExistence(timeout: 5))
+
+        // Filter Active to OpenList (0 active) -> empty state + Show All Providers button -> restores #601
+        let activeOpenListChip = app.buttons["downloads.providerFilter.openlist"]
+        XCTAssertTrue(activeOpenListChip.waitForExistence(timeout: 5))
+        activeOpenListChip.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.emptyState"].waitForExistence(timeout: 5))
+        let clearFilterBtn = app.buttons["downloads.clearProviderFilterButton"]
+        XCTAssertTrue(clearFilterBtn.waitForExistence(timeout: 5))
+        clearFilterBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.card.601"].waitForExistence(timeout: 5))
+
+        // Switch to History -> filter by Direct URL -> #604 shown, #605 absent; filter by OpenList -> #605 + Extra shown
         let historySegment = app.segmentedControls["downloads.segmentPicker"].buttons.element(boundBy: 1)
         XCTAssertTrue(historySegment.waitForExistence(timeout: 5))
         historySegment.tap()
+
+        let historyDirectChip = app.buttons["downloads.providerFilter.direct_url"]
+        XCTAssertTrue(historyDirectChip.waitForExistence(timeout: 5))
+        historyDirectChip.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.providerBadge.604"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["downloads.card.605"].exists)
+
+        let historyOpenListChip = app.buttons["downloads.providerFilter.openlist"]
+        XCTAssertTrue(historyOpenListChip.waitForExistence(timeout: 5))
+        historyOpenListChip.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.providerBadge.605"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.extraBadge.605"].waitForExistence(timeout: 5))
+
+        let historyAllChip = app.buttons["downloads.providerFilter.all"]
+        XCTAssertTrue(historyAllChip.waitForExistence(timeout: 5))
+        historyAllChip.tap()
 
         let directRetryBtn = app.buttons["downloads.retry.604"]
         for _ in 0..<5 where !directRetryBtn.exists || !directRetryBtn.isHittable {
             app.swipeUp()
         }
-        XCTAssertTrue(app.descendants(matching: .any)["downloads.providerBadge.604"].waitForExistence(timeout: 5))
         XCTAssertTrue(directRetryBtn.waitForExistence(timeout: 5))
-
-        // Check OpenList + Extra badges on #605 before retrying #604
-        let extraBadge = app.descendants(matching: .any)["downloads.extraBadge.605"]
-        if !extraBadge.exists {
-            app.swipeUp()
-        }
-        XCTAssertTrue(app.descendants(matching: .any)["downloads.providerBadge.605"].waitForExistence(timeout: 5))
-        XCTAssertTrue(extraBadge.waitForExistence(timeout: 5))
-
-        // Scroll back to #604 retry button and tap -> opens Retry with Fresh URL sheet
-        for _ in 0..<4 where !directRetryBtn.isHittable {
-            app.swipeDown()
-        }
         directRetryBtn.tap()
         XCTAssertTrue(app.descendants(matching: .any)["downloads.retrySheet.root"].waitForExistence(timeout: 5))
 
@@ -1513,9 +1530,10 @@ final class BroWatchUITests: XCTestCase {
         adminDownloadBtn.tap()
         XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.root"].waitForExistence(timeout: 5))
 
-        let sourceTabPicker = app.segmentedControls["sourcePicker.sourceTabPicker"]
-        XCTAssertTrue(sourceTabPicker.waitForExistence(timeout: 5))
-        sourceTabPicker.buttons["OpenList"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.providerBar"].waitForExistence(timeout: 5))
+        let openListChip = app.buttons["sourcePicker.providerChip.openlist"]
+        XCTAssertTrue(openListChip.waitForExistence(timeout: 5))
+        openListChip.tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["openlistBrowser.root"].waitForExistence(timeout: 5))
         let baiduDir = app.buttons["openlistBrowser.dir.baidu"]
@@ -1548,10 +1566,12 @@ final class BroWatchUITests: XCTestCase {
 
         XCTAssertTrue(app.descendants(matching: .any)["title.downloadFeedbackBanner"].waitForExistence(timeout: 5))
 
-        // 3. Re-open SourcePickerSheet -> Direct URLs tab -> extensionless warning -> explicit Probe URLs -> Map -> Submit
+        // 3. Re-open SourcePickerSheet -> Direct URLs provider chip -> extensionless warning -> explicit Probe URLs -> Map -> Submit
         adminDownloadBtn.tap()
         XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.root"].waitForExistence(timeout: 5))
-        sourceTabPicker.buttons["Direct URLs"].tap()
+        let directUrlChip = app.buttons["sourcePicker.providerChip.direct_url"]
+        XCTAssertTrue(directUrlChip.waitForExistence(timeout: 5))
+        directUrlChip.tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["directUrls.root"].waitForExistence(timeout: 5))
         let urlsEditor = app.textViews["directUrls.textEditor"]

@@ -2,28 +2,18 @@ import Foundation
 
 // MARK: - Multi-Source Fulfillment Enums & Pure Models
 
-enum FulfillmentSourceTab: String, CaseIterable, Identifiable, Sendable {
-    case aiostreams
-    case openlist
-    case directUrls
+struct DownloadProviderBadgeInfo: Equatable, Hashable, Sendable {
+    let providerId: String
+    let label: String
+    let sfSymbolName: String
+    let accentToken: String
+}
 
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .aiostreams: "AIOStreams"
-        case .openlist: "OpenList"
-        case .directUrls: "Direct URLs"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .aiostreams: "sparkles.tv"
-        case .openlist: "cloud.fill"
-        case .directUrls: "link"
-        }
-    }
+struct DownloadsProviderFilterOption: Equatable, Hashable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    let sfSymbolName: String
+    let activeCount: Int
 }
 
 enum DirectURLProbeStatus: String, Equatable, Sendable {
@@ -568,18 +558,19 @@ enum ExternalFulfillmentUtils: Sendable {
         }
     }
 
-    // MARK: - Candidate Builders & OpenList Breadcrumbs
+    // MARK: - Candidate Builders & Remote Browser Breadcrumbs
 
     static func buildDirectURLCandidates(
         entries: [DirectURLDraftEntry],
         headers: [String: String]?,
-        skipRedirectResolve: Bool
+        skipRedirectResolve: Bool,
+        sourceProvider: DownloadSourceProvider = .directUrl
     ) -> [ExternalSourceCandidate] {
         let normalizedHeaders = (headers?.isEmpty == false) ? headers : nil
         return entries.map { entry in
             ExternalSourceCandidate(
                 id: entry.id,
-                sourceProvider: .directUrl,
+                sourceProvider: sourceProvider,
                 filename: entry.filename,
                 sizeBytes: toPositiveExpectedBytes(entry.sizeBytes),
                 extension: getEffectiveDirectURLExtension(entry),
@@ -591,10 +582,17 @@ enum ExternalFulfillmentUtils: Sendable {
         }
     }
 
-    static func buildOpenListCandidates(
-        entries: [OpenListEntryDTO]
+    static func buildRemoteBrowserCandidates(
+        entries: [OpenListEntryDTO],
+        providerID: String
     ) -> [ExternalSourceCandidate] {
+        let trimmedProvider = providerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedID = trimmedProvider.isEmpty ? "openlist" : trimmedProvider
+        let providerEnum = DownloadSourceProvider(rawValue: resolvedID)
+        let refKind = DownloadSourceRefKind(rawValue: resolvedID)
+        let idPrefix = resolvedID == "openlist" ? "ol" : resolvedID
         let fileEntries = entries.filter { !$0.isDir }
+
         return fileEntries.enumerated().map { index, entry in
             let compactLeaf = String(
                 entry.name.unicodeScalars.map { scalar -> Character in
@@ -603,7 +601,7 @@ enum ExternalFulfillmentUtils: Sendable {
                     return isAllowed ? Character(scalar) : "_"
                 }
             ).prefix(64)
-            let id = "ol-\(index + 1)-\(compactLeaf.isEmpty ? "file" : String(compactLeaf))"
+            let id = "\(idPrefix)-\(index + 1)-\(compactLeaf.isEmpty ? "file" : String(compactLeaf))"
             let detectedRole: EpisodeMapperRole = switch entry.detectedRole {
             case .video: .video
             case .subtitle: .subtitle
@@ -611,17 +609,23 @@ enum ExternalFulfillmentUtils: Sendable {
             }
             return ExternalSourceCandidate(
                 id: id,
-                sourceProvider: .openlist,
+                sourceProvider: providerEnum,
                 filename: entry.name,
                 sizeBytes: toPositiveExpectedBytes(entry.sizeBytes),
                 extension: normalizeExtensionWithDot(entry.extension) ?? extractDotExtension(entry.name),
-                sourceRef: .openlist(path: entry.path),
+                sourceRef: DownloadSourceRef(kind: refKind, path: entry.path),
                 sourceUrl: nil,
                 sourceHeaders: nil,
                 skipRedirectResolve: true,
                 detectedRole: detectedRole
             )
         }
+    }
+
+    static func buildOpenListCandidates(
+        entries: [OpenListEntryDTO]
+    ) -> [ExternalSourceCandidate] {
+        buildRemoteBrowserCandidates(entries: entries, providerID: "openlist")
     }
 
     static func buildOpenListBreadcrumbs(_ currentPath: String) -> [OpenListBreadcrumb] {
@@ -802,15 +806,22 @@ enum ExternalFulfillmentUtils: Sendable {
         }
     }
 
+    static func hasValidSourceRef(_ ref: DownloadSourceRef?) -> Bool {
+        guard let ref else { return false }
+        let kind = ref.kind.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = ref.path.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !kind.isEmpty && !path.isEmpty
+    }
+
     static func buildExternalSubtitleInput(_ row: EditableExternalMapperRow) -> ExternalSubtitleInputPayload {
         let language = (row.subtitleLanguage ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let ext = normalizeExtensionWithDot(row.extension) ?? extractDotExtension(row.filename)
-        if let ref = row.sourceRef, ref.kind == .openlist {
+        if let ref = row.sourceRef, hasValidSourceRef(ref) {
             return ExternalSubtitleInputPayload(
                 language: language,
                 extension: ext,
                 originalFilename: row.filename,
-                sourceRef: .openlist(path: ref.path),
+                sourceRef: ref,
                 sourceUrl: nil,
                 sourceHeaders: nil
             )
@@ -901,8 +912,8 @@ enum ExternalFulfillmentUtils: Sendable {
 
         var seenVideoTargetKeys: [String: String] = [:]
         for row in keptVideos {
-            if row.sourceRef == nil && !isValidHttpURL(row.sourceUrl ?? "") {
-                errors.append("Video \"\(row.filename)\" is missing a valid source URL or OpenList reference.")
+            if !hasValidSourceRef(row.sourceRef) && !isValidHttpURL(row.sourceUrl ?? "") {
+                errors.append("Video \"\(row.filename)\" is missing a valid source URL or provider reference.")
             }
             let ext = normalizeExtensionWithDot(row.extension) ?? extractDotExtension(row.filename)
             if !isAllowedVideoExtension(ext) {
@@ -948,8 +959,8 @@ enum ExternalFulfillmentUtils: Sendable {
         var pairedSubtitlesCount = 0
 
         for row in keptSubtitles {
-            if row.sourceRef == nil && !isValidHttpURL(row.sourceUrl ?? "") {
-                errors.append("Subtitle \"\(row.filename)\" is missing a valid source URL or OpenList reference.")
+            if !hasValidSourceRef(row.sourceRef) && !isValidHttpURL(row.sourceUrl ?? "") {
+                errors.append("Subtitle \"\(row.filename)\" is missing a valid source URL or provider reference.")
             }
             if !isValidSubtitleLanguageCode(row.subtitleLanguage) {
                 errors.append("Subtitle \"\(row.filename)\" requires a valid language tag (for example zh-cn, zh-tw, en, ja).")
@@ -1000,7 +1011,7 @@ enum ExternalFulfillmentUtils: Sendable {
             let ext = normalizeExtensionWithDot(row.extension) ?? extractDotExtension(row.filename)
             let epTitle = context.mediaType == .series ? key.flatMap { episodeTitleLookup[$0] } : nil
             let matchedRequestItemId = (context.requestId != nil) ? key.flatMap { eligibleRequestItemByKey[$0] } : nil
-            let isOpenList = row.sourceRef?.kind == .openlist
+            let useSourceRef = hasValidSourceRef(row.sourceRef)
             let positiveBytes = toPositiveExpectedBytes(row.sizeBytes)
 
             if context.requestId != nil,
@@ -1008,14 +1019,14 @@ enum ExternalFulfillmentUtils: Sendable {
                !handledRequestItemIDs.contains(reqItemId) {
                 handledRequestItemIDs.insert(reqItemId)
                 let streamPayload = FulfillStreamPayload(
-                    url: isOpenList ? nil : row.sourceUrl,
-                    headers: isOpenList ? nil : ((row.sourceHeaders?.isEmpty == false) ? row.sourceHeaders : nil),
+                    url: useSourceRef ? nil : row.sourceUrl,
+                    headers: useSourceRef ? nil : ((row.sourceHeaders?.isEmpty == false) ? row.sourceHeaders : nil),
                     sourceName: row.filename,
                     expectedBytes: positiveBytes,
                     fingerprint: nil,
                     originalFilename: row.filename,
                     extension: ext,
-                    sourceRef: isOpenList ? row.sourceRef : nil,
+                    sourceRef: useSourceRef ? row.sourceRef : nil,
                     sourceProvider: row.sourceProvider,
                     skipRedirectResolve: row.skipRedirectResolve,
                     splitOverride: row.splitOverride
@@ -1051,8 +1062,8 @@ enum ExternalFulfillmentUtils: Sendable {
                         season: context.mediaType == .series ? row.season : nil,
                         episode: context.mediaType == .series ? row.episode : nil,
                         episodeTitle: epTitle,
-                        sourceUrl: isOpenList ? nil : row.sourceUrl,
-                        sourceHeaders: isOpenList ? nil : ((row.sourceHeaders?.isEmpty == false) ? row.sourceHeaders : nil),
+                        sourceUrl: useSourceRef ? nil : row.sourceUrl,
+                        sourceHeaders: useSourceRef ? nil : ((row.sourceHeaders?.isEmpty == false) ? row.sourceHeaders : nil),
                         sourceFingerprint: nil,
                         destinationBaseDir: destinationDir,
                         originalFilename: row.filename,
@@ -1062,7 +1073,7 @@ enum ExternalFulfillmentUtils: Sendable {
                         collisionPolicy: options.collisionPolicy,
                         expectedBytes: positiveBytes,
                         subtitles: nil,
-                        sourceRef: isOpenList ? row.sourceRef : nil,
+                        sourceRef: useSourceRef ? row.sourceRef : nil,
                         sourceProvider: row.sourceProvider,
                         fileRole: .video,
                         skipRedirectResolve: row.skipRedirectResolve,
@@ -1075,10 +1086,10 @@ enum ExternalFulfillmentUtils: Sendable {
 
         // Uncategorized kept rows always enqueue via POST /api/downloads with fileRole: .uncategorized (D14, V11)
         for row in keptUncategorized {
-            if row.sourceRef == nil && !isValidHttpURL(row.sourceUrl ?? "") {
-                errors.append("Extra file \"\(row.filename)\" is missing a valid source URL or OpenList reference.")
+            if !hasValidSourceRef(row.sourceRef) && !isValidHttpURL(row.sourceUrl ?? "") {
+                errors.append("Extra file \"\(row.filename)\" is missing a valid source URL or provider reference.")
             }
-            let isOpenList = row.sourceRef?.kind == .openlist
+            let useSourceRef = hasValidSourceRef(row.sourceRef)
             let ext = normalizeExtensionWithDot(row.extension) ?? extractDotExtension(row.filename)
             directDownloads.append(
                 EnqueueDownloadPayload(
@@ -1092,8 +1103,8 @@ enum ExternalFulfillmentUtils: Sendable {
                     season: nil,
                     episode: nil,
                     episodeTitle: nil,
-                    sourceUrl: isOpenList ? nil : row.sourceUrl,
-                    sourceHeaders: isOpenList ? nil : ((row.sourceHeaders?.isEmpty == false) ? row.sourceHeaders : nil),
+                    sourceUrl: useSourceRef ? nil : row.sourceUrl,
+                    sourceHeaders: useSourceRef ? nil : ((row.sourceHeaders?.isEmpty == false) ? row.sourceHeaders : nil),
                     sourceFingerprint: nil,
                     destinationBaseDir: destinationDir,
                     originalFilename: row.filename,
@@ -1103,7 +1114,7 @@ enum ExternalFulfillmentUtils: Sendable {
                     collisionPolicy: options.collisionPolicy,
                     expectedBytes: toPositiveExpectedBytes(row.sizeBytes),
                     subtitles: nil,
-                    sourceRef: isOpenList ? row.sourceRef : nil,
+                    sourceRef: useSourceRef ? row.sourceRef : nil,
                     sourceProvider: row.sourceProvider,
                     fileRole: .uncategorized,
                     skipRedirectResolve: row.skipRedirectResolve,
@@ -1197,22 +1208,217 @@ enum ExternalFulfillmentUtils: Sendable {
         }
     }
 
-    // MARK: - Downloads Badges & Direct URL Retry Payload
+    // MARK: - Dynamic Provider Ordering, Badges, Filtering & Retry Metadata (V13, V14, V16)
 
-    static func providerBadgeLabel(for provider: DownloadSourceProvider) -> String? {
-        switch provider {
-        case .openlist: "OpenList"
-        case .directUrl: "Direct URL"
-        case .aiostreams, .unknown: nil
+    static func sortProviders(_ providers: [FulfillmentProviderDTO]) -> [FulfillmentProviderDTO] {
+        providers.sorted { lhs, rhs in
+            if lhs.order != rhs.order { return lhs.order < rhs.order }
+            return lhs.id.localizedCaseInsensitiveCompare(rhs.id) == .orderedAscending
         }
     }
 
-    static func isDirectURLDownload(_ download: DownloadDTO) -> Bool {
-        download.sourceProvider == .directUrl
+    static func availableSourceProviders(from providers: [FulfillmentProviderDTO]) -> [FulfillmentProviderDTO] {
+        sortProviders(providers.filter { $0.enabled && $0.configured })
     }
 
-    static func isOpenListDownload(_ download: DownloadDTO) -> Bool {
-        download.sourceProvider == .openlist
+    static func resolveSelectedProviderID(
+        current: String?,
+        available: [FulfillmentProviderDTO]
+    ) -> String? {
+        if let current, available.contains(where: { $0.id == current }) {
+            return current
+        }
+        return available.first?.id
+    }
+
+    static func formatFallbackProviderLabel(_ providerId: String) -> String {
+        let trimmed = providerId.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed.lowercased() {
+        case "aiostreams": return "AIOStreams"
+        case "openlist": return "OpenList"
+        case "direct_url": return "Direct URL"
+        default:
+            let words = trimmed
+                .split(whereSeparator: { $0 == "_" || $0 == "-" })
+                .filter { !$0.isEmpty }
+                .map { segment -> String in
+                    let str = String(segment)
+                    return str.prefix(1).uppercased() + str.dropFirst()
+                }
+            return words.isEmpty ? trimmed : words.joined(separator: " ")
+        }
+    }
+
+    static func fallbackProviderSymbol(for providerId: String) -> String {
+        switch providerId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "aiostreams": "sparkles"
+        case "openlist": "cloud.fill"
+        case "direct_url": "link"
+        default: "globe"
+        }
+    }
+
+    static func fallbackProviderAccentToken(for providerId: String) -> String {
+        switch providerId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "aiostreams": "cyan"
+        case "openlist": "teal"
+        case "direct_url": "amber"
+        default: "indigo"
+        }
+    }
+
+    static func providerBadgeInfo(
+        for provider: DownloadSourceProvider,
+        providerMap: [String: FulfillmentProviderDTO] = [:]
+    ) -> DownloadProviderBadgeInfo? {
+        let id = provider.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return nil }
+
+        if let meta = providerMap[id] ?? providerMap[id.lowercased()] {
+            guard meta.showBadge else { return nil }
+            let trimmedShort = meta.shortLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedDisplay = meta.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = !trimmedShort.isEmpty
+                ? trimmedShort
+                : (!trimmedDisplay.isEmpty ? trimmedDisplay : formatFallbackProviderLabel(id))
+            return DownloadProviderBadgeInfo(
+                providerId: id,
+                label: label,
+                sfSymbolName: meta.sfSymbolName,
+                accentToken: meta.accentToken
+            )
+        }
+
+        return DownloadProviderBadgeInfo(
+            providerId: id,
+            label: formatFallbackProviderLabel(id),
+            sfSymbolName: fallbackProviderSymbol(for: id),
+            accentToken: fallbackProviderAccentToken(for: id)
+        )
+    }
+
+    static func providerBadgeLabel(
+        for provider: DownloadSourceProvider,
+        providerMap: [String: FulfillmentProviderDTO] = [:]
+    ) -> String? {
+        providerBadgeInfo(for: provider, providerMap: providerMap)?.label
+    }
+
+    static func resolveRetryStrategy(
+        for download: DownloadDTO,
+        providerMap: [String: FulfillmentProviderDTO] = [:]
+    ) -> ProviderRetryStrategy {
+        let id = download.sourceProvider.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let meta = providerMap[id] ?? providerMap[id.lowercased()] {
+            return meta.retryStrategy
+        }
+        switch download.sourceProvider {
+        case .directUrl: return .freshUrlRequired
+        case .openlist: return .autoResolveRef
+        case .aiostreams, .unknown: return .autoRefetchStream
+        }
+    }
+
+    static func requiresFreshURLRetry(
+        _ download: DownloadDTO,
+        providerMap: [String: FulfillmentProviderDTO] = [:]
+    ) -> Bool {
+        resolveRetryStrategy(for: download, providerMap: providerMap) == .freshUrlRequired
+    }
+
+    static func isDirectURLDownload(
+        _ download: DownloadDTO,
+        providerMap: [String: FulfillmentProviderDTO] = [:]
+    ) -> Bool {
+        requiresFreshURLRetry(download, providerMap: providerMap)
+    }
+
+    static func isOpenListDownload(
+        _ download: DownloadDTO,
+        providerMap: [String: FulfillmentProviderDTO] = [:]
+    ) -> Bool {
+        resolveRetryStrategy(for: download, providerMap: providerMap) == .autoResolveRef
+    }
+
+    static func retryButtonLabel(
+        for download: DownloadDTO,
+        providerMap: [String: FulfillmentProviderDTO] = [:]
+    ) -> String {
+        requiresFreshURLRetry(download, providerMap: providerMap) ? "Retry URL" : "Retry"
+    }
+
+    static func retryFeedbackMessage(
+        for download: DownloadDTO,
+        providerMap: [String: FulfillmentProviderDTO] = [:]
+    ) -> String {
+        switch resolveRetryStrategy(for: download, providerMap: providerMap) {
+        case .freshUrlRequired:
+            return "Re-queued \(download.title) with fresh URL."
+        case .autoResolveRef:
+            let label = providerBadgeLabel(for: download.sourceProvider, providerMap: providerMap)
+                ?? formatFallbackProviderLabel(download.sourceProvider.rawValue)
+            return "Re-queued \(download.title) via \(label)."
+        case .autoRefetchStream, .unknown:
+            return "Re-queued \(download.title) with fresh stream URL."
+        }
+    }
+
+    static func buildDownloadsProviderFilterOptions(
+        providers: [FulfillmentProviderDTO],
+        activeDownloads: [DownloadDTO],
+        selectedProviderID: String? = nil
+    ) -> [DownloadsProviderFilterOption] {
+        var activeCounts: [String: Int] = [:]
+        for dl in activeDownloads {
+            let id = dl.sourceProvider.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else { continue }
+            activeCounts[id, default: 0] += 1
+        }
+
+        let ordered = sortProviders(providers)
+        var seen = Set<String>()
+        var options: [DownloadsProviderFilterOption] = []
+
+        for provider in ordered {
+            seen.insert(provider.id)
+            let trimmedShort = provider.shortLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedDisplay = provider.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = !trimmedShort.isEmpty
+                ? trimmedShort
+                : (!trimmedDisplay.isEmpty ? trimmedDisplay : formatFallbackProviderLabel(provider.id))
+            options.append(
+                DownloadsProviderFilterOption(
+                    id: provider.id,
+                    label: label,
+                    sfSymbolName: provider.sfSymbolName,
+                    activeCount: activeCounts[provider.id] ?? 0
+                )
+            )
+        }
+
+        var unknownIDs = Set<String>()
+        for id in activeCounts.keys where !seen.contains(id) {
+            unknownIDs.insert(id)
+        }
+        if let selected = selectedProviderID?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !selected.isEmpty,
+           selected.lowercased() != "all",
+           !seen.contains(selected) {
+            unknownIDs.insert(selected)
+        }
+
+        for id in unknownIDs.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            options.append(
+                DownloadsProviderFilterOption(
+                    id: id,
+                    label: formatFallbackProviderLabel(id),
+                    sfSymbolName: fallbackProviderSymbol(for: id),
+                    activeCount: activeCounts[id] ?? 0
+                )
+            )
+        }
+
+        return options
     }
 
     static func isUncategorizedDownload(_ download: DownloadDTO) -> Bool {
