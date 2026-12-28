@@ -1660,7 +1660,30 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
             let baseDir = (obj["baseDir"] as? String) ?? "/media/movies"
             let title = (obj["title"] as? String) ?? "Title"
+            let fileRole = (obj["fileRole"] as? String)?.lowercased()
+            let originalFilename = (obj["originalFilename"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let mountRoot = baseDir.hasPrefix("/media/tv") ? "/media/tv" : "/media/movies"
+            if fileRole == "uncategorized" {
+                let rawName = (originalFilename?.isEmpty == false ? originalFilename! : "extra_file")
+                let dirPath = "\(baseDir)/\(title)"
+                let fullPath = "\(dirPath)/\(rawName)"
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: PreviewPathResponse(
+                        mountRoot: mountRoot,
+                        baseDir: baseDir,
+                        directoryPath: dirPath,
+                        filename: rawName,
+                        fullPath: fullPath,
+                        relativePath: "\(title)/\(rawName)",
+                        exists: false,
+                        collision: false,
+                        resolvedPath: fullPath,
+                        detectedNaming: nil
+                    )
+                )
+            }
             let fullPath = "\(baseDir)/\(title)/\(title).mkv"
             return encodeJSON(
                 url: url,
@@ -1756,10 +1779,130 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
 
         case ("POST", let path) where path.hasPrefix("/api/downloads/") && path.hasSuffix("/retry"):
             let id = Self.extractDownloadID(from: path, suffix: "/retry")
-            guard let updated = Self.mutateMockDownload(id: id, nextStatus: .queued) else {
+            guard let existing = state.downloads.first(where: { $0.id == id }) else {
+                return json(url: url, status: 404, body: #"{"error":"Download not found"}"#)
+            }
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let replacementUrl = (obj["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if existing.sourceProvider == .directUrl && (replacementUrl == nil || replacementUrl!.isEmpty) {
+                return json(
+                    url: url,
+                    status: 400,
+                    body: #"{"error":"Direct URL downloads require a fresh replacement URL","code":"FRESH_URL_REQUIRED"}"#
+                )
+            }
+            guard let updated = Self.mutateMockDownload(id: id, nextStatus: .queued, clearError: true) else {
                 return json(url: url, status: 404, body: #"{"error":"Download not found"}"#)
             }
             return encodeJSON(url: url, status: 200, value: DownloadResponse(download: updated))
+
+        case ("POST", "/api/openlist/list"):
+            guard state.settings.openlistEnabled,
+                  let openlistUrl = state.settings.openlistUrl,
+                  !openlistUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return json(
+                    url: url,
+                    status: 400,
+                    body: #"{"error":"OpenList is not configured","code":"OPENLIST_NOT_CONFIGURED"}"#
+                )
+            }
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let reqPath = ((obj["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "/"
+            let page = max(1, (obj["page"] as? Int) ?? 1)
+            let perPage = max(1, min(500, (obj["perPage"] as? Int) ?? 200))
+            let (parentPath, allEntries) = Self.mockOpenListEntries(for: reqPath)
+            let startIdx = min((page - 1) * perPage, allEntries.count)
+            let endIdx = min(startIdx + perPage, allEntries.count)
+            let slice = Array(allEntries[startIdx..<endIdx])
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: OpenListListResponse(
+                    path: reqPath,
+                    parentPath: parentPath,
+                    total: allEntries.count,
+                    entries: slice
+                )
+            )
+
+        case ("POST", "/api/external/map-episodes"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let response = Self.mockMapExternalEpisodes(body: obj)
+            return encodeJSON(url: url, status: 200, value: response)
+
+        case ("POST", "/api/external/probe-urls"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let items = (obj["items"] as? [[String: Any]]) ?? []
+            let results: [ProbeURLItemResultDTO] = items.map { item in
+                let id = (item["id"] as? String) ?? UUID().uuidString
+                let rawUrl = (item["url"] as? String) ?? ""
+                if rawUrl.lowercased().contains("fail-probe") {
+                    return ProbeURLItemResultDTO(
+                        id: id,
+                        ok: false,
+                        filename: nil,
+                        extension: nil,
+                        sizeBytes: nil,
+                        contentType: nil,
+                        error: "Upstream returned HTTP 403"
+                    )
+                }
+                let lastComponent = URL(string: rawUrl)?.lastPathComponent ?? ""
+                let hasExt = lastComponent.contains(".") && !lastComponent.hasSuffix(".")
+                let filename = hasExt ? lastComponent : "Probed_Episode_01.mp4"
+                let ext = hasExt ? ".\((lastComponent as NSString).pathExtension.lowercased())" : ".mp4"
+                return ProbeURLItemResultDTO(
+                    id: id,
+                    ok: true,
+                    filename: filename,
+                    extension: ext,
+                    sizeBytes: 1_234_567_890,
+                    contentType: "video/mp4",
+                    error: nil
+                )
+            }
+            return encodeJSON(url: url, status: 200, value: ProbeURLsResponse(results: results))
+
+        case ("POST", "/api/external/subtitles"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let baseDir = (obj["destinationBaseDir"] as? String) ?? "/media/movies"
+            let title = (obj["title"] as? String) ?? "Title"
+            let items = (obj["items"] as? [[String: Any]]) ?? []
+            let results: [StandaloneExternalSubtitleItemResultDTO] = items.map { item in
+                let season = item["season"] as? Int
+                let episode = item["episode"] as? Int
+                let lang = (item["language"] as? String) ?? "zh-cn"
+                let ext = (item["extension"] as? String) ?? ".srt"
+                let cleanExt = ext.hasPrefix(".") ? ext : ".\(ext)"
+                let epSuffix: String = if let season, let episode {
+                    String(format: " S%02dE%02d", season, episode)
+                } else {
+                    ""
+                }
+                let filename = "\(title)\(epSuffix).\(lang)\(cleanExt)"
+                return StandaloneExternalSubtitleItemResultDTO(
+                    status: .saved,
+                    season: season,
+                    episode: episode,
+                    language: lang,
+                    extension: cleanExt,
+                    matchedExistingVideo: true,
+                    finalPath: "\(baseDir)/\(title)/\(filename)",
+                    filename: filename,
+                    code: nil,
+                    error: nil
+                )
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: InstallExternalSubtitlesResponse(results: results, warnings: [])
+            )
 
         case ("DELETE", let path) where path.hasPrefix("/api/downloads/"):
             let idStr = path.replacingOccurrences(of: "/api/downloads/", with: "")
@@ -2388,7 +2531,71 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             updatedAt: nowMs - 180_000,
             completedAt: nowMs - 180_000
         )
-        return [active, failed, completed]
+        let failedDirectUrl = DownloadDTO(
+            id: 604,
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .movie,
+            imdbId: "tt15239678",
+            title: "Dune: Part Two",
+            seasonKey: -1,
+            episodeKey: -1,
+            status: .failed,
+            aria2Gid: "gid-604",
+            sourceUrlRedacted: "https://dl.example.com/signed/***",
+            sourceFingerprint: nil,
+            destinationRoot: "/media/movies",
+            destinationBaseDir: "/media/movies",
+            destinationPath: "/media/movies/Dune Part Two (2024)/Dune Part Two (2024).mp4",
+            stagingDir: "/media/movies/.incomplete",
+            collisionPolicy: .error,
+            jellyfinNaming: true,
+            expectedBytes: 6_400_000_000,
+            downloadedBytes: 120_000_000,
+            totalBytes: 6_400_000_000,
+            speedBytes: 0,
+            etaSeconds: nil,
+            errorMessage: "Signed Direct URL expired (HTTP 403).",
+            createdBy: 1,
+            createdAt: nowMs - 300_000,
+            updatedAt: nowMs - 290_000,
+            completedAt: nil,
+            sourceProvider: .directUrl,
+            fileRole: .video
+        )
+        let completedOpenListExtra = DownloadDTO(
+            id: 605,
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .series,
+            imdbId: "tt11280740",
+            title: "Severance",
+            seasonKey: -1,
+            episodeKey: -1,
+            status: .completed,
+            aria2Gid: "gid-605",
+            sourceUrlRedacted: "openlist:/quark/JDrama/Extras_Notes.txt",
+            sourceFingerprint: nil,
+            destinationRoot: "/media/tv",
+            destinationBaseDir: "/media/tv",
+            destinationPath: "/media/tv/Severance (2022)/Extras_Notes.txt",
+            stagingDir: "/media/tv/.incomplete",
+            collisionPolicy: .error,
+            jellyfinNaming: true,
+            expectedBytes: 1_024,
+            downloadedBytes: 1_024,
+            totalBytes: 1_024,
+            speedBytes: 0,
+            etaSeconds: nil,
+            errorMessage: nil,
+            createdBy: 1,
+            createdAt: nowMs - 400_000,
+            updatedAt: nowMs - 390_000,
+            completedAt: nowMs - 390_000,
+            sourceProvider: .openlist,
+            fileRole: .uncategorized
+        )
+        return [active, failed, completed, failedDirectUrl, completedOpenListExtra]
     }
 
     private static func extractDownloadID(from path: String, suffix: String) -> Int {
@@ -2398,16 +2605,302 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         return Int(raw) ?? -1
     }
 
-    private static func mutateMockDownload(id: Int, nextStatus: DownloadStatus) -> DownloadDTO? {
+    private static func mutateMockDownload(
+        id: Int,
+        nextStatus: DownloadStatus,
+        clearError: Bool = false
+    ) -> DownloadDTO? {
         guard let idx = state.downloads.firstIndex(where: { $0.id == id }) else {
             return nil
         }
-        var copy = state.downloads[idx]
-        copy.status = nextStatus
-        copy.speedBytes = nextStatus == .downloading ? 12_582_912 : 0
-        copy.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
-        state.downloads[idx] = copy
-        return copy
+        let prev = state.downloads[idx]
+        let updated = DownloadDTO(
+            id: prev.id,
+            requestId: prev.requestId,
+            requestItemId: prev.requestItemId,
+            mediaType: prev.mediaType,
+            imdbId: prev.imdbId,
+            title: prev.title,
+            seasonKey: prev.seasonKey,
+            episodeKey: prev.episodeKey,
+            status: nextStatus,
+            aria2Gid: prev.aria2Gid,
+            sourceUrlRedacted: prev.sourceUrlRedacted,
+            sourceFingerprint: prev.sourceFingerprint,
+            destinationRoot: prev.destinationRoot,
+            destinationBaseDir: prev.destinationBaseDir,
+            destinationPath: prev.destinationPath,
+            stagingDir: prev.stagingDir,
+            collisionPolicy: prev.collisionPolicy,
+            jellyfinNaming: prev.jellyfinNaming,
+            expectedBytes: prev.expectedBytes,
+            downloadedBytes: nextStatus == .queued ? 0 : prev.downloadedBytes,
+            totalBytes: prev.totalBytes,
+            speedBytes: nextStatus == .downloading ? 12_582_912 : 0,
+            etaSeconds: nextStatus == .downloading ? prev.etaSeconds : nil,
+            errorMessage: clearError ? nil : prev.errorMessage,
+            createdBy: prev.createdBy,
+            createdAt: prev.createdAt,
+            updatedAt: Int64(Date().timeIntervalSince1970 * 1000),
+            completedAt: prev.completedAt,
+            sourceProvider: prev.sourceProvider,
+            fileRole: prev.fileRole
+        )
+        state.downloads[idx] = updated
+        return updated
+    }
+
+    private static func mockOpenListEntries(for path: String) -> (parentPath: String?, entries: [OpenListEntryDTO]) {
+        switch path {
+        case "/":
+            return (
+                nil,
+                [
+                    OpenListEntryDTO(name: "baidu", path: "/baidu", isDir: true, sizeBytes: 0, detectedRole: .directory),
+                    OpenListEntryDTO(name: "quark", path: "/quark", isDir: true, sizeBytes: 0, detectedRole: .directory),
+                ]
+            )
+        case "/baidu":
+            return (
+                "/",
+                [
+                    OpenListEntryDTO(name: "Movies", path: "/baidu/Movies", isDir: true, sizeBytes: 0, detectedRole: .directory),
+                ]
+            )
+        case "/baidu/Movies":
+            return (
+                "/baidu",
+                [
+                    OpenListEntryDTO(
+                        name: "Dune.Part.Two.2024.2160p.mp4",
+                        path: "/baidu/Movies/Dune.Part.Two.2024.2160p.mp4",
+                        isDir: false,
+                        sizeBytes: 14_200_000_000,
+                        extension: ".mp4",
+                        detectedRole: .video
+                    ),
+                    OpenListEntryDTO(
+                        name: "Dune.Part.Two.2024.chs.ass",
+                        path: "/baidu/Movies/Dune.Part.Two.2024.chs.ass",
+                        isDir: false,
+                        sizeBytes: 96_400,
+                        extension: ".ass",
+                        detectedRole: .subtitle
+                    ),
+                    OpenListEntryDTO(
+                        name: "README.txt",
+                        path: "/baidu/Movies/README.txt",
+                        isDir: false,
+                        sizeBytes: 2_048,
+                        extension: ".txt",
+                        detectedRole: .uncategorized
+                    ),
+                ]
+            )
+        case "/quark":
+            return (
+                "/",
+                [
+                    OpenListEntryDTO(name: "JDrama", path: "/quark/JDrama", isDir: true, sizeBytes: 0, detectedRole: .directory),
+                ]
+            )
+        case "/quark/JDrama":
+            return (
+                "/quark",
+                [
+                    OpenListEntryDTO(
+                        name: "[SubGroup][Show] 第01集 1920x1080.mp4",
+                        path: "/quark/JDrama/[SubGroup][Show] 第01集 1920x1080.mp4",
+                        isDir: false,
+                        sizeBytes: 1_450_000_000,
+                        extension: ".mp4",
+                        detectedRole: .video
+                    ),
+                    OpenListEntryDTO(
+                        name: "[SubGroup][Show] 第02集 1920x1080.mp4",
+                        path: "/quark/JDrama/[SubGroup][Show] 第02集 1920x1080.mp4",
+                        isDir: false,
+                        sizeBytes: 1_510_000_000,
+                        extension: ".mp4",
+                        detectedRole: .video
+                    ),
+                    OpenListEntryDTO(
+                        name: "[SubGroup][Show] 第01集.chs.ass",
+                        path: "/quark/JDrama/[SubGroup][Show] 第01集.chs.ass",
+                        isDir: false,
+                        sizeBytes: 94_210,
+                        extension: ".ass",
+                        detectedRole: .subtitle
+                    ),
+                    OpenListEntryDTO(
+                        name: "[SubGroup][Show] 第02集.zh-tw.srt",
+                        path: "/quark/JDrama/[SubGroup][Show] 第02集.zh-tw.srt",
+                        isDir: false,
+                        sizeBytes: 82_400,
+                        extension: ".srt",
+                        detectedRole: .subtitle
+                    ),
+                    OpenListEntryDTO(
+                        name: "Extras_Notes.txt",
+                        path: "/quark/JDrama/Extras_Notes.txt",
+                        isDir: false,
+                        sizeBytes: 1_024,
+                        extension: ".txt",
+                        detectedRole: .uncategorized
+                    ),
+                ]
+            )
+        default:
+            let parent = (path as NSString).deletingLastPathComponent
+            return (parent.isEmpty ? "/" : parent, [])
+        }
+    }
+
+    private static func mockMapExternalEpisodes(body: [String: Any]) -> MapEpisodesResponse {
+        let mediaTypeRaw = (body["mediaType"] as? String) ?? "movie"
+        let mediaType: CatalogMediaType = mediaTypeRaw == "series" ? .series : .movie
+        let imdbId = (body["imdbId"] as? String) ?? "tt15239678"
+        let seasonHint = body["seasonHint"] as? Int
+        let episodeOffset = (body["episodeOffset"] as? Int) ?? 0
+        let files = (body["files"] as? [[String: Any]]) ?? []
+        let targets = (body["targetEpisodes"] as? [[String: Any]]) ?? []
+
+        let videoExts: Set<String> = [".mkv", ".mp4", ".m4v", ".avi", ".mov", ".webm", ".ts", ".m2ts", ".mpg", ".mpeg", ".flv", ".wmv", ".ogv", ".3gp"]
+        let subExts: Set<String> = [".srt", ".ass", ".ssa", ".vtt", ".sub"]
+
+        let items: [MappedEpisodeItemDTO] = files.map { file in
+            let id = (file["id"] as? String) ?? UUID().uuidString
+            let filename = (file["filename"] as? String) ?? "file"
+            let sizeBytes: Int64? = if let n = file["sizeBytes"] as? NSNumber { n.int64Value } else { nil }
+            let rawExt = (file["extension"] as? String)
+                ?? {
+                    let ext = (filename as NSString).pathExtension
+                    return ext.isEmpty ? nil : ".\(ext.lowercased())"
+                }()
+            let ext = rawExt.map { $0.hasPrefix(".") ? $0.lowercased() : ".\($0.lowercased())" }
+
+            let role: EpisodeMapperRole = if let ext, videoExts.contains(ext) {
+                .video
+            } else if let ext, subExts.contains(ext) {
+                .subtitle
+            } else {
+                .uncategorized
+            }
+
+            if role == .uncategorized {
+                return MappedEpisodeItemDTO(
+                    id: id,
+                    filename: filename,
+                    sizeBytes: sizeBytes,
+                    extension: ext,
+                    role: .uncategorized,
+                    season: nil,
+                    episode: nil,
+                    rawParsedEpisode: nil,
+                    subtitleLanguage: nil,
+                    requestItemId: nil,
+                    confidence: .none,
+                    inLibrary: false,
+                    alreadyDownloaded: false,
+                    skipReason: .uncategorized,
+                    action: .remove
+                )
+            }
+
+            var subtitleLanguage: String? = nil
+            if role == .subtitle {
+                let lower = filename.lowercased()
+                if lower.contains("zh-tw") || lower.contains(".cht.") || lower.contains(".tc.") {
+                    subtitleLanguage = "zh-tw"
+                } else if lower.contains("chs") || lower.contains("zh-cn") || lower.contains(".sc.") {
+                    subtitleLanguage = "zh-cn"
+                } else if lower.contains(".en.") || lower.contains(".eng.") {
+                    subtitleLanguage = "en"
+                } else if lower.contains(".ja.") || lower.contains(".jp.") {
+                    subtitleLanguage = "ja"
+                } else {
+                    subtitleLanguage = "zh-cn"
+                }
+            }
+
+            if mediaType == .movie {
+                let movieReqItemId = targets.first?["requestItemId"] as? Int
+                return MappedEpisodeItemDTO(
+                    id: id,
+                    filename: filename,
+                    sizeBytes: sizeBytes,
+                    extension: ext,
+                    role: role,
+                    season: nil,
+                    episode: nil,
+                    rawParsedEpisode: nil,
+                    subtitleLanguage: subtitleLanguage,
+                    requestItemId: role == .video ? movieReqItemId : nil,
+                    confidence: .high,
+                    inLibrary: false,
+                    alreadyDownloaded: false,
+                    skipReason: nil,
+                    action: .download
+                )
+            }
+
+            var parsedSeason: Int? = nil
+            var parsedEp: Int? = nil
+            let ns = filename as NSString
+            if let regex = try? NSRegularExpression(pattern: #"[Ss](\d{1,3})[._\-\s]*[Ee](\d{1,4})"#),
+               let m = regex.firstMatch(in: filename, range: NSRange(location: 0, length: ns.length)) {
+                parsedSeason = Int(ns.substring(with: m.range(at: 1)))
+                parsedEp = Int(ns.substring(with: m.range(at: 2)))
+            } else if let regex = try? NSRegularExpression(pattern: #"第\s*(\d{1,4})\s*[集话話回]"#),
+                      let m = regex.firstMatch(in: filename, range: NSRange(location: 0, length: ns.length)) {
+                parsedEp = Int(ns.substring(with: m.range(at: 1)))
+            } else if let regex = try? NSRegularExpression(pattern: #"(?i)\b(?:EP|E)[._\-\s]*(\d{1,4})\b"#),
+                      let m = regex.firstMatch(in: filename, range: NSRange(location: 0, length: ns.length)) {
+                parsedEp = Int(ns.substring(with: m.range(at: 1)))
+            }
+
+            let resolvedSeason = parsedSeason ?? seasonHint ?? 1
+            let effectiveEp: Int? = if let parsedEp {
+                max(1, parsedEp - episodeOffset)
+            } else {
+                nil
+            }
+
+            let matchedTarget = targets.first { t in
+                (t["season"] as? Int) == resolvedSeason && (t["episode"] as? Int) == effectiveEp
+            }
+            let reqItemId = matchedTarget?["requestItemId"] as? Int
+            let inLib = (matchedTarget?["inLibrary"] as? Bool) ?? false
+
+            let skipReason: EpisodeMapperSkipReason? = (role == .video && inLib) ? .inLibrary : nil
+            let action: EpisodeMapperAction = skipReason != nil ? .remove : .download
+
+            return MappedEpisodeItemDTO(
+                id: id,
+                filename: filename,
+                sizeBytes: sizeBytes,
+                extension: ext,
+                role: role,
+                season: resolvedSeason,
+                episode: effectiveEp,
+                rawParsedEpisode: parsedEp,
+                subtitleLanguage: subtitleLanguage,
+                requestItemId: role == .video ? reqItemId : nil,
+                confidence: effectiveEp != nil ? .high : .none,
+                inLibrary: inLib,
+                alreadyDownloaded: false,
+                skipReason: skipReason,
+                action: action
+            )
+        }
+
+        return MapEpisodesResponse(
+            mediaType: mediaType,
+            imdbId: imdbId,
+            seasonHint: seasonHint,
+            episodeOffset: episodeOffset,
+            items: items
+        )
     }
 
     private static func mockSubtitleTargets(mediaType: CatalogMediaType, imdbId: String) -> [SubtitleTargetDTO] {

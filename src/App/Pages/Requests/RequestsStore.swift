@@ -924,6 +924,18 @@ final class RequestsStore {
         }
     }
 
+    func applyExternalFulfillment(_ summary: ExternalFulfillmentSummary) {
+        clearBanners()
+        if let response = summary.fulfillResponse {
+            applyUpdatedRequest(response.request)
+            Task { [weak self] in
+                await self?.refreshPageOne(silent: true)
+            }
+        }
+        feedbackBanner = summary.summaryMessage
+        warningBanner = SubtitlePickerUtils.formatWarningsSummary(summary.subtitleWarnings)
+    }
+
     func handleExternalVersionConflict(requestID: Int, message: String) async {
         await handleConflict(.versionConflict(message: message), requestID: requestID)
     }

@@ -172,8 +172,13 @@ struct RequestDetailView: View {
                     context: pickerContext,
                     downloadsStore: downloadsStore,
                     onCompleted: { result in
-                        if case .fulfilledRequest(let response) = result {
+                        switch result {
+                        case .fulfilledRequest(let response):
                             store.applyFulfillResponse(response)
+                        case .externalFulfillment(let summary):
+                            store.applyExternalFulfillment(summary)
+                        case .directSingle, .directBatch:
+                            break
                         }
                     },
                     onVersionConflict: { message in

@@ -8,6 +8,7 @@ struct DownloadsView: View {
     let store: DownloadsStore
 
     @State private var segment: DownloadsSegment = .active
+    @State private var directURLRetryTarget: DownloadDTO?
 
     private var currentDownloads: [DownloadDTO] {
         segment == .active ? store.activeDownloads : store.historyDownloads
@@ -148,6 +149,11 @@ struct DownloadsView: View {
                 Task { await store.refreshActive(silent: !store.activeDownloads.isEmpty) }
             }
         }
+        .sheet(item: $directURLRetryTarget) { target in
+            DirectURLRetrySheet(download: target, store: store) {
+                segment = .active
+            }
+        }
     }
 
     private var isInitialLoading: Bool {
@@ -221,6 +227,23 @@ struct DownloadsView: View {
                                     WatchFormatting.episodeCode(season: dl.seasonKey, episode: dl.episodeKey),
                                     tint: Color.watchAccent
                                 )
+                            }
+                        }
+
+                        if ExternalFulfillmentUtils.providerBadgeLabel(for: dl.sourceProvider) != nil
+                            || ExternalFulfillmentUtils.isUncategorizedDownload(dl) {
+                            FlowChipsLayout(spacing: 5) {
+                                if let providerLabel = ExternalFulfillmentUtils.providerBadgeLabel(for: dl.sourceProvider) {
+                                    StatusPillBadge(
+                                        providerLabel.uppercased(),
+                                        tint: dl.sourceProvider == .openlist ? .teal : .indigo
+                                    )
+                                    .accessibilityIdentifier("downloads.providerBadge.\(dl.id)")
+                                }
+                                if ExternalFulfillmentUtils.isUncategorizedDownload(dl) {
+                                    StatusPillBadge("EXTRA", tint: .orange)
+                                        .accessibilityIdentifier("downloads.extraBadge.\(dl.id)")
+                                }
                             }
                         }
 
@@ -322,17 +345,24 @@ struct DownloadsView: View {
             if dl.status == .failed || dl.status == .cancelled {
                 Button {
                     AppHaptics.selection()
-                    Task {
-                        let ok = await store.retryDownload(id: dl.id)
-                        if ok {
-                            AppHaptics.success()
-                            segment = .active
-                        } else {
-                            AppHaptics.error()
+                    if ExternalFulfillmentUtils.isDirectURLDownload(dl) {
+                        directURLRetryTarget = dl
+                    } else {
+                        Task {
+                            let ok = await store.retryDownload(id: dl.id)
+                            if ok {
+                                AppHaptics.success()
+                                segment = .active
+                            } else {
+                                AppHaptics.error()
+                            }
                         }
                     }
                 } label: {
-                    Label("Retry", systemImage: "arrow.clockwise")
+                    Label(
+                        ExternalFulfillmentUtils.isDirectURLDownload(dl) ? "Retry URL" : "Retry",
+                        systemImage: "arrow.clockwise"
+                    )
                 }
                 .buttonStyle(.registry)
                 .controlSize(.small)
@@ -403,6 +433,222 @@ struct DownloadsView: View {
         case .connected: .green
         case .connecting, .reconnecting: .orange
         case .paused, .disconnected: .secondary
+        }
+    }
+}
+
+// MARK: - Retry with Fresh URL Sheet (Direct URL Downloads)
+
+private struct DirectURLRetrySheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let download: DownloadDTO
+    let store: DownloadsStore
+    let onRetried: () -> Void
+
+    @State private var draft = DirectURLRetryDraft()
+    @State private var headersExpanded: Bool = false
+    @State private var validationErrors: [String] = []
+    @State private var submitError: String?
+    @State private var isSubmitting: Bool = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                    EditorialCardContainer(
+                        title: "Download #\(download.id)",
+                        trailing: "Direct URL"
+                    ) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(download.title)
+                                .font(.headline.weight(.bold))
+                            if !download.destinationPath.isEmpty {
+                                Text(download.destinationPath)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            if let err = download.errorMessage, !err.isEmpty {
+                                InlineStatusBanner(message: err, style: .error)
+                            }
+                        }
+                    }
+
+                    EditorialCardContainer(
+                        title: "Fresh Replacement URL",
+                        footer: "Enter a new http:// or https:// link. Existing destination path, role, and provenance are preserved."
+                    ) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            TextField("https://cdn.example.com/fresh-link.mp4", text: $draft.url)
+                                .font(.subheadline)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .editorialInsetSubCard()
+                                .accessibilityIdentifier("downloads.retrySheet.urlField")
+
+                            Toggle("Skip redirect pre-probe (recommended)", isOn: $draft.skipRedirectResolve)
+                                .font(.subheadline.weight(.medium))
+                                .tint(Color.watchAccent)
+                                .accessibilityIdentifier("downloads.retrySheet.skipRedirectToggle")
+                        }
+                    }
+
+                    EditorialCardContainer(
+                        title: "Optional Request Headers",
+                        trailing: headersExpanded ? "Hide" : "Optional"
+                    ) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Button {
+                                AppHaptics.selection()
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    headersExpanded.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "lock.doc")
+                                        .foregroundStyle(Color.watchAccent)
+                                    Text("Add User-Agent, Cookie, Referer, or custom headers")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: headersExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(10)
+                                .frame(minHeight: 44)
+                                .editorialInsetSubCard()
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("downloads.retrySheet.headersToggle")
+
+                            if headersExpanded {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    TextField("User-Agent", text: $draft.userAgent)
+                                        .font(.subheadline)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 10)
+                                        .editorialInsetSubCard()
+                                        .accessibilityIdentifier("downloads.retrySheet.userAgentField")
+
+                                    SecureField("Cookie", text: $draft.cookie)
+                                        .font(.subheadline)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 10)
+                                        .editorialInsetSubCard()
+                                        .accessibilityIdentifier("downloads.retrySheet.cookieField")
+
+                                    TextField("Referer", text: $draft.referer)
+                                        .font(.subheadline)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 10)
+                                        .editorialInsetSubCard()
+                                        .accessibilityIdentifier("downloads.retrySheet.refererField")
+
+                                    TextEditor(text: $draft.customHeaders)
+                                        .font(.caption.monospaced())
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .scrollContentBackground(.hidden)
+                                        .frame(minHeight: 60)
+                                        .padding(6)
+                                        .editorialInsetSubCard()
+                                        .accessibilityIdentifier("downloads.retrySheet.customHeadersEditor")
+                                }
+                            }
+                        }
+                    }
+
+                    if !validationErrors.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(validationErrors, id: \.self) { err in
+                                InlineStatusBanner(message: err, style: .error)
+                            }
+                        }
+                        .accessibilityIdentifier("downloads.retrySheet.errorBanner")
+                    }
+
+                    if let submitError {
+                        InlineStatusBanner(message: submitError, style: .error)
+                            .accessibilityIdentifier("downloads.retrySheet.errorBanner")
+                    }
+                }
+                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.watchPaper.ignoresSafeArea())
+            .navigationTitle("Retry with Fresh URL")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .disabled(isSubmitting)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                EditorialStickyFooterBar {
+                    Button {
+                        Task { await submitRetry() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isSubmitting {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Re-queueing…")
+                            } else {
+                                Label("Retry Download", systemImage: "arrow.clockwise")
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.registry)
+                    .controlSize(.large)
+                    .disabled(isSubmitting || draft.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("downloads.retrySheet.submitButton")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("downloads.retrySheet.root")
+        }
+        .tint(Color.watchAccent)
+        .interactiveDismissDisabled(isSubmitting)
+    }
+
+    private func submitRetry() async {
+        validationErrors = []
+        submitError = nil
+
+        let built = ExternalFulfillmentUtils.buildDirectURLRetryPayload(draft)
+        guard let payload = built.payload else {
+            validationErrors = built.errors
+            AppHaptics.error()
+            return
+        }
+
+        isSubmitting = true
+        defer { isSubmitting = false }
+
+        let ok = await store.retryDownload(id: download.id, payload: payload)
+        if ok {
+            AppHaptics.success()
+            onRetried()
+            dismiss()
+        } else {
+            AppHaptics.error()
+            submitError = store.actionError ?? "Failed to retry download."
         }
     }
 }

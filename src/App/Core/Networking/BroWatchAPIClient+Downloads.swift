@@ -437,6 +437,80 @@ extension BroWatchAPIClient {
         )
     }
 
+    // MARK: - OpenList & External Sources (Admin)
+
+    func listOpenListDirectory(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: OpenListListPayload
+    ) async throws -> OpenListListResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/openlist/list",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 30
+        )
+    }
+
+    func mapExternalEpisodes(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: MapEpisodesPayload
+    ) async throws -> MapEpisodesResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/external/map-episodes",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 30
+        )
+    }
+
+    func probeDirectUrls(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: ProbeURLsPayload
+    ) async throws -> ProbeURLsResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/external/probe-urls",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 45
+        )
+    }
+
+    func installExternalSubtitles(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: InstallExternalSubtitlesPayload
+    ) async throws -> InstallExternalSubtitlesResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/external/subtitles",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 60
+        )
+    }
+
     // MARK: - Path Segment Helper
 
     private static func encodePathSegment(_ raw: String) -> String {

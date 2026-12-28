@@ -20,6 +20,7 @@ struct FolderBrowserSheet: View {
     let episode: Int?
     let episodeTitle: String?
     let originalFilename: String?
+    let fileRole: DownloadFileRole?
     let presetRoots: [DownloadLibraryRootPreset]
     let initialConfig: FolderDestinationConfig
     let onApply: (FolderDestinationConfig, PreviewPathResponse?) -> Void
@@ -49,6 +50,7 @@ struct FolderBrowserSheet: View {
         episode: Int?,
         episodeTitle: String?,
         originalFilename: String?,
+        fileRole: DownloadFileRole? = nil,
         presetRoots: [DownloadLibraryRootPreset],
         initialConfig: FolderDestinationConfig,
         onApply: @escaping (FolderDestinationConfig, PreviewPathResponse?) -> Void
@@ -62,6 +64,7 @@ struct FolderBrowserSheet: View {
         self.episode = episode
         self.episodeTitle = episodeTitle
         self.originalFilename = originalFilename
+        self.fileRole = fileRole
         self.presetRoots = presetRoots
         self.initialConfig = initialConfig
         self.onApply = onApply
@@ -574,7 +577,8 @@ struct FolderBrowserSheet: View {
             extension: SourcePickerUtils.extractFileExtension(originalFilename),
             useJellyfinNaming: useJellyfinNaming,
             smartNaming: mediaType == .series ? smartNaming : false,
-            collisionPolicy: collisionPolicy
+            collisionPolicy: collisionPolicy,
+            fileRole: fileRole
         )
 
         do {
