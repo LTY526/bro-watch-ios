@@ -4,8 +4,7 @@ struct OpenListBrowserView: View {
     @Environment(AuthSessionStore.self) private var session
 
     let server: ServerProfile
-    let openlistEnabled: Bool
-    let openlistUrl: String?
+    let provider: FulfillmentProviderDTO
     let onProceedToMapper: ([ExternalSourceCandidate]) -> Void
 
     @State private var currentPath: String = "/"
@@ -24,7 +23,12 @@ struct OpenListBrowserView: View {
     @State private var hasLoadedInitial: Bool = false
 
     private var isConfigured: Bool {
-        openlistEnabled && !(openlistUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        provider.enabled && provider.configured
+    }
+
+    private var browseEndpoint: String {
+        let raw = provider.endpoints.browse?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return raw.isEmpty ? "/api/openlist/list" : raw
     }
 
     private var breadcrumbs: [OpenListBreadcrumb] {
@@ -74,17 +78,17 @@ struct OpenListBrowserView: View {
     // MARK: - Cards
 
     private var unconfiguredCard: some View {
-        EditorialCardContainer(title: "OpenList Not Configured") {
+        EditorialCardContainer(title: "\(provider.displayName) Not Configured") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "cloud.slash")
                         .font(.title3)
                         .foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Enable OpenList in Server Settings")
+                        Text("Enable \(provider.displayName) in Server Settings")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Text("Configure your OpenList Base URL and Admin Token under Admin → Server Settings → OpenList Cloud Drive to browse mounted Baidu, Quark, and other drives.")
+                        Text("Configure \(provider.displayName) under Admin → Server Settings → Fulfillment Providers to browse remote files.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -99,7 +103,7 @@ struct OpenListBrowserView: View {
 
     private var navigationControlsCard: some View {
         EditorialCardContainer(
-            title: "OpenList Cloud Drive",
+            title: provider.displayName,
             trailing: selectedCount > 0 ? "\(selectedCount) selected" : "Read-only"
         ) {
             VStack(alignment: .leading, spacing: 10) {
@@ -141,7 +145,7 @@ struct OpenListBrowserView: View {
                     .buttonStyle(.registryOutline)
                     .controlSize(.small)
                     .disabled(isLoading)
-                    .accessibilityLabel("Refresh OpenList folder")
+                    .accessibilityLabel("Refresh \(provider.displayName) folder")
                     .accessibilityIdentifier("openlistBrowser.refreshButton")
                 }
 
@@ -229,7 +233,7 @@ struct OpenListBrowserView: View {
                     HStack(spacing: 10) {
                         ProgressView()
                             .tint(Color.watchAccent)
-                        Text("Loading OpenList directory…")
+                        Text("Loading \(provider.displayName) directory…")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -395,7 +399,7 @@ struct OpenListBrowserView: View {
     private var selectionFooterCard: some View {
         EditorialCardContainer(
             title: "Episode Mapper",
-            footer: "OpenList stays strictly read-only. Removing rows in the mapper only drops them from this batch."
+            footer: "\(provider.displayName) stays strictly read-only. Removing rows in the mapper only drops them from this batch."
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(
@@ -409,7 +413,10 @@ struct OpenListBrowserView: View {
                 Button {
                     AppHaptics.selection()
                     let ordered = selectedByPath.values.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-                    let candidates = ExternalFulfillmentUtils.buildOpenListCandidates(entries: ordered)
+                    let candidates = ExternalFulfillmentUtils.buildRemoteBrowserCandidates(
+                        entries: ordered,
+                        providerID: provider.id
+                    )
                     guard !candidates.isEmpty else { return }
                     onProceedToMapper(candidates)
                 } label: {
@@ -469,10 +476,11 @@ struct OpenListBrowserView: View {
         }
 
         do {
-            let response = try await session.apiClient.listOpenListDirectory(
+            let response = try await session.apiClient.listProviderDirectory(
                 baseURL: server.baseURL,
                 token: token,
                 serverID: server.id,
+                endpoint: browseEndpoint,
                 payload: OpenListListPayload(path: targetPath, refresh: refresh, page: 1, perPage: 200)
             )
             guard seq == browseSeq else { return }
@@ -510,10 +518,11 @@ struct OpenListBrowserView: View {
         }
 
         do {
-            let response = try await session.apiClient.listOpenListDirectory(
+            let response = try await session.apiClient.listProviderDirectory(
                 baseURL: server.baseURL,
                 token: token,
                 serverID: server.id,
+                endpoint: browseEndpoint,
                 payload: OpenListListPayload(path: currentPath, refresh: false, page: nextPage, perPage: 200)
             )
             guard seq == browseSeq && moreSeq == loadMoreSeq else { return }

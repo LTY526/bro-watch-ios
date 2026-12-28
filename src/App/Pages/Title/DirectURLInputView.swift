@@ -4,6 +4,7 @@ struct DirectURLInputView: View {
     @Environment(AuthSessionStore.self) private var session
 
     let server: ServerProfile
+    let provider: FulfillmentProviderDTO
     let onProceedToMapper: ([ExternalSourceCandidate]) -> Void
 
     @State private var rawURLsText: String = ""
@@ -20,6 +21,11 @@ struct DirectURLInputView: View {
     @State private var isProbing: Bool = false
     @State private var probeError: String?
     @State private var probeSeq: Int = 0
+
+    private var probeEndpoint: String {
+        let raw = provider.endpoints.probe?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return raw.isEmpty ? "/api/external/probe-urls" : raw
+    }
 
     private var parsedHeaders: ParsedHeadersResult {
         ExternalFulfillmentUtils.parseHeaderLines(
@@ -70,7 +76,7 @@ struct DirectURLInputView: View {
 
     private var urlInputCard: some View {
         EditorialCardContainer(
-            title: "Direct HTTP(S) URLs",
+            title: provider.displayName,
             trailing: entries.isEmpty ? nil : "\(entries.count) parsed",
             footer: "One per line: https://... or filename.mp4 | https://..."
         ) {
@@ -329,7 +335,8 @@ struct DirectURLInputView: View {
                 let candidates = ExternalFulfillmentUtils.buildDirectURLCandidates(
                     entries: entries,
                     headers: parsedHeaders.headers,
-                    skipRedirectResolve: skipRedirectResolve
+                    skipRedirectResolve: skipRedirectResolve,
+                    sourceProvider: DownloadSourceProvider(rawValue: provider.id)
                 )
                 guard !candidates.isEmpty else { return }
                 onProceedToMapper(candidates)
@@ -422,6 +429,7 @@ struct DirectURLInputView: View {
                     baseURL: server.baseURL,
                     token: token,
                     serverID: server.id,
+                    endpoint: probeEndpoint,
                     payload: ProbeURLsPayload(items: chunk)
                 )
                 guard seq == probeSeq else { return }

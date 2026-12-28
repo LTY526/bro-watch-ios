@@ -832,6 +832,100 @@ final class SourcePickerTests: XCTestCase {
         XCTAssertEqual(directItems[0].subtitles, [subInput])
     }
 
+    func testDynamicProviderSelectionAndCustomEndpointsForRemoteBrowserAndUrlProbe() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [SourcePickerTestURLProtocol.self])
+        nonisolated(unsafe) var requestedPaths: [String] = []
+
+        SourcePickerTestURLProtocol.handler = { request in
+            let url = request.url!
+            requestedPaths.append("\(request.httpMethod ?? "") \(url.path)")
+            switch (request.httpMethod, url.path) {
+            case ("POST", "/api/providers/webdav/list"):
+                let res = OpenListListResponse(
+                    path: "/movies",
+                    parentPath: "/",
+                    total: 1,
+                    entries: [
+                        OpenListEntryDTO(
+                            name: "Dune.2024.mkv",
+                            path: "/movies/Dune.2024.mkv",
+                            isDir: false,
+                            sizeBytes: 4_000_000_000,
+                            extension: ".mkv",
+                            detectedRole: .video
+                        )
+                    ]
+                )
+                return (
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    try JSONEncoder().encode(res)
+                )
+            case ("POST", "/api/providers/custom_url/probe"):
+                let res = ProbeURLsResponse(results: [
+                    ProbeURLItemResultDTO(
+                        id: "u1",
+                        ok: true,
+                        filename: "Clip.mp4",
+                        extension: ".mp4",
+                        sizeBytes: 1_234_567,
+                        contentType: "video/mp4",
+                        error: nil
+                    )
+                ])
+                return (
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                    try JSONEncoder().encode(res)
+                )
+            default:
+                return (
+                    HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!,
+                    Data(#"{"error":"Not found"}"#.utf8)
+                )
+            }
+        }
+
+        // Synthesized v0.4.0 fallback when AIOStreams has no URL and OpenList is disabled leaves only direct_url
+        let fallbackSettings = DownloadDefaultsSettings(
+            cachedOnlyDefault: true,
+            jellyfinNamingEnabled: true,
+            jellyfinEnabled: false,
+            libraryRoots: [],
+            hasAIOStreamsUrl: false,
+            openlistEnabled: false,
+            openlistUrl: nil,
+            openlistDownloadMode: .proxy
+        )
+        let synthesized = FulfillmentProviderFallback.synthesize(from: fallbackSettings)
+        let available = ExternalFulfillmentUtils.availableSourceProviders(from: synthesized)
+        XCTAssertEqual(available.map(\.id), ["direct_url"])
+        XCTAssertEqual(
+            ExternalFulfillmentUtils.resolveSelectedProviderID(current: nil, available: available),
+            "direct_url",
+            "Must default to first available provider and never trigger stream search when AIOStreams is unconfigured"
+        )
+        XCTAssertNotEqual(available.first?.uiKind, ProviderUiKind.streamSearch)
+
+        // Custom browse & probe endpoints route to provider-declared paths
+        let listRes = try await client.listProviderDirectory(
+            baseURL: server.baseURL,
+            token: "tok",
+            serverID: server.id,
+            endpoint: "/api/providers/webdav/list",
+            payload: OpenListListPayload(path: "/movies", refresh: false, page: 1, perPage: 200)
+        )
+        XCTAssertEqual(listRes.entries.first?.name, "Dune.2024.mkv")
+
+        let probeRes = try await client.probeDirectUrls(
+            baseURL: server.baseURL,
+            token: "tok",
+            serverID: server.id,
+            endpoint: "/api/providers/custom_url/probe",
+            payload: ProbeURLsPayload(items: [ProbeURLItemInput(id: "u1", url: "https://cdn.example.com/clip")])
+        )
+        XCTAssertEqual(probeRes.results.first?.filename, "Clip.mp4")
+        XCTAssertEqual(requestedPaths, ["POST /api/providers/webdav/list", "POST /api/providers/custom_url/probe"])
+    }
+
     // MARK: - Helpers
 
     private func makeStream(

@@ -433,6 +433,453 @@ final class ExternalFulfillmentTests: XCTestCase {
 
         XCTAssertEqual(ExternalFulfillmentUtils.providerBadgeLabel(for: .openlist), "OpenList")
         XCTAssertEqual(ExternalFulfillmentUtils.providerBadgeLabel(for: .directUrl), "Direct URL")
-        XCTAssertNil(ExternalFulfillmentUtils.providerBadgeLabel(for: .aiostreams))
+        XCTAssertEqual(ExternalFulfillmentUtils.providerBadgeLabel(for: .aiostreams), "AIOStreams")
+        XCTAssertEqual(ExternalFulfillmentUtils.providerBadgeLabel(for: .unknown("webdav_nas")), "Webdav Nas")
+    }
+
+    // MARK: - Dynamic Providers, Synthetic 4th Remote Browser & Metadata-Driven Badges/Retry (T05)
+
+    func testAvailableSourceProvidersHidesDisabledAndUnconfiguredAndDefaultsToFirst() {
+        let disabledAIO = FulfillmentProviderDTO(
+            id: "aiostreams",
+            displayName: "AIOStreams",
+            shortLabel: "AIOStreams",
+            description: "Streams",
+            icon: "sparkles",
+            accentToken: "cyan",
+            showBadge: true,
+            order: 10,
+            enabled: false,
+            configured: true,
+            uiKind: .streamSearch,
+            retryStrategy: .autoRefetchStream,
+            supportsTest: true
+        )
+        let unconfiguredOpenList = FulfillmentProviderDTO(
+            id: "openlist",
+            displayName: "OpenList",
+            shortLabel: "OpenList",
+            description: "Cloud",
+            icon: "cloud",
+            accentToken: "teal",
+            showBadge: true,
+            order: 20,
+            enabled: true,
+            configured: false,
+            uiKind: .remoteBrowser,
+            retryStrategy: .autoResolveRef,
+            supportsTest: true
+        )
+        let webdav = FulfillmentProviderDTO(
+            id: "webdav",
+            displayName: "WebDAV NAS",
+            shortLabel: "WebDAV",
+            description: "LAN WebDAV",
+            icon: "folder",
+            accentToken: "indigo",
+            showBadge: true,
+            order: 25,
+            enabled: true,
+            configured: true,
+            uiKind: .remoteBrowser,
+            retryStrategy: .autoResolveRef,
+            supportsTest: true,
+            endpoints: ProviderEndpointsDTO(browse: "/api/providers/webdav/list", probe: nil, test: "/api/providers/webdav/test")
+        )
+        let direct = FulfillmentProviderDTO(
+            id: "direct_url",
+            displayName: "Direct URLs",
+            shortLabel: "Direct URL",
+            description: "URLs",
+            icon: "link",
+            accentToken: "amber",
+            showBadge: true,
+            order: 30,
+            enabled: true,
+            configured: true,
+            uiKind: .urlPaste,
+            retryStrategy: .freshUrlRequired,
+            supportsTest: false
+        )
+
+        let available = ExternalFulfillmentUtils.availableSourceProviders(
+            from: [direct, unconfiguredOpenList, webdav, disabledAIO]
+        )
+        XCTAssertEqual(available.map(\.id), ["webdav", "direct_url"])
+
+        // Defaults to first available ("webdav"), never hardcoding "aiostreams" (V14)
+        let initialSelected = ExternalFulfillmentUtils.resolveSelectedProviderID(current: nil, available: available)
+        XCTAssertEqual(initialSelected, "webdav")
+
+        // Preserves current selection if still available
+        XCTAssertEqual(
+            ExternalFulfillmentUtils.resolveSelectedProviderID(current: "direct_url", available: available),
+            "direct_url"
+        )
+
+        // Falls back to first available if previous selection disappeared
+        XCTAssertEqual(
+            ExternalFulfillmentUtils.resolveSelectedProviderID(current: "aiostreams", available: available),
+            "webdav"
+        )
+
+        // 0-provider empty state returns nil
+        XCTAssertNil(ExternalFulfillmentUtils.resolveSelectedProviderID(current: "webdav", available: []))
+    }
+
+    func testSyntheticFourthRemoteBrowserProviderWorksEndToEndThroughCandidatesMappingAndSubmission() throws {
+        let webdavProvider = FulfillmentProviderDTO(
+            id: "webdav",
+            displayName: "WebDAV NAS",
+            shortLabel: "WebDAV",
+            description: "Browse NAS files over WebDAV",
+            icon: "folder",
+            accentToken: "indigo",
+            showBadge: true,
+            order: 25,
+            enabled: true,
+            configured: true,
+            uiKind: .remoteBrowser,
+            retryStrategy: .autoResolveRef,
+            supportsTest: true,
+            endpoints: ProviderEndpointsDTO(browse: "/api/providers/webdav/list", probe: nil, test: nil)
+        )
+
+        let available = ExternalFulfillmentUtils.availableSourceProviders(from: [webdavProvider])
+        XCTAssertEqual(available.map(\.id), ["webdav"])
+        XCTAssertEqual(available.first?.endpoints.browse, "/api/providers/webdav/list")
+
+        let entries: [OpenListEntryDTO] = [
+            OpenListEntryDTO(name: "Season 01", path: "/nas/Season 01", isDir: true, sizeBytes: 0, detectedRole: .directory),
+            OpenListEntryDTO(name: "Show.S01E01.mkv", path: "/nas/Show.S01E01.mkv", isDir: false, sizeBytes: 2_400_000_000, extension: ".mkv", detectedRole: .video),
+            OpenListEntryDTO(name: "Show.S01E01.en.srt", path: "/nas/Show.S01E01.en.srt", isDir: false, sizeBytes: 42_000, extension: ".srt", detectedRole: .subtitle),
+            OpenListEntryDTO(name: "Show.S01E02.zh-cn.ass", path: "/nas/Show.S01E02.zh-cn.ass", isDir: false, sizeBytes: 51_000, extension: ".ass", detectedRole: .subtitle),
+            OpenListEntryDTO(name: "Extras.nfo", path: "/nas/Extras.nfo", isDir: false, sizeBytes: 512, extension: ".nfo", detectedRole: .uncategorized),
+        ]
+
+        let candidates = ExternalFulfillmentUtils.buildRemoteBrowserCandidates(
+            entries: entries,
+            providerID: webdavProvider.id
+        )
+        XCTAssertEqual(candidates.count, 4)
+        XCTAssertTrue(candidates.allSatisfy { $0.sourceProvider == .unknown("webdav") })
+        XCTAssertEqual(candidates[0].sourceRef, DownloadSourceRef(kind: .unknown("webdav"), path: "/nas/Show.S01E01.mkv"))
+        XCTAssertNil(candidates[0].sourceUrl)
+
+        let context = SourcePickerContext(
+            mediaType: .series,
+            imdbId: "tt11280740",
+            title: "Severance",
+            year: "2022",
+            posterUrl: nil,
+            episodes: [
+                BatchEpisodeSelection(season: 1, episode: 1, episodeTitle: "Pilot", requestItemId: 501),
+                BatchEpisodeSelection(season: 1, episode: 2, episodeTitle: "Half Loop", requestItemId: 502),
+            ],
+            requestId: 88,
+            expectedVersion: 3
+        )
+
+        let mapRequests = ExternalFulfillmentUtils.buildEpisodeMapRequests(context: context, candidates: candidates)
+        XCTAssertEqual(mapRequests.count, 1)
+        XCTAssertEqual(mapRequests[0].files.count, 4)
+
+        let mappedResponse = MapEpisodesResponse(
+            mediaType: .series,
+            imdbId: "tt11280740",
+            seasonHint: 1,
+            episodeOffset: 0,
+            items: [
+                MappedEpisodeItemDTO(
+                    id: candidates[0].id,
+                    filename: "Show.S01E01.mkv",
+                    sizeBytes: 2_400_000_000,
+                    extension: ".mkv",
+                    role: .video,
+                    season: 1,
+                    episode: 1,
+                    rawParsedEpisode: 1,
+                    subtitleLanguage: nil,
+                    requestItemId: 501,
+                    confidence: .high,
+                    inLibrary: false,
+                    alreadyDownloaded: false,
+                    skipReason: nil,
+                    action: .download
+                ),
+                MappedEpisodeItemDTO(
+                    id: candidates[1].id,
+                    filename: "Show.S01E01.en.srt",
+                    sizeBytes: 42_000,
+                    extension: ".srt",
+                    role: .subtitle,
+                    season: 1,
+                    episode: 1,
+                    rawParsedEpisode: 1,
+                    subtitleLanguage: "en",
+                    requestItemId: nil,
+                    confidence: .high,
+                    inLibrary: false,
+                    alreadyDownloaded: false,
+                    skipReason: nil,
+                    action: .download
+                ),
+                MappedEpisodeItemDTO(
+                    id: candidates[2].id,
+                    filename: "Show.S01E02.zh-cn.ass",
+                    sizeBytes: 51_000,
+                    extension: ".ass",
+                    role: .subtitle,
+                    season: 1,
+                    episode: 2,
+                    rawParsedEpisode: 2,
+                    subtitleLanguage: "zh-cn",
+                    requestItemId: nil,
+                    confidence: .high,
+                    inLibrary: false,
+                    alreadyDownloaded: false,
+                    skipReason: nil,
+                    action: .download
+                ),
+                MappedEpisodeItemDTO(
+                    id: candidates[3].id,
+                    filename: "Extras.nfo",
+                    sizeBytes: 512,
+                    extension: ".nfo",
+                    role: .uncategorized,
+                    season: nil,
+                    episode: nil,
+                    rawParsedEpisode: nil,
+                    subtitleLanguage: nil,
+                    requestItemId: nil,
+                    confidence: .none,
+                    inLibrary: false,
+                    alreadyDownloaded: false,
+                    skipReason: nil,
+                    action: .download
+                ),
+            ]
+        )
+
+        let editableRows = ExternalFulfillmentUtils.mergeMappedEpisodeRows(
+            candidates: candidates,
+            responses: [mappedResponse]
+        )
+        let plan = ExternalFulfillmentUtils.partitionExternalMapperSubmission(
+            rows: editableRows,
+            context: context,
+            options: ExternalMapperSubmissionOptions(
+                destinationDir: "/media/tv",
+                useJellyfinNaming: true,
+                smartNaming: true,
+                collisionPolicy: .error
+            )
+        )
+
+        XCTAssertTrue(plan.errors.isEmpty, "Unexpected errors: \(plan.errors)")
+        let fulfill = try XCTUnwrap(plan.fulfillPayload)
+        let dlDisposition = try XCTUnwrap(fulfill.dispositions.first(where: { $0.requestItemId == 501 }))
+        XCTAssertEqual(dlDisposition.stream?.sourceProvider, .unknown("webdav"))
+        XCTAssertEqual(dlDisposition.stream?.sourceRef, DownloadSourceRef(kind: .unknown("webdav"), path: "/nas/Show.S01E01.mkv"))
+        XCTAssertNil(dlDisposition.stream?.url)
+        XCTAssertEqual(
+            dlDisposition.externalSubtitles?.first?.sourceRef,
+            DownloadSourceRef(kind: .unknown("webdav"), path: "/nas/Show.S01E01.en.srt")
+        )
+
+        XCTAssertEqual(plan.directDownloads.count, 1)
+        XCTAssertEqual(plan.directDownloads[0].sourceProvider, .unknown("webdav"))
+        XCTAssertEqual(
+            plan.directDownloads[0].sourceRef,
+            DownloadSourceRef(kind: .unknown("webdav"), path: "/nas/Extras.nfo")
+        )
+        XCTAssertNil(plan.directDownloads[0].sourceUrl)
+
+        let standalone = try XCTUnwrap(plan.standaloneSubtitlesRequest)
+        XCTAssertEqual(standalone.items.count, 1)
+        XCTAssertEqual(
+            standalone.items[0].sourceRef,
+            DownloadSourceRef(kind: .unknown("webdav"), path: "/nas/Show.S01E02.zh-cn.ass")
+        )
+        XCTAssertNil(standalone.items[0].sourceUrl)
+    }
+
+    func testMetadataDrivenBadgesRetryStrategyAndDownloadsFilterOptions() {
+        let customFreshUrlProvider = FulfillmentProviderDTO(
+            id: "signed_cdn",
+            displayName: "Signed CDN",
+            shortLabel: "Signed CDN",
+            description: "Expiring links",
+            icon: "link",
+            accentToken: "amber",
+            showBadge: true,
+            order: 40,
+            enabled: true,
+            configured: true,
+            uiKind: .urlPaste,
+            retryStrategy: .freshUrlRequired,
+            supportsTest: false
+        )
+        let hiddenBadgeProvider = FulfillmentProviderDTO(
+            id: "aiostreams",
+            displayName: "AIOStreams",
+            shortLabel: "AIOStreams",
+            description: "Streams",
+            icon: "sparkles",
+            accentToken: "cyan",
+            showBadge: false,
+            order: 10,
+            enabled: true,
+            configured: true,
+            uiKind: .streamSearch,
+            retryStrategy: .autoRefetchStream,
+            supportsTest: true
+        )
+        let webdavProvider = FulfillmentProviderDTO(
+            id: "webdav",
+            displayName: "WebDAV NAS",
+            shortLabel: "WebDAV",
+            description: "LAN WebDAV",
+            icon: "folder",
+            accentToken: "indigo",
+            showBadge: true,
+            order: 25,
+            enabled: true,
+            configured: true,
+            uiKind: .remoteBrowser,
+            retryStrategy: .autoResolveRef,
+            supportsTest: true
+        )
+
+        let providerMap = Dictionary(
+            uniqueKeysWithValues: [hiddenBadgeProvider, webdavProvider, customFreshUrlProvider].map { ($0.id, $0) }
+        )
+
+        // Respects showBadge == false
+        XCTAssertNil(ExternalFulfillmentUtils.providerBadgeInfo(for: .aiostreams, providerMap: providerMap))
+        // Uses metadata label/icon/accent for custom provider
+        let webdavBadge = ExternalFulfillmentUtils.providerBadgeInfo(for: .unknown("webdav"), providerMap: providerMap)
+        XCTAssertEqual(webdavBadge?.label, "WebDAV")
+        XCTAssertEqual(webdavBadge?.sfSymbolName, "folder.fill")
+        XCTAssertEqual(webdavBadge?.accentToken, "indigo")
+        // Unknown provider not in map falls back gracefully
+        let unknownBadge = ExternalFulfillmentUtils.providerBadgeInfo(for: .unknown("s3_archive"), providerMap: providerMap)
+        XCTAssertEqual(unknownBadge?.label, "S3 Archive")
+        XCTAssertEqual(unknownBadge?.sfSymbolName, "globe")
+
+        let signedDownload = DownloadDTO(
+            id: 1,
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .movie,
+            imdbId: "tt15239678",
+            title: "Dune",
+            seasonKey: -1,
+            episodeKey: -1,
+            status: .failed,
+            aria2Gid: nil,
+            sourceUrlRedacted: nil,
+            sourceFingerprint: nil,
+            destinationRoot: "/media/movies",
+            destinationPath: "/media/movies/Dune.mp4",
+            stagingDir: "/media/movies/.incomplete",
+            collisionPolicy: .error,
+            jellyfinNaming: true,
+            expectedBytes: nil,
+            downloadedBytes: 0,
+            totalBytes: 0,
+            speedBytes: 0,
+            etaSeconds: nil,
+            errorMessage: "Expired",
+            createdBy: 1,
+            createdAt: 1,
+            updatedAt: 1,
+            completedAt: nil,
+            sourceProvider: .unknown("signed_cdn")
+        )
+        let webdavDownload = DownloadDTO(
+            id: 2,
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .movie,
+            imdbId: "tt0133093",
+            title: "The Matrix",
+            seasonKey: -1,
+            episodeKey: -1,
+            status: .downloading,
+            aria2Gid: "gid-2",
+            sourceUrlRedacted: nil,
+            sourceFingerprint: nil,
+            destinationRoot: "/media/movies",
+            destinationPath: "/media/movies/Matrix.mkv",
+            stagingDir: "/media/movies/.incomplete",
+            collisionPolicy: .error,
+            jellyfinNaming: true,
+            expectedBytes: nil,
+            downloadedBytes: 0,
+            totalBytes: 0,
+            speedBytes: 0,
+            etaSeconds: nil,
+            errorMessage: nil,
+            createdBy: 1,
+            createdAt: 2,
+            updatedAt: 2,
+            completedAt: nil,
+            sourceProvider: .unknown("webdav")
+        )
+        let legacyUnknownActive = DownloadDTO(
+            id: 3,
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .movie,
+            imdbId: "tt2543164",
+            title: "Arrival",
+            seasonKey: -1,
+            episodeKey: -1,
+            status: .downloading,
+            aria2Gid: "gid-3",
+            sourceUrlRedacted: nil,
+            sourceFingerprint: nil,
+            destinationRoot: "/media/movies",
+            destinationPath: "/media/movies/Arrival.mkv",
+            stagingDir: "/media/movies/.incomplete",
+            collisionPolicy: .error,
+            jellyfinNaming: true,
+            expectedBytes: nil,
+            downloadedBytes: 0,
+            totalBytes: 0,
+            speedBytes: 0,
+            etaSeconds: nil,
+            errorMessage: nil,
+            createdBy: 1,
+            createdAt: 3,
+            updatedAt: 3,
+            completedAt: nil,
+            sourceProvider: .unknown("ftp_mirror")
+        )
+
+        // Retry strategy & button label driven by provider metadata
+        XCTAssertTrue(ExternalFulfillmentUtils.requiresFreshURLRetry(signedDownload, providerMap: providerMap))
+        XCTAssertEqual(ExternalFulfillmentUtils.retryButtonLabel(for: signedDownload, providerMap: providerMap), "Retry URL")
+        XCTAssertEqual(
+            ExternalFulfillmentUtils.retryFeedbackMessage(for: signedDownload, providerMap: providerMap),
+            "Re-queued Dune with fresh URL."
+        )
+
+        XCTAssertFalse(ExternalFulfillmentUtils.requiresFreshURLRetry(webdavDownload, providerMap: providerMap))
+        XCTAssertEqual(ExternalFulfillmentUtils.retryButtonLabel(for: webdavDownload, providerMap: providerMap), "Retry")
+        XCTAssertEqual(
+            ExternalFulfillmentUtils.retryFeedbackMessage(for: webdavDownload, providerMap: providerMap),
+            "Re-queued The Matrix via WebDAV."
+        )
+
+        // Filter options preserve provider order and append unknown active providers
+        let options = ExternalFulfillmentUtils.buildDownloadsProviderFilterOptions(
+            providers: [customFreshUrlProvider, webdavProvider, hiddenBadgeProvider],
+            activeDownloads: [webdavDownload, legacyUnknownActive]
+        )
+        XCTAssertEqual(options.map(\.id), ["aiostreams", "webdav", "signed_cdn", "ftp_mirror"])
+        XCTAssertEqual(options.map(\.activeCount), [0, 1, 0, 1])
+        XCTAssertEqual(options.last?.label, "Ftp Mirror")
     }
 }

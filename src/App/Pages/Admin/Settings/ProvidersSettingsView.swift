@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension FulfillmentProviderDTO {
-    var accentColor: Color {
+    static func color(forAccentToken accentToken: String) -> Color {
         switch accentToken.lowercased() {
         case "cyan": .cyan
         case "teal": Color.watchAccent
@@ -10,6 +10,10 @@ extension FulfillmentProviderDTO {
         case "green": .green
         default: Color.watchAccent
         }
+    }
+
+    var accentColor: Color {
+        Self.color(forAccentToken: accentToken)
     }
 
     var statusTint: Color {

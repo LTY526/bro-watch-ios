@@ -11,7 +11,15 @@ struct DownloadsView: View {
     @State private var directURLRetryTarget: DownloadDTO?
 
     private var currentDownloads: [DownloadDTO] {
-        segment == .active ? store.activeDownloads : store.historyDownloads
+        segment == .active ? store.filteredActiveDownloads : store.historyDownloads
+    }
+
+    private var selectedProviderFilterLabel: String? {
+        guard let selectedID = store.selectedProviderFilter else { return nil }
+        if let option = store.activeProviderFilterOptions.first(where: { $0.id == selectedID }) {
+            return option.label
+        }
+        return ExternalFulfillmentUtils.formatFallbackProviderLabel(selectedID)
     }
 
     var body: some View {
@@ -20,13 +28,15 @@ struct DownloadsView: View {
                 headerStatusRow
 
                 Picker("Downloads View", selection: $segment) {
-                    Text("Active (\(store.activeDownloads.count))")
+                    Text("Active (\(store.filteredActiveDownloads.count))")
                         .tag(DownloadsSegment.active)
                     Text("History (\(store.historyTotal))")
                         .tag(DownloadsSegment.history)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("downloads.segmentPicker")
+
+                providerFilterSection
 
                 if let feedback = store.feedbackMessage {
                     InlineStatusBanner(
@@ -138,6 +148,7 @@ struct DownloadsView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("downloads.root")
         .task {
+            await store.loadProvidersIfNeeded()
             await store.loadInitialActiveIfNeeded()
             await store.loadInitialHistoryIfNeeded()
         }
@@ -150,7 +161,14 @@ struct DownloadsView: View {
             }
         }
         .sheet(item: $directURLRetryTarget) { target in
-            DirectURLRetrySheet(download: target, store: store) {
+            DirectURLRetrySheet(
+                download: target,
+                providerLabel: ExternalFulfillmentUtils.providerBadgeLabel(
+                    for: target.sourceProvider,
+                    providerMap: store.providerMap
+                ) ?? "Direct URL",
+                store: store
+            ) {
                 segment = .active
             }
         }
@@ -164,6 +182,47 @@ struct DownloadsView: View {
     }
 
     // MARK: - Subviews
+
+    @ViewBuilder
+    private var providerFilterSection: some View {
+        if segment == .history && store.isLegacyFallbackMode {
+            InlineStatusBanner(
+                message: "Filtering download history by provider requires bro-watch v0.5.0 or newer.",
+                style: .info
+            )
+            .accessibilityIdentifier("downloads.historyLegacyFilterNote")
+        } else if !store.activeProviderFilterOptions.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    EditorialFilterChip(
+                        title: "All",
+                        count: segment == .active ? store.activeDownloads.count : nil,
+                        isSelected: store.selectedProviderFilter == nil
+                    ) {
+                        AppHaptics.selection()
+                        Task { await store.setProviderFilter(nil) }
+                    }
+                    .accessibilityIdentifier("downloads.providerFilter.all")
+
+                    ForEach(store.activeProviderFilterOptions) { option in
+                        EditorialFilterChip(
+                            title: option.label,
+                            systemImage: option.sfSymbolName,
+                            count: segment == .active ? option.activeCount : nil,
+                            isSelected: store.selectedProviderFilter == option.id
+                        ) {
+                            AppHaptics.selection()
+                            Task { await store.setProviderFilter(option.id) }
+                        }
+                        .accessibilityIdentifier("downloads.providerFilter.\(option.id)")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("downloads.providerFilterBar")
+        }
+    }
 
     private var headerStatusRow: some View {
         HStack {
@@ -230,13 +289,16 @@ struct DownloadsView: View {
                             }
                         }
 
-                        if ExternalFulfillmentUtils.providerBadgeLabel(for: dl.sourceProvider) != nil
-                            || ExternalFulfillmentUtils.isUncategorizedDownload(dl) {
+                        let providerBadge = ExternalFulfillmentUtils.providerBadgeInfo(
+                            for: dl.sourceProvider,
+                            providerMap: store.providerMap
+                        )
+                        if providerBadge != nil || ExternalFulfillmentUtils.isUncategorizedDownload(dl) {
                             FlowChipsLayout(spacing: 5) {
-                                if let providerLabel = ExternalFulfillmentUtils.providerBadgeLabel(for: dl.sourceProvider) {
+                                if let providerBadge {
                                     StatusPillBadge(
-                                        providerLabel.uppercased(),
-                                        tint: dl.sourceProvider == .openlist ? .teal : .indigo
+                                        providerBadge.label.uppercased(),
+                                        tint: FulfillmentProviderDTO.color(forAccentToken: providerBadge.accentToken)
                                     )
                                     .accessibilityIdentifier("downloads.providerBadge.\(dl.id)")
                                 }
@@ -343,9 +405,13 @@ struct DownloadsView: View {
             }
 
             if dl.status == .failed || dl.status == .cancelled {
+                let needsFreshURL = ExternalFulfillmentUtils.requiresFreshURLRetry(
+                    dl,
+                    providerMap: store.providerMap
+                )
                 Button {
                     AppHaptics.selection()
-                    if ExternalFulfillmentUtils.isDirectURLDownload(dl) {
+                    if needsFreshURL {
                         directURLRetryTarget = dl
                     } else {
                         Task {
@@ -360,7 +426,7 @@ struct DownloadsView: View {
                     }
                 } label: {
                     Label(
-                        ExternalFulfillmentUtils.isDirectURLDownload(dl) ? "Retry URL" : "Retry",
+                        ExternalFulfillmentUtils.retryButtonLabel(for: dl, providerMap: store.providerMap),
                         systemImage: "arrow.clockwise"
                     )
                 }
@@ -418,13 +484,37 @@ struct DownloadsView: View {
     }
 
     private var emptyStateCard: some View {
-        EditorialEmptyStateCard(
-            systemImage: segment == .active ? "arrow.down.circle" : "clock.arrow.circlepath",
-            title: segment == .active ? "No Active Downloads" : "No Download History",
-            subtitle: segment == .active
-                ? "Queue a title from Discover or fulfill a pending request to monitor live aria2 transfers here."
-                : "Completed, failed, and cancelled transfers will appear here."
-        )
+        let isFiltered = store.selectedProviderFilter != nil
+            && (segment == .active || !store.isLegacyFallbackMode)
+        return VStack(spacing: 10) {
+            EditorialEmptyStateCard(
+                systemImage: segment == .active ? "arrow.down.circle" : "clock.arrow.circlepath",
+                title: isFiltered
+                    ? "No Matching Downloads"
+                    : (segment == .active ? "No Active Downloads" : "No Download History"),
+                subtitle: {
+                    if isFiltered, let label = selectedProviderFilterLabel {
+                        return segment == .active
+                            ? "No active transfers for \(label)."
+                            : "No download history entries for \(label)."
+                    }
+                    return segment == .active
+                        ? "Queue a title from Discover or fulfill a pending request to monitor live aria2 transfers here."
+                        : "Completed, failed, and cancelled transfers will appear here."
+                }()
+            )
+
+            if isFiltered {
+                Button("Show All Providers") {
+                    AppHaptics.selection()
+                    Task { await store.setProviderFilter(nil) }
+                }
+                .buttonStyle(.registryOutline)
+                .controlSize(.small)
+                .accessibilityIdentifier("downloads.clearProviderFilterButton")
+            }
+        }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("downloads.emptyState")
     }
 
@@ -443,6 +533,7 @@ private struct DirectURLRetrySheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let download: DownloadDTO
+    let providerLabel: String
     let store: DownloadsStore
     let onRetried: () -> Void
 
@@ -458,7 +549,7 @@ private struct DirectURLRetrySheet: View {
                 VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
                     EditorialCardContainer(
                         title: "Download #\(download.id)",
-                        trailing: "Direct URL"
+                        trailing: providerLabel
                     ) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(download.title)
