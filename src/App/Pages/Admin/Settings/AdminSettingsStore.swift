@@ -6,8 +6,13 @@ import SwiftUI
 @Observable
 final class AdminSettingsStore {
     private(set) var settings: PublicSettings?
+    private(set) var providers: [FulfillmentProviderDTO] = []
+    private(set) var globalLimits: ProviderGlobalLimitsDTO?
+    private(set) var isLegacyFallbackMode: Bool = false
     private(set) var isLoading: Bool = false
+    private(set) var isLoadingProviders: Bool = false
     private(set) var loadError: String?
+    private(set) var providersLoadError: String?
 
     func load(apiClient: BroWatchAPIClient, server: ServerProfile, token: String) async {
         isLoading = true
@@ -19,9 +24,51 @@ final class AdminSettingsStore {
                 serverID: server.id
             )
             settings = response.settings
+            globalLimits = ProviderGlobalLimitsDTO(from: response.settings)
             loadError = nil
         } catch {
             loadError = error.localizedDescription
+        }
+        await loadProviders(apiClient: apiClient, server: server, token: token)
+    }
+
+    func loadProviders(apiClient: BroWatchAPIClient, server: ServerProfile, token: String) async {
+        isLoadingProviders = true
+        defer { isLoadingProviders = false }
+        do {
+            let response = try await apiClient.fetchProviders(
+                baseURL: server.baseURL,
+                token: token,
+                serverID: server.id
+            )
+            providers = Self.sortedProviders(response.providers)
+            if let limits = response.globalLimits {
+                globalLimits = limits
+            } else if let settings {
+                globalLimits = ProviderGlobalLimitsDTO(from: settings)
+            }
+            isLegacyFallbackMode = false
+            providersLoadError = nil
+        } catch let apiError as APIError where apiError.httpStatusCode == 404 {
+            isLegacyFallbackMode = true
+            providersLoadError = nil
+            if settings == nil,
+               let refreshed = try? await apiClient.fetchSettings(
+                   baseURL: server.baseURL,
+                   token: token,
+                   serverID: server.id
+               ) {
+                settings = refreshed.settings
+            }
+            if let settings {
+                providers = FulfillmentProviderFallback.synthesize(from: settings)
+                globalLimits = ProviderGlobalLimitsDTO(from: settings)
+            } else {
+                providers = []
+            }
+        } catch {
+            isLegacyFallbackMode = false
+            providersLoadError = error.localizedDescription
         }
     }
 
@@ -39,8 +86,84 @@ final class AdminSettingsStore {
             payload: payload
         )
         settings = response.settings
+        globalLimits = ProviderGlobalLimitsDTO(from: response.settings)
         loadError = nil
+        if isLegacyFallbackMode {
+            providers = FulfillmentProviderFallback.synthesize(from: response.settings)
+        }
         return response.settings
+    }
+
+    @discardableResult
+    func saveProvider(
+        apiClient: BroWatchAPIClient,
+        server: ServerProfile,
+        token: String,
+        id: String,
+        payload: UpdateProviderPayload
+    ) async throws -> FulfillmentProviderDTO {
+        let response = try await apiClient.updateProvider(
+            baseURL: server.baseURL,
+            token: token,
+            serverID: server.id,
+            id: id,
+            payload: payload
+        )
+        upsertProvider(response.provider)
+        providersLoadError = nil
+        // Keep legacy PublicSettings synchronized in memory when a built-in provider updates.
+        if let refreshed = try? await apiClient.fetchSettings(
+            baseURL: server.baseURL,
+            token: token,
+            serverID: server.id
+        ) {
+            settings = refreshed.settings
+            globalLimits = ProviderGlobalLimitsDTO(from: refreshed.settings)
+        }
+        return response.provider
+    }
+
+    @discardableResult
+    func saveLegacyProviderFallback(
+        apiClient: BroWatchAPIClient,
+        server: ServerProfile,
+        token: String,
+        id: String,
+        settingsPayload: UpdateSettingsPayload
+    ) async throws -> FulfillmentProviderDTO {
+        let updatedSettings = try await save(
+            apiClient: apiClient,
+            server: server,
+            token: token,
+            payload: settingsPayload
+        )
+        let synthesized = FulfillmentProviderFallback.synthesize(from: updatedSettings)
+        providers = synthesized
+        isLegacyFallbackMode = true
+        if let match = synthesized.first(where: { $0.id == id }) {
+            return match
+        }
+        throw APIError.decoding("Updated provider \(id) not found in fallback synthesis.")
+    }
+
+    func provider(withID id: String) -> FulfillmentProviderDTO? {
+        providers.first(where: { $0.id == id })
+    }
+
+    private func upsertProvider(_ updated: FulfillmentProviderDTO) {
+        if let idx = providers.firstIndex(where: { $0.id == updated.id }) {
+            providers[idx] = updated
+        } else {
+            providers.append(updated)
+        }
+        providers = Self.sortedProviders(providers)
+    }
+
+    private static func sortedProviders(_ list: [FulfillmentProviderDTO]) -> [FulfillmentProviderDTO] {
+        list.sorted { lhs, rhs in
+            if lhs.order != rhs.order { return lhs.order < rhs.order }
+            return lhs.id.localizedCaseInsensitiveCompare(rhs.id) == .orderedAscending
+        }
     }
 }
 
@@ -72,19 +195,30 @@ struct ServerSettingsView: View {
                     ) {
                         VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
                             NavigationLink {
-                                StreamAddonSettingsView(server: server, store: store)
+                                ProvidersSettingsView(server: server, store: store)
                             } label: {
+                                let totalCount = store.providers.count
+                                let enabledCount = store.providers.filter(\.enabled).count
+                                let activeNames = store.providers
+                                    .filter { $0.enabled && $0.configured }
+                                    .map(\.shortLabel)
+                                let subtitle: String = if !activeNames.isEmpty {
+                                    activeNames.joined(separator: " · ")
+                                } else if totalCount > 0 {
+                                    "No active providers configured"
+                                } else {
+                                    "Manage stream, cloud drive, and direct sources"
+                                }
+                                let badge: String? = totalCount > 0 ? "\(enabledCount) of \(totalCount) enabled" : nil
                                 settingsRow(
-                                    title: "Stream Addon",
-                                    subtitle: settings.hasAIOStreamsUrl
-                                        ? (settings.aiostreamsHostHint ?? "Configured (write-only)")
-                                        : "Not configured",
-                                    icon: "sparkles.tv",
-                                    badge: settings.hasAIOStreamsUrl ? "Configured" : nil
+                                    title: "Fulfillment Providers",
+                                    subtitle: subtitle,
+                                    icon: "square.stack.3d.up.fill",
+                                    badge: badge
                                 )
                             }
                             .buttonStyle(.plain)
-                            .accessibilityIdentifier("admin.settings.streamAddonLink")
+                            .accessibilityIdentifier("admin.settings.providersLink")
 
                             NavigationLink {
                                 JellyfinSettingsView(server: server, store: store)
@@ -161,22 +295,6 @@ struct ServerSettingsView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("admin.settings.subtitlesLink")
-
-                            NavigationLink {
-                                OpenListSettingsView(server: server, store: store)
-                            } label: {
-                                let modeLabel = settings.openlistDownloadMode.displayName
-                                settingsRow(
-                                    title: "OpenList Cloud Drive",
-                                    subtitle: settings.openlistEnabled
-                                        ? "\(settings.openlistUrl ?? "URL not set") · \(modeLabel)"
-                                        : "Disabled · \(modeLabel)",
-                                    icon: "externaldrive.connected.to.line.below",
-                                    badge: settings.openlistEnabled ? modeLabel : "Off"
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("admin.settings.openlistLink")
                         }
                     }
                 }

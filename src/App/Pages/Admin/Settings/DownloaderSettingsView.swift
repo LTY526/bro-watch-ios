@@ -50,8 +50,8 @@ struct DownloaderSettingsView: View {
                 }
 
                 EditorialCardContainer(
-                    title: "Concurrency & Connections",
-                    footer: "Controls aria2 active download slots and per-file connection splitting (1–16)."
+                    title: "Global Concurrency & Connections",
+                    footer: "Hard global ceiling across all fulfillment providers (1–16). Per-provider caps can narrow this further."
                 ) {
                     VStack(spacing: 12) {
                         concurrencyRow(
@@ -75,8 +75,8 @@ struct DownloaderSettingsView: View {
                 }
 
                 EditorialCardContainer(
-                    title: "Speed Limits",
-                    footer: "Enter 0 for unlimited speed."
+                    title: "Global Speed Limits",
+                    footer: "Global ceiling applied to aria2 across all providers. Enter 0 for unlimited speed."
                 ) {
                     VStack(spacing: 12) {
                         speedRow(
@@ -114,6 +114,8 @@ struct DownloaderSettingsView: View {
                         .editorialInsetSubCard()
                         .accessibilityIdentifier("admin.settings.downloader.namingToggle")
                 }
+
+                perProviderOverridesCard
             }
             .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
             .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
@@ -160,6 +162,106 @@ struct DownloaderSettingsView: View {
         .onAppear {
             hydrateIfNeeded()
         }
+        .task {
+            if store.providers.isEmpty, let token = session.activeToken {
+                await store.loadProviders(apiClient: session.apiClient, server: server, token: token)
+            }
+        }
+    }
+
+    private var perProviderOverridesCard: some View {
+        let overridden = store.providers.filter { $0.downloadLimits.hasCustomOverrides }
+
+        return EditorialCardContainer(
+            title: "Per-Provider Overrides",
+            trailing: overridden.isEmpty ? "None" : "\(overridden.count) Active",
+            footer: "Edit individual provider limits inside Fulfillment Providers. Global totals above always act as the hard ceiling."
+        ) {
+            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                if store.isLegacyFallbackMode {
+                    Text("Per-provider download limit overrides require bro-watch v0.5.0 or newer.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .editorialInsetSubCard()
+                } else if overridden.isEmpty {
+                    NavigationLink {
+                        ProvidersSettingsView(server: server, store: store)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "square.stack.3d.up.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.watchAccent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("All providers inherit global limits")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Text("Open Fulfillment Providers to add per-provider caps.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 6)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(12)
+                        .editorialInsetSubCard()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("admin.settings.downloader.manageProvidersLink")
+                } else {
+                    ForEach(overridden) { provider in
+                        NavigationLink {
+                            ProviderDetailSettingsView(
+                                server: server,
+                                store: store,
+                                providerID: provider.id
+                            )
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: provider.sfSymbolName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(provider.accentColor)
+                                    .frame(width: 30, height: 30)
+                                    .background(
+                                        provider.accentColor.opacity(0.14),
+                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    )
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(provider.displayName)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                        if !provider.enabled {
+                                            StatusPillBadge("Disabled", tint: .secondary)
+                                        }
+                                    }
+                                    Text(provider.downloadLimits.summaryText)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+
+                                Spacer(minLength: 8)
+
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(12)
+                            .editorialInsetSubCard()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("admin.settings.downloader.override.\(provider.id)")
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("admin.settings.downloader.providerOverridesCard")
     }
 
     private func concurrencyRow(
