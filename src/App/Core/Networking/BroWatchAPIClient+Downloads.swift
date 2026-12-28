@@ -167,6 +167,7 @@ extension BroWatchAPIClient {
         token: String,
         serverID: UUID,
         status: String? = nil,
+        sourceProvider: String? = nil,
         page: Int? = nil,
         pageSize: Int? = nil,
         limit: Int? = nil
@@ -174,6 +175,12 @@ extension BroWatchAPIClient {
         var queryItems: [URLQueryItem] = []
         if let status, !status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             queryItems.append(URLQueryItem(name: "status", value: status))
+        }
+        if let sourceProvider {
+            let trimmedProvider = sourceProvider.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedProvider.isEmpty {
+                queryItems.append(URLQueryItem(name: "sourceProvider", value: trimmedProvider))
+            }
         }
         if let page {
             queryItems.append(URLQueryItem(name: "page", value: String(max(1, page))))
@@ -445,9 +452,27 @@ extension BroWatchAPIClient {
         serverID: UUID,
         payload: OpenListListPayload
     ) async throws -> OpenListListResponse {
-        try await request(
+        try await listProviderDirectory(
             baseURL: baseURL,
-            path: "/api/openlist/list",
+            token: token,
+            serverID: serverID,
+            endpoint: "/api/openlist/list",
+            payload: payload
+        )
+    }
+
+    func listProviderDirectory(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        endpoint: String,
+        payload: OpenListListPayload
+    ) async throws -> OpenListListResponse {
+        let trimmed = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedPath = trimmed.isEmpty ? "/api/openlist/list" : (trimmed.hasPrefix("/") ? trimmed : "/\(trimmed)")
+        return try await request(
+            baseURL: baseURL,
+            path: resolvedPath,
             method: "POST",
             body: payload,
             token: token,

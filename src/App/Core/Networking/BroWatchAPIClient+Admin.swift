@@ -127,6 +127,66 @@ extension BroWatchAPIClient {
         )
     }
 
+    // MARK: - Fulfillment Providers (Dynamic Registry)
+
+    func fetchProviders(
+        baseURL: String,
+        token: String,
+        serverID: UUID
+    ) async throws -> ProvidersListResponse {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/providers",
+            method: "GET",
+            token: token,
+            serverID: serverID,
+            requiresAuth: true
+        )
+    }
+
+    func updateProvider(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: String,
+        payload: UpdateProviderPayload
+    ) async throws -> ProviderResponse {
+        let encodedID = Self.encodeProviderPathSegment(id)
+        return try await request(
+            baseURL: baseURL,
+            path: "/api/providers/\(encodedID)",
+            method: "PUT",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            isPathPercentEncoded: true
+        )
+    }
+
+    func testProvider(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        id: String,
+        config: [String: ProviderConfigValue]? = nil,
+        clearSecrets: [String]? = nil
+    ) async throws -> ProviderTestResultDTO {
+        let encodedID = Self.encodeProviderPathSegment(id)
+        let payload = TestProviderPayload(config: config, clearSecrets: clearSecrets)
+        return try await request(
+            baseURL: baseURL,
+            path: "/api/providers/\(encodedID)/test",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 30,
+            isPathPercentEncoded: true
+        )
+    }
+
     // MARK: - Settings & Connection Tests
 
     func fetchSettings(
@@ -354,5 +414,11 @@ extension BroWatchAPIClient {
             serverID: serverID,
             requiresAuth: true
         )
+    }
+
+    private static func encodeProviderPathSegment(_ raw: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/?&=#%")
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
     }
 }

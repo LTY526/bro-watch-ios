@@ -191,8 +191,34 @@ enum DownloadFileRole: Equatable, Hashable, Sendable, Codable {
     }
 }
 
-enum DownloadSourceRefKind: String, Codable, Equatable, Hashable, Sendable {
+enum DownloadSourceRefKind: Equatable, Hashable, Sendable, Codable {
     case openlist
+    case unknown(String)
+
+    init(rawValue: String) {
+        switch rawValue.lowercased() {
+        case "openlist": self = .openlist
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .openlist: "openlist"
+        case .unknown(let value): value
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 struct DownloadSourceRef: Codable, Equatable, Hashable, Sendable {

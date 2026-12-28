@@ -26,6 +26,9 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         var users: [UserDTO] = []
         var nextUserID: Int = 10
         var settings: PublicSettings = MockState.defaultSettings
+        var aiostreamsEnabled: Bool = true
+        var directUrlEnabled: Bool = true
+        var providerLimits: [String: ProviderDownloadLimitsDTO] = [:]
         var outboxJobs: [OutboxJobDTO] = []
         var subtitleRemainingQuota: Int = 20
         var extraSavedSubtitlesByTarget: [String: [ExistingSidecarSubtitleDTO]] = [:]
@@ -171,6 +174,9 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             users: Self.initialUsers(),
             nextUserID: 10,
             settings: settings,
+            aiostreamsEnabled: true,
+            directUrlEnabled: true,
+            providerLimits: [:],
             outboxJobs: Self.initialOutboxJobs(),
             subtitleRemainingQuota: 20,
             extraSavedSubtitlesByTarget: [:],
@@ -1061,6 +1067,48 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             state.users.removeAll { $0.id == id }
             return json(url: url, status: 200, body: #"{"ok":true}"#)
 
+        case ("GET", "/api/providers"):
+            if scenario.contains("legacy-v040") {
+                return json(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: ProvidersListResponse(
+                    providers: Self.buildMockProviders(),
+                    globalLimits: ProviderGlobalLimitsDTO(from: state.settings)
+                )
+            )
+
+        case ("PUT", let path) where path.hasPrefix("/api/providers/") && !path.hasSuffix("/test") && !path.hasSuffix("/list"):
+            if scenario.contains("legacy-v040") {
+                return json(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+            let providerId = path.replacingOccurrences(of: "/api/providers/", with: "")
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            return Self.handleMockProviderUpdate(url: url, providerId: providerId, body: obj)
+
+        case ("POST", let path) where path.hasPrefix("/api/providers/") && path.hasSuffix("/test"):
+            if scenario.contains("legacy-v040") {
+                return json(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+            let providerId = path
+                .replacingOccurrences(of: "/api/providers/", with: "")
+                .replacingOccurrences(of: "/test", with: "")
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            return Self.handleMockProviderTest(url: url, providerId: providerId, body: obj)
+
+        case ("POST", let path) where path.hasPrefix("/api/providers/") && path.hasSuffix("/list"):
+            if scenario.contains("legacy-v040") {
+                return json(url: url, status: 404, body: #"{"error":"Not found"}"#)
+            }
+            let providerId = path
+                .replacingOccurrences(of: "/api/providers/", with: "")
+                .replacingOccurrences(of: "/list", with: "")
+            return Self.handleMockProviderList(url: url, providerId: providerId, request: request)
+
         case ("GET", "/api/settings"):
             return encodeJSON(url: url, status: 200, value: SettingsResponse(settings: state.settings))
 
@@ -1068,6 +1116,29 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let bodyData = Data(readBody(from: request).utf8)
             if let obj = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
                 let s = state.settings
+                let nextHasAIOStreams: Bool = if (obj["clearAIOStreamsUrl"] as? Bool) == true {
+                    false
+                } else if let manifest = obj["aiostreamsManifestUrl"] as? String,
+                          !manifest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    true
+                } else {
+                    s.hasAIOStreamsUrl
+                }
+                let nextAIOStreamsHint: String? = if (obj["clearAIOStreamsUrl"] as? Bool) == true {
+                    nil
+                } else if let manifest = obj["aiostreamsManifestUrl"] as? String,
+                          !manifest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          let parsedHost = URLComponents(string: manifest.trimmingCharacters(in: .whitespacesAndNewlines))?.host {
+                    parsedHost
+                } else {
+                    s.aiostreamsHostHint
+                }
+                let nextCachedOnlyDefault = (obj["cachedOnlyDefault"] as? Bool) ?? s.cachedOnlyDefault
+                let nextMaxConcurrent = (obj["maxConcurrentDownloads"] as? Int) ?? s.maxConcurrentDownloads
+                let nextDownloadSplit = (obj["downloadSplit"] as? Int) ?? s.downloadSplit
+                let nextDownloadSpeedLimit = (obj["downloadSpeedLimit"] as? String) ?? s.downloadSpeedLimit
+                let nextPerFileSpeedLimit = (obj["downloadPerFileSpeedLimit"] as? String) ?? s.downloadPerFileSpeedLimit
+                let nextJellyfinNaming = (obj["jellyfinNamingEnabled"] as? Bool) ?? s.jellyfinNamingEnabled
                 let nextHasOSKey: Bool = if (obj["clearOpensubtitlesApiKey"] as? Bool) == true {
                     false
                 } else if let key = obj["opensubtitlesApiKey"] as? String, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1124,20 +1195,20 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                     s.openlistDownloadMode
                 }
                 state.settings = PublicSettings(
-                    hasAIOStreamsUrl: s.hasAIOStreamsUrl,
-                    aiostreamsHostHint: s.aiostreamsHostHint,
+                    hasAIOStreamsUrl: nextHasAIOStreams,
+                    aiostreamsHostHint: nextAIOStreamsHint,
                     jellyfinEnabled: s.jellyfinEnabled,
                     jellyfinUrl: s.jellyfinUrl,
                     hasJellyfinApiKey: s.hasJellyfinApiKey,
-                    jellyfinNamingEnabled: s.jellyfinNamingEnabled,
+                    jellyfinNamingEnabled: nextJellyfinNaming,
                     jellyfinExcludedLibraryIds: s.jellyfinExcludedLibraryIds,
                     jellyfinExcludedTags: s.jellyfinExcludedTags,
                     libraryRoots: s.libraryRoots,
-                    maxConcurrentDownloads: s.maxConcurrentDownloads,
-                    downloadSplit: s.downloadSplit,
-                    downloadSpeedLimit: s.downloadSpeedLimit,
-                    downloadPerFileSpeedLimit: s.downloadPerFileSpeedLimit,
-                    cachedOnlyDefault: s.cachedOnlyDefault,
+                    maxConcurrentDownloads: nextMaxConcurrent,
+                    downloadSplit: nextDownloadSplit,
+                    downloadSpeedLimit: nextDownloadSpeedLimit,
+                    downloadPerFileSpeedLimit: nextPerFileSpeedLimit,
+                    cachedOnlyDefault: nextCachedOnlyDefault,
                     creditsEnabled: s.creditsEnabled,
                     defaultDailyCredits: s.defaultDailyCredits,
                     serverTimezone: s.serverTimezone,
@@ -1720,12 +1791,15 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         case ("GET", "/api/downloads"):
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
             let statusParam = components?.queryItems?.first(where: { $0.name == "status" })?.value ?? ""
-            let filtered: [DownloadDTO]
-            if statusParam.isEmpty {
-                filtered = state.downloads
-            } else {
+            let providerParam = components?.queryItems?.first(where: { $0.name == "sourceProvider" })?.value ?? ""
+            var filtered: [DownloadDTO] = state.downloads
+            if !statusParam.isEmpty {
                 let allowed = Set(statusParam.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
-                filtered = state.downloads.filter { allowed.contains($0.status.rawValue.lowercased()) }
+                filtered = filtered.filter { allowed.contains($0.status.rawValue.lowercased()) }
+            }
+            if !providerParam.isEmpty {
+                let allowedProviders = Set(providerParam.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+                filtered = filtered.filter { allowedProviders.contains($0.sourceProvider.rawValue.lowercased()) }
             }
             return encodeJSON(
                 url: url,
@@ -3150,6 +3224,467 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             headerFields: ["Content-Type": "application/json"]
         )!
         return (response, Data(body.utf8))
+    }
+
+    // MARK: - Fulfillment Provider Registry Mock Helpers
+
+    private static func buildMockProviders() -> [FulfillmentProviderDTO] {
+        let s = state.settings
+        let trimmedOpenlistUrl = s.openlistUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasOpenlistUrl = !(trimmedOpenlistUrl?.isEmpty ?? true)
+
+        let aiostreams = FulfillmentProviderDTO(
+            id: "aiostreams",
+            displayName: "AIOStreams",
+            shortLabel: "AIOStreams",
+            description: "Search cached debrid streams through a configured AIOStreams Stremio addon manifest.",
+            icon: "sparkles",
+            accentToken: "cyan",
+            showBadge: true,
+            order: 10,
+            enabled: state.aiostreamsEnabled,
+            configured: state.aiostreamsEnabled && s.hasAIOStreamsUrl,
+            uiKind: .streamSearch,
+            retryStrategy: .autoRefetchStream,
+            supportsTest: true,
+            endpoints: ProviderEndpointsDTO(browse: nil, probe: nil, test: "/api/providers/aiostreams/test"),
+            configSchema: FulfillmentProviderFallback.aiostreamsConfigSchema,
+            config: ["cachedOnlyDefault": .bool(s.cachedOnlyDefault)],
+            secretFields: [
+                "manifestUrl": ProviderSecretFieldStateDTO(
+                    hasValue: s.hasAIOStreamsUrl,
+                    hint: s.aiostreamsHostHint
+                ),
+            ],
+            downloadLimits: state.providerLimits["aiostreams"] ?? .empty
+        )
+
+        let openlist = FulfillmentProviderDTO(
+            id: "openlist",
+            displayName: "OpenList",
+            shortLabel: "OpenList",
+            description: "Browse mounted cloud drives (Baidu, QuarkTV, and more) through a local or remote OpenList server.",
+            icon: "cloud",
+            accentToken: "teal",
+            showBadge: true,
+            order: 20,
+            enabled: s.openlistEnabled,
+            configured: s.openlistEnabled && hasOpenlistUrl,
+            uiKind: .remoteBrowser,
+            retryStrategy: .autoResolveRef,
+            supportsTest: true,
+            endpoints: ProviderEndpointsDTO(
+                browse: "/api/providers/openlist/list",
+                probe: nil,
+                test: "/api/providers/openlist/test"
+            ),
+            configSchema: FulfillmentProviderFallback.openlistConfigSchema,
+            config: [
+                "url": hasOpenlistUrl ? .string(trimmedOpenlistUrl!) : .null,
+                "downloadMode": .string(s.openlistDownloadMode.rawValue),
+            ],
+            secretFields: [
+                "token": ProviderSecretFieldStateDTO(hasValue: s.hasOpenlistToken, hint: nil),
+            ],
+            downloadLimits: state.providerLimits["openlist"] ?? .empty
+        )
+
+        let directUrl = FulfillmentProviderDTO(
+            id: "direct_url",
+            displayName: "Direct URLs",
+            shortLabel: "Direct URL",
+            description: "Paste direct HTTP(S) media or subtitle links with optional custom headers and URL probing.",
+            icon: "link",
+            accentToken: "amber",
+            showBadge: true,
+            order: 30,
+            enabled: state.directUrlEnabled,
+            configured: state.directUrlEnabled,
+            uiKind: .urlPaste,
+            retryStrategy: .freshUrlRequired,
+            supportsTest: false,
+            endpoints: ProviderEndpointsDTO(browse: nil, probe: "/api/external/probe-urls", test: nil),
+            configSchema: [],
+            config: [:],
+            secretFields: [:],
+            downloadLimits: state.providerLimits["direct_url"] ?? .empty
+        )
+
+        return [aiostreams, openlist, directUrl]
+    }
+
+    private static func handleMockProviderUpdate(
+        url: URL,
+        providerId: String,
+        body: [String: Any]
+    ) -> (HTTPURLResponse, Data) {
+        guard ["aiostreams", "openlist", "direct_url"].contains(providerId) else {
+            return json(url: url, status: 404, body: #"{"error":"Provider not found","code":"PROVIDER_NOT_FOUND"}"#)
+        }
+
+        let config = (body["config"] as? [String: Any]) ?? [:]
+        let clearSecrets = Set((body["clearSecrets"] as? [String]) ?? [])
+
+        for key in clearSecrets {
+            if let val = config[key] as? String, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return json(
+                    url: url,
+                    status: 400,
+                    body: #"{"error":"Cannot set \#(key) and clear it in clearSecrets at the same time","code":"INVALID_PROVIDER_CONFIG"}"#
+                )
+            }
+        }
+
+        // Apply download limits patch if present
+        if let limitsObj = body["downloadLimits"] as? [String: Any] {
+            let current = state.providerLimits[providerId] ?? .empty
+            var nextConcurrent = current.maxConcurrentDownloads
+            var nextMaxSpeed = current.maxSpeedLimit
+            var nextPerFileSpeed = current.perFileSpeedLimit
+            var nextSplit = current.split
+
+            if limitsObj.keys.contains("maxConcurrentDownloads") {
+                if limitsObj["maxConcurrentDownloads"] is NSNull {
+                    nextConcurrent = nil
+                } else if let n = limitsObj["maxConcurrentDownloads"] as? Int, (1...16).contains(n) {
+                    nextConcurrent = n
+                } else {
+                    return json(url: url, status: 400, body: #"{"error":"maxConcurrentDownloads must be 1..16 or null","code":"INVALID_DOWNLOAD_LIMITS"}"#)
+                }
+            }
+            if limitsObj.keys.contains("split") {
+                if limitsObj["split"] is NSNull {
+                    nextSplit = nil
+                } else if let n = limitsObj["split"] as? Int, (1...16).contains(n) {
+                    nextSplit = n
+                } else {
+                    return json(url: url, status: 400, body: #"{"error":"split must be 1..16 or null","code":"INVALID_DOWNLOAD_LIMITS"}"#)
+                }
+            }
+            if limitsObj.keys.contains("maxSpeedLimit") {
+                if limitsObj["maxSpeedLimit"] is NSNull {
+                    nextMaxSpeed = nil
+                } else if let s = limitsObj["maxSpeedLimit"] as? String {
+                    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        nextMaxSpeed = nil
+                    } else if SettingsPayloadBuilder.isValidSpeedLimit(trimmed) {
+                        nextMaxSpeed = trimmed.uppercased()
+                    } else {
+                        return json(url: url, status: 400, body: #"{"error":"Invalid maxSpeedLimit","code":"INVALID_DOWNLOAD_LIMITS"}"#)
+                    }
+                }
+            }
+            if limitsObj.keys.contains("perFileSpeedLimit") {
+                if limitsObj["perFileSpeedLimit"] is NSNull {
+                    nextPerFileSpeed = nil
+                } else if let s = limitsObj["perFileSpeedLimit"] as? String {
+                    let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        nextPerFileSpeed = nil
+                    } else if SettingsPayloadBuilder.isValidSpeedLimit(trimmed) {
+                        nextPerFileSpeed = trimmed.uppercased()
+                    } else {
+                        return json(url: url, status: 400, body: #"{"error":"Invalid perFileSpeedLimit","code":"INVALID_DOWNLOAD_LIMITS"}"#)
+                    }
+                }
+            }
+
+            state.providerLimits[providerId] = ProviderDownloadLimitsDTO(
+                maxConcurrentDownloads: nextConcurrent,
+                maxSpeedLimit: nextMaxSpeed,
+                perFileSpeedLimit: nextPerFileSpeed,
+                split: nextSplit
+            )
+        }
+
+        let s = state.settings
+        switch providerId {
+        case "aiostreams":
+            if let enabled = body["enabled"] as? Bool {
+                state.aiostreamsEnabled = enabled
+            }
+            let nextCachedOnly = (config["cachedOnlyDefault"] as? Bool) ?? s.cachedOnlyDefault
+            var nextHasUrl = s.hasAIOStreamsUrl
+            var nextHint = s.aiostreamsHostHint
+            if clearSecrets.contains("manifestUrl") {
+                nextHasUrl = false
+                nextHint = nil
+            } else if let rawUrl = config["manifestUrl"] as? String,
+                      !rawUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard SettingsPayloadBuilder.isValidHTTPURL(trimmed) else {
+                    return json(url: url, status: 400, body: #"{"error":"Manifest URL must be a valid http:// or https:// address","code":"INVALID_PROVIDER_CONFIG"}"#)
+                }
+                nextHasUrl = true
+                nextHint = URLComponents(string: trimmed)?.host ?? "addon.example.com"
+            }
+            state.settings = PublicSettings(
+                hasAIOStreamsUrl: nextHasUrl,
+                aiostreamsHostHint: nextHint,
+                jellyfinEnabled: s.jellyfinEnabled,
+                jellyfinUrl: s.jellyfinUrl,
+                hasJellyfinApiKey: s.hasJellyfinApiKey,
+                jellyfinNamingEnabled: s.jellyfinNamingEnabled,
+                jellyfinExcludedLibraryIds: s.jellyfinExcludedLibraryIds,
+                jellyfinExcludedTags: s.jellyfinExcludedTags,
+                libraryRoots: s.libraryRoots,
+                maxConcurrentDownloads: s.maxConcurrentDownloads,
+                downloadSplit: s.downloadSplit,
+                downloadSpeedLimit: s.downloadSpeedLimit,
+                downloadPerFileSpeedLimit: s.downloadPerFileSpeedLimit,
+                cachedOnlyDefault: nextCachedOnly,
+                creditsEnabled: s.creditsEnabled,
+                defaultDailyCredits: s.defaultDailyCredits,
+                serverTimezone: s.serverTimezone,
+                emailEnabled: s.emailEnabled,
+                emailProvider: s.emailProvider,
+                emailFromAddress: s.emailFromAddress,
+                emailFromName: s.emailFromName,
+                hasResendApiKey: s.hasResendApiKey,
+                smtpHost: s.smtpHost,
+                smtpPort: s.smtpPort,
+                smtpSecure: s.smtpSecure,
+                smtpUser: s.smtpUser,
+                hasSmtpPassword: s.hasSmtpPassword,
+                adminEmailRecipients: s.adminEmailRecipients,
+                adminDigest: s.adminDigest,
+                userDigest: s.userDigest,
+                suppressEmailIfReadInApp: s.suppressEmailIfReadInApp,
+                notifyAdminOnDownloadFailed: s.notifyAdminOnDownloadFailed,
+                hasOpensubtitlesApiKey: s.hasOpensubtitlesApiKey,
+                opensubtitlesUsername: s.opensubtitlesUsername,
+                hasOpensubtitlesPassword: s.hasOpensubtitlesPassword,
+                subtitlePreferredLanguages: s.subtitlePreferredLanguages,
+                openlistEnabled: s.openlistEnabled,
+                openlistUrl: s.openlistUrl,
+                hasOpenlistToken: s.hasOpenlistToken,
+                openlistDownloadMode: s.openlistDownloadMode
+            )
+
+        case "openlist":
+            let nextEnabled = (body["enabled"] as? Bool) ?? s.openlistEnabled
+            var nextUrl = s.openlistUrl
+            if config.keys.contains("url") {
+                if config["url"] is NSNull {
+                    nextUrl = nil
+                } else if let raw = config["url"] as? String {
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .replacingOccurrences(of: #"/+$"#, with: "", options: .regularExpression)
+                    if trimmed.isEmpty {
+                        nextUrl = nil
+                    } else if SettingsPayloadBuilder.isValidHTTPURL(trimmed) {
+                        nextUrl = trimmed
+                    } else {
+                        return json(url: url, status: 400, body: #"{"error":"Server URL must be a valid http:// or https:// address","code":"INVALID_PROVIDER_CONFIG"}"#)
+                    }
+                }
+            }
+            var nextHasToken = s.hasOpenlistToken
+            if clearSecrets.contains("token") {
+                nextHasToken = false
+            } else if let rawToken = config["token"] as? String,
+                      !rawToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                nextHasToken = true
+            }
+            var nextMode = s.openlistDownloadMode
+            if let modeRaw = config["downloadMode"] as? String,
+               let parsedMode = OpenListDownloadMode(rawValue: modeRaw) {
+                nextMode = parsedMode
+            }
+            state.settings = PublicSettings(
+                hasAIOStreamsUrl: s.hasAIOStreamsUrl,
+                aiostreamsHostHint: s.aiostreamsHostHint,
+                jellyfinEnabled: s.jellyfinEnabled,
+                jellyfinUrl: s.jellyfinUrl,
+                hasJellyfinApiKey: s.hasJellyfinApiKey,
+                jellyfinNamingEnabled: s.jellyfinNamingEnabled,
+                jellyfinExcludedLibraryIds: s.jellyfinExcludedLibraryIds,
+                jellyfinExcludedTags: s.jellyfinExcludedTags,
+                libraryRoots: s.libraryRoots,
+                maxConcurrentDownloads: s.maxConcurrentDownloads,
+                downloadSplit: s.downloadSplit,
+                downloadSpeedLimit: s.downloadSpeedLimit,
+                downloadPerFileSpeedLimit: s.downloadPerFileSpeedLimit,
+                cachedOnlyDefault: s.cachedOnlyDefault,
+                creditsEnabled: s.creditsEnabled,
+                defaultDailyCredits: s.defaultDailyCredits,
+                serverTimezone: s.serverTimezone,
+                emailEnabled: s.emailEnabled,
+                emailProvider: s.emailProvider,
+                emailFromAddress: s.emailFromAddress,
+                emailFromName: s.emailFromName,
+                hasResendApiKey: s.hasResendApiKey,
+                smtpHost: s.smtpHost,
+                smtpPort: s.smtpPort,
+                smtpSecure: s.smtpSecure,
+                smtpUser: s.smtpUser,
+                hasSmtpPassword: s.hasSmtpPassword,
+                adminEmailRecipients: s.adminEmailRecipients,
+                adminDigest: s.adminDigest,
+                userDigest: s.userDigest,
+                suppressEmailIfReadInApp: s.suppressEmailIfReadInApp,
+                notifyAdminOnDownloadFailed: s.notifyAdminOnDownloadFailed,
+                hasOpensubtitlesApiKey: s.hasOpensubtitlesApiKey,
+                opensubtitlesUsername: s.opensubtitlesUsername,
+                hasOpensubtitlesPassword: s.hasOpensubtitlesPassword,
+                subtitlePreferredLanguages: s.subtitlePreferredLanguages,
+                openlistEnabled: nextEnabled,
+                openlistUrl: nextUrl,
+                hasOpenlistToken: nextHasToken,
+                openlistDownloadMode: nextMode
+            )
+
+        case "direct_url":
+            if let enabled = body["enabled"] as? Bool {
+                state.directUrlEnabled = enabled
+            }
+
+        default:
+            break
+        }
+
+        let updated = Self.buildMockProviders().first(where: { $0.id == providerId })!
+        return encodeJSON(url: url, status: 200, value: ProviderResponse(provider: updated))
+    }
+
+    private static func handleMockProviderTest(
+        url: URL,
+        providerId: String,
+        body: [String: Any]
+    ) -> (HTTPURLResponse, Data) {
+        let config = (body["config"] as? [String: Any]) ?? [:]
+        let clearSecrets = Set((body["clearSecrets"] as? [String]) ?? [])
+
+        switch providerId {
+        case "aiostreams":
+            let draftUrl = (config["manifestUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasUrl = !(draftUrl?.isEmpty ?? true) || (state.settings.hasAIOStreamsUrl && !clearSecrets.contains("manifestUrl"))
+            if !hasUrl {
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: ProviderTestResultDTO(ok: false, error: "No AIOStreams manifest URL configured")
+                )
+            }
+            let host = draftUrl.flatMap { URLComponents(string: $0)?.host }
+                ?? state.settings.aiostreamsHostHint
+                ?? "addon.example.com"
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: ProviderTestResultDTO(
+                    ok: true,
+                    message: "Connected to AIOStreams Mock",
+                    details: [
+                        ProviderTestDetailDTO(label: "Addon Name", value: "AIOStreams Mock"),
+                        ProviderTestDetailDTO(label: "Version", value: "2.4.0"),
+                        ProviderTestDetailDTO(label: "Host", value: host),
+                        ProviderTestDetailDTO(label: "Resources", value: "stream"),
+                    ],
+                    items: nil,
+                    error: nil
+                )
+            )
+
+        case "openlist":
+            let effectiveUrl: String? = {
+                if config.keys.contains("url") {
+                    if let raw = config["url"] as? String {
+                        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return trimmed.isEmpty ? nil : trimmed
+                    }
+                    return nil
+                }
+                return state.settings.openlistUrl
+            }()
+            guard let effectiveUrl, SettingsPayloadBuilder.isValidHTTPURL(effectiveUrl) else {
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: ProviderTestResultDTO(
+                        ok: false,
+                        error: effectiveUrl == nil
+                            ? "OpenList URL is not configured"
+                            : "Server URL must be a valid http:// or https:// address"
+                    )
+                )
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: ProviderTestResultDTO(
+                    ok: true,
+                    message: "Connected to OpenList (2 mounted drives)",
+                    details: nil,
+                    items: [
+                        ProviderTestItemDTO(name: "baidu", path: "/baidu"),
+                        ProviderTestItemDTO(name: "quark", path: "/quark"),
+                    ],
+                    error: nil
+                )
+            )
+
+        case "direct_url":
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: ProviderTestResultDTO(
+                    ok: false,
+                    error: #"Provider "Direct URLs" does not support connection testing"#
+                )
+            )
+
+        default:
+            return json(url: url, status: 404, body: #"{"error":"Provider not found","code":"PROVIDER_NOT_FOUND"}"#)
+        }
+    }
+
+    private static func handleMockProviderList(
+        url: URL,
+        providerId: String,
+        request: URLRequest
+    ) -> (HTTPURLResponse, Data) {
+        switch providerId {
+        case "openlist":
+            guard state.settings.openlistEnabled else {
+                return json(url: url, status: 400, body: #"{"error":"Provider \"OpenList\" is disabled","code":"PROVIDER_DISABLED"}"#)
+            }
+            guard let openlistUrl = state.settings.openlistUrl,
+                  !openlistUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return json(url: url, status: 400, body: #"{"error":"OpenList is not configured","code":"OPENLIST_NOT_CONFIGURED"}"#)
+            }
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let reqPath = ((obj["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
+                .flatMap { $0.isEmpty ? nil : $0 } ?? "/"
+            let page = max(1, (obj["page"] as? Int) ?? 1)
+            let perPage = max(1, min(500, (obj["perPage"] as? Int) ?? 200))
+            let (parentPath, allEntries) = Self.mockOpenListEntries(for: reqPath)
+            let startIdx = min((page - 1) * perPage, allEntries.count)
+            let endIdx = min(startIdx + perPage, allEntries.count)
+            let slice = Array(allEntries[startIdx..<endIdx])
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: OpenListListResponse(
+                    path: reqPath,
+                    parentPath: parentPath,
+                    total: allEntries.count,
+                    entries: slice
+                )
+            )
+
+        case "aiostreams", "direct_url":
+            return json(
+                url: url,
+                status: 400,
+                body: #"{"error":"Provider does not support directory browsing","code":"PROVIDER_BROWSE_UNSUPPORTED"}"#
+            )
+
+        default:
+            return json(url: url, status: 404, body: #"{"error":"Provider not found","code":"PROVIDER_NOT_FOUND"}"#)
+        }
     }
 
     private static func mockArtworkPNG(for slug: String) -> Data {

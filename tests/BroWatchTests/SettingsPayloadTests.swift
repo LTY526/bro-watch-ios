@@ -1036,4 +1036,346 @@ final class SettingsPayloadTests: XCTestCase {
         XCTAssertEqual(installResp.results.first?.status, .saved)
         XCTAssertEqual(installResp.results.first?.matchedExistingVideo, true)
     }
+
+    // MARK: - Dynamic Fulfillment Provider Registry (T04)
+
+    func testFulfillmentProviderDTODecodesUnknownEnumsAndSyntheticFourthProvider() throws {
+        let json = #"""
+        {
+          "providers": [
+            {
+              "id": "aiostreams",
+              "displayName": "AIOStreams",
+              "shortLabel": "AIOStreams",
+              "description": "Search cached debrid streams.",
+              "icon": "sparkles",
+              "accentToken": "cyan",
+              "showBadge": true,
+              "order": 10,
+              "enabled": true,
+              "configured": true,
+              "uiKind": "stream_search",
+              "retryStrategy": "auto_refetch_stream",
+              "supportsTest": true,
+              "endpoints": { "browse": null, "probe": null, "test": "/api/providers/aiostreams/test" },
+              "configSchema": [
+                {
+                  "key": "manifestUrl",
+                  "label": "Manifest URL",
+                  "type": "url",
+                  "sensitive": true,
+                  "requiredWhenEnabled": true,
+                  "requiredForTest": true,
+                  "maxLength": 2048
+                }
+              ],
+              "config": { "cachedOnlyDefault": true },
+              "secretFields": { "manifestUrl": { "hasValue": true, "hint": "addon.example.com" } },
+              "downloadLimits": { "maxConcurrentDownloads": null, "maxSpeedLimit": null, "perFileSpeedLimit": null, "split": null }
+            },
+            {
+              "id": "pikpak",
+              "displayName": "PikPak Cloud",
+              "shortLabel": "PikPak",
+              "description": "Synthetic 4th provider for extensibility testing.",
+              "icon": "unrecognized_future_icon",
+              "accentToken": "indigo",
+              "showBadge": true,
+              "order": 40,
+              "enabled": true,
+              "configured": true,
+              "uiKind": "future_cloud_ui",
+              "retryStrategy": "future_retry_mode",
+              "supportsTest": true,
+              "endpoints": { "browse": "/api/providers/pikpak/list", "probe": null, "test": "/api/providers/pikpak/test" },
+              "configSchema": [
+                { "key": "endpoint", "label": "Endpoint", "type": "url", "sensitive": true, "requiredWhenEnabled": true, "requiredForTest": true, "maxLength": 512 },
+                { "key": "region", "label": "Region", "type": "select", "defaultValue": "us", "options": [{"value": "us", "label": "US"}, {"value": "ap", "label": "AP"}] },
+                { "key": "retries", "label": "Retries", "type": "number", "defaultValue": 3 },
+                { "key": "notes", "label": "Notes", "type": "multiline_future", "defaultValue": "hello" }
+              ],
+              "config": { "region": "ap", "retries": 5, "notes": "custom" },
+              "secretFields": { "endpoint": { "hasValue": true, "hint": "pikpak.example.com" } },
+              "downloadLimits": { "maxConcurrentDownloads": 2, "maxSpeedLimit": "20M", "perFileSpeedLimit": "0", "split": 8 }
+            }
+          ],
+          "globalLimits": {
+            "maxConcurrentDownloads": 4,
+            "downloadSpeedLimit": "50M",
+            "downloadPerFileSpeedLimit": "15M",
+            "downloadSplit": 16
+          }
+        }
+        """#
+
+        let decoded = try JSONDecoder().decode(ProvidersListResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.providers.count, 2)
+        XCTAssertEqual(decoded.globalLimits?.maxConcurrentDownloads, 4)
+        XCTAssertEqual(decoded.globalLimits?.downloadSpeedLimit, "50M")
+
+        let aio = decoded.providers[0]
+        XCTAssertEqual(aio.uiKind, .streamSearch)
+        XCTAssertEqual(aio.retryStrategy, .autoRefetchStream)
+        XCTAssertTrue(aio.showBadge)
+        XCTAssertEqual(aio.configSchema.first?.type, .url)
+        XCTAssertEqual(aio.configSchema.first?.sensitive, true)
+        XCTAssertEqual(aio.configSchema.first?.isSensitive, true)
+        XCTAssertEqual(aio.configSchema.first?.requiredWhenEnabled, true)
+        XCTAssertEqual(aio.configSchema.first?.requiredForTest, true)
+        XCTAssertEqual(aio.configSchema.first?.maxLength, 2048)
+
+        let pikpak = decoded.providers[1]
+        XCTAssertEqual(pikpak.id, "pikpak")
+        XCTAssertEqual(pikpak.uiKind, .unknown("future_cloud_ui"))
+        XCTAssertEqual(pikpak.retryStrategy, .unknown("future_retry_mode"))
+        XCTAssertEqual(pikpak.sfSymbolName, "shippingbox.fill")
+        XCTAssertEqual(pikpak.configSchema.last?.type, .unknown("multiline_future"))
+        XCTAssertTrue(pikpak.downloadLimits.hasCustomOverrides)
+        XCTAssertEqual(
+            pikpak.downloadLimits.summaryTokens,
+            ["Max 2 concurrent", "Total 20M", "Per-file unlimited", "8 connections"]
+        )
+
+        let hydrated = ProviderDraft.hydrate(from: pikpak)
+        XCTAssertTrue(hydrated.enabled)
+        XCTAssertEqual(hydrated.stringValues["endpoint"], "")
+        XCTAssertEqual(hydrated.stringValues["region"], "ap")
+        XCTAssertEqual(hydrated.stringValues["retries"], "5")
+        XCTAssertEqual(hydrated.stringValues["notes"], "custom")
+        XCTAssertTrue(hydrated.limits.useCustomConcurrency)
+        XCTAssertEqual(hydrated.limits.maxConcurrentDownloads, 2)
+        XCTAssertTrue(hydrated.limits.useCustomMaxSpeed)
+        XCTAssertEqual(hydrated.limits.maxSpeedValue, "20")
+        XCTAssertEqual(hydrated.limits.perFileSpeedMode, .unlimited)
+        XCTAssertTrue(hydrated.limits.useCustomSplit)
+        XCTAssertEqual(hydrated.limits.split, 8)
+    }
+
+    func testDownloadSourceRefKindOpenEnumAndPublicSettingsDefensiveDecoding() throws {
+        let openlistRef = try JSONDecoder().decode(
+            DownloadSourceRef.self,
+            from: Data(#"{"kind":"openlist","path":"/baidu/movie.mkv"}"#.utf8)
+        )
+        XCTAssertEqual(openlistRef.kind, .openlist)
+
+        let futureRef = try JSONDecoder().decode(
+            DownloadSourceRef.self,
+            from: Data(#"{"kind":"pikpak","path":"/pp/movie.mkv"}"#.utf8)
+        )
+        XCTAssertEqual(futureRef.kind, .unknown("pikpak"))
+        let encodedFuture = try encodeToDictionary(futureRef)
+        XCTAssertEqual(encodedFuture["kind"] as? String, "pikpak")
+
+        let minimalSettings = try JSONDecoder().decode(PublicSettings.self, from: Data("{}".utf8))
+        XCTAssertFalse(minimalSettings.hasAIOStreamsUrl)
+        XCTAssertEqual(minimalSettings.maxConcurrentDownloads, 3)
+        XCTAssertEqual(minimalSettings.downloadSplit, 16)
+        XCTAssertEqual(minimalSettings.downloadSpeedLimit, "0")
+        XCTAssertEqual(minimalSettings.downloadPerFileSpeedLimit, "0")
+        XCTAssertTrue(minimalSettings.cachedOnlyDefault)
+        XCTAssertEqual(minimalSettings.emailProvider, .resend)
+        XCTAssertEqual(minimalSettings.openlistDownloadMode, .proxy)
+    }
+
+    func testFulfillmentProviderFallbackSynthesisForV040Servers() throws {
+        let settings = PublicSettings(
+            hasAIOStreamsUrl: true,
+            aiostreamsHostHint: "addon.legacy.test",
+            jellyfinEnabled: false,
+            jellyfinUrl: nil,
+            hasJellyfinApiKey: false,
+            jellyfinNamingEnabled: true,
+            jellyfinExcludedLibraryIds: [],
+            jellyfinExcludedTags: [],
+            libraryRoots: [],
+            maxConcurrentDownloads: 3,
+            downloadSplit: 16,
+            downloadSpeedLimit: "0",
+            downloadPerFileSpeedLimit: "0",
+            cachedOnlyDefault: false,
+            creditsEnabled: false,
+            defaultDailyCredits: 5,
+            serverTimezone: "UTC",
+            emailEnabled: false,
+            emailProvider: .resend,
+            emailFromAddress: nil,
+            emailFromName: "bro-watch",
+            hasResendApiKey: false,
+            smtpHost: nil,
+            smtpPort: 587,
+            smtpSecure: false,
+            smtpUser: nil,
+            hasSmtpPassword: false,
+            adminEmailRecipients: [],
+            adminDigest: SettingsPayloadBuilder.defaultAdminDigest,
+            userDigest: SettingsPayloadBuilder.defaultUserDigest,
+            suppressEmailIfReadInApp: true,
+            notifyAdminOnDownloadFailed: false,
+            openlistEnabled: true,
+            openlistUrl: "http://openlist.local:5244",
+            hasOpenlistToken: true,
+            openlistDownloadMode: .direct
+        )
+
+        let providers = FulfillmentProviderFallback.synthesize(from: settings)
+        XCTAssertEqual(providers.map(\.id), ["aiostreams", "openlist", "direct_url"])
+        XCTAssertTrue(providers[0].enabled)
+        XCTAssertTrue(providers[0].configured)
+        XCTAssertEqual(providers[0].secretFields["manifestUrl"]?.hint, "addon.legacy.test")
+        XCTAssertEqual(providers[0].config["cachedOnlyDefault"], .bool(false))
+        XCTAssertEqual(providers[0].endpoints.test, "/api/settings/test-aiostreams")
+
+        XCTAssertTrue(providers[1].enabled)
+        XCTAssertTrue(providers[1].configured)
+        XCTAssertEqual(providers[1].endpoints.browse, "/api/openlist/list")
+        XCTAssertEqual(providers[1].endpoints.test, "/api/settings/test-openlist")
+        XCTAssertEqual(providers[1].config["downloadMode"], .string("direct"))
+        XCTAssertEqual(providers[1].secretFields["token"]?.hasValue, true)
+
+        XCTAssertTrue(providers[2].enabled)
+        XCTAssertTrue(providers[2].configured)
+        XCTAssertFalse(providers[2].supportsTest)
+        XCTAssertTrue(providers[2].configSchema.isEmpty)
+
+        let defaultsFallback = FulfillmentProviderFallback.synthesize(
+            from: DownloadDefaultsSettings(
+                cachedOnlyDefault: true,
+                hasAIOStreamsUrl: false,
+                openlistEnabled: true,
+                openlistUrl: nil,
+                openlistDownloadMode: .proxy
+            )
+        )
+        XCTAssertFalse(defaultsFallback[0].configured)
+        XCTAssertFalse(defaultsFallback[1].configured)
+        XCTAssertEqual(defaultsFallback[1].endpoints.browse, "/api/openlist/list")
+        XCTAssertTrue(defaultsFallback[2].configured)
+
+        let legacyManifestNormalized = ProviderTestResultDTO.fromLegacyManifestTest(
+            ManifestTestResult(ok: true, addonName: "Demo", version: "1.0", hostHint: "addon.test", resources: ["stream"], error: nil)
+        )
+        XCTAssertTrue(legacyManifestNormalized.ok)
+        XCTAssertEqual(legacyManifestNormalized.details?.count, 4)
+
+        let legacyOpenListNormalized = ProviderTestResultDTO.fromLegacyOpenListTest(
+            OpenListTestResult(ok: true, drives: [OpenListTestDrive(name: "baidu", path: "/baidu")], error: nil)
+        )
+        XCTAssertTrue(legacyOpenListNormalized.ok)
+        XCTAssertEqual(legacyOpenListNormalized.items?.first?.path, "/baidu")
+    }
+
+    func testProviderSettingsPayloadBuilderValidationLimitsAndLegacyRouting() throws {
+        let providers = FulfillmentProviderFallback.synthesize(
+            from: PublicSettings(
+                hasAIOStreamsUrl: true,
+                aiostreamsHostHint: "addon.example.com",
+                jellyfinEnabled: false,
+                jellyfinUrl: nil,
+                hasJellyfinApiKey: false,
+                jellyfinNamingEnabled: true,
+                jellyfinExcludedLibraryIds: [],
+                jellyfinExcludedTags: [],
+                libraryRoots: [],
+                maxConcurrentDownloads: 3,
+                downloadSplit: 16,
+                downloadSpeedLimit: "50M",
+                downloadPerFileSpeedLimit: "15M",
+                cachedOnlyDefault: true,
+                creditsEnabled: false,
+                defaultDailyCredits: 5,
+                serverTimezone: "UTC",
+                emailEnabled: false,
+                emailProvider: .resend,
+                emailFromAddress: nil,
+                emailFromName: "bro-watch",
+                hasResendApiKey: false,
+                smtpHost: nil,
+                smtpPort: 587,
+                smtpSecure: false,
+                smtpUser: nil,
+                hasSmtpPassword: false,
+                adminEmailRecipients: [],
+                adminDigest: SettingsPayloadBuilder.defaultAdminDigest,
+                userDigest: SettingsPayloadBuilder.defaultUserDigest,
+                suppressEmailIfReadInApp: true,
+                notifyAdminOnDownloadFailed: false,
+                openlistEnabled: true,
+                openlistUrl: "http://openlist.local:5244",
+                hasOpenlistToken: true,
+                openlistDownloadMode: .proxy
+            )
+        )
+        let aio = providers[0]
+        let openlist = providers[1]
+        let directUrl = providers[2]
+
+        // V16: requiredForTest allows stored non-cleared sensitive field, blocks when clearing
+        var aioDraft = ProviderDraft.hydrate(from: aio)
+        XCTAssertTrue(ProviderSettingsPayloadBuilder.canTest(provider: aio, draft: aioDraft))
+        aioDraft.clearSecrets.insert("manifestUrl")
+        XCTAssertFalse(ProviderSettingsPayloadBuilder.canTest(provider: aio, draft: aioDraft))
+
+        // Sensitive URL validation rejects non-HTTP schemes and secret+clear conflict
+        aioDraft.stringValues["manifestUrl"] = "ftp://bad.example.com/manifest.json"
+        XCTAssertNotNil(ProviderSettingsPayloadBuilder.validate(provider: aio, draft: aioDraft))
+        aioDraft.clearSecrets.remove("manifestUrl")
+        XCTAssertNotNil(ProviderSettingsPayloadBuilder.validate(provider: aio, draft: aioDraft))
+        aioDraft.stringValues["manifestUrl"] = "https://addon.example.com/manifest.json"
+        XCTAssertNil(ProviderSettingsPayloadBuilder.validate(provider: aio, draft: aioDraft))
+
+        // Limits patch explicitly encodes null for cleared fields and "0" for explicit unlimited per-file
+        var openlistDraft = ProviderDraft.hydrate(from: openlist)
+        openlistDraft.clearSecrets.insert("token")
+        openlistDraft.limits.useCustomConcurrency = true
+        openlistDraft.limits.maxConcurrentDownloads = 2
+        openlistDraft.limits.useCustomMaxSpeed = false
+        openlistDraft.limits.perFileSpeedMode = .unlimited
+        openlistDraft.limits.useCustomSplit = true
+        openlistDraft.limits.split = 6
+
+        let updatePayload = ProviderSettingsPayloadBuilder.buildUpdatePayload(
+            provider: openlist,
+            draft: openlistDraft,
+            includeLimits: true
+        )
+        let updateJSON = try encodeToDictionary(updatePayload)
+        XCTAssertEqual(updateJSON["enabled"] as? Bool, true)
+        XCTAssertEqual(updateJSON["clearSecrets"] as? [String], ["token"])
+        let configObj = try XCTUnwrap(updateJSON["config"] as? [String: Any])
+        XCTAssertNil(configObj["token"])
+        XCTAssertEqual(configObj["url"] as? String, "http://openlist.local:5244")
+
+        let limitsObj = try XCTUnwrap(updateJSON["downloadLimits"] as? [String: Any])
+        XCTAssertEqual(limitsObj["maxConcurrentDownloads"] as? Int, 2)
+        XCTAssertTrue(limitsObj["maxSpeedLimit"] is NSNull)
+        XCTAssertEqual(limitsObj["perFileSpeedLimit"] as? String, "0")
+        XCTAssertEqual(limitsObj["split"] as? Int, 6)
+
+        // Inherit global encodes explicit null for perFileSpeedLimit
+        openlistDraft.limits.perFileSpeedMode = .inheritGlobal
+        let inheritPatch = ProviderSettingsPayloadBuilder.buildLimitsPatch(from: openlistDraft.limits)
+        let inheritJSON = try encodeToDictionary(inheritPatch)
+        XCTAssertTrue(inheritJSON["perFileSpeedLimit"] is NSNull)
+
+        // V11: Legacy fallback payload mapping
+        let legacyAio = try XCTUnwrap(
+            ProviderSettingsPayloadBuilder.buildLegacySettingsPayload(provider: aio, draft: aioDraft)
+        )
+        let legacyAioJSON = try encodeToDictionary(legacyAio)
+        XCTAssertEqual(legacyAioJSON["aiostreamsManifestUrl"] as? String, "https://addon.example.com/manifest.json")
+
+        let legacyOpenlist = try XCTUnwrap(
+            ProviderSettingsPayloadBuilder.buildLegacySettingsPayload(provider: openlist, draft: openlistDraft)
+        )
+        let legacyOpenlistJSON = try encodeToDictionary(legacyOpenlist)
+        XCTAssertEqual(legacyOpenlistJSON["clearOpenlistToken"] as? Bool, true)
+        XCTAssertEqual(legacyOpenlistJSON["openlistEnabled"] as? Bool, true)
+
+        XCTAssertNil(
+            ProviderSettingsPayloadBuilder.buildLegacySettingsPayload(
+                provider: directUrl,
+                draft: ProviderDraft.hydrate(from: directUrl)
+            )
+        )
+    }
 }

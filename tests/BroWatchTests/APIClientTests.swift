@@ -1084,4 +1084,191 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(targetsResp.targets.isEmpty)
         #endif
     }
+
+    func testProvidersAPIClientAndSourceProviderDownloadFilter() async throws {
+        let client = makeClient()
+        let serverID = UUID()
+
+        let capturedRequests = LockedBox<[URLRequest]>([])
+        StubURLProtocol.setHandler { request in
+            capturedRequests.value.append(request)
+            let url = request.url!
+            let path = url.path
+            if request.httpMethod == "GET" && path == "/api/downloads" {
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"downloads":[],"pagination":{"page":1,"pageSize":20,"total":0,"totalPages":0}}"#
+                )
+            }
+            if request.httpMethod == "POST" && path == "/api/providers/pikpak/list" {
+                return StubURLProtocol.jsonResponse(
+                    url: url,
+                    status: 200,
+                    body: #"{"path":"/","parentPath":null,"total":1,"entries":[{"name":"Drive","path":"/Drive","isDir":true,"sizeBytes":0,"detectedRole":"directory"}]}"#
+                )
+            }
+            return StubURLProtocol.jsonResponse(url: url, status: 404, body: #"{"error":"Not found"}"#)
+        }
+
+        _ = try await client.fetchDownloads(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            status: "completed,failed,cancelled",
+            sourceProvider: "openlist",
+            page: 1,
+            pageSize: 20
+        )
+        let dlURL = try XCTUnwrap(capturedRequests.value.first?.url)
+        let dlQuery = URLComponents(url: dlURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(dlQuery.first(where: { $0.name == "sourceProvider" })?.value, "openlist")
+
+        let browseResp = try await client.listProviderDirectory(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            endpoint: "/api/providers/pikpak/list",
+            payload: OpenListListPayload(path: "/")
+        )
+        XCTAssertEqual(capturedRequests.value.last?.url?.path, "/api/providers/pikpak/list")
+        XCTAssertEqual(browseResp.entries.first?.name, "Drive")
+
+        #if DEBUG
+        DebugMockURLProtocol.configure(scenario: "admin")
+        let mockClient = BroWatchAPIClient(protocolClasses: [DebugMockURLProtocol.self])
+
+        let listResp = try await mockClient.fetchProviders(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID
+        )
+        XCTAssertEqual(listResp.providers.map(\.id), ["aiostreams", "openlist", "direct_url"])
+        XCTAssertEqual(listResp.globalLimits?.maxConcurrentDownloads, 3)
+
+        // Update OpenList via PUT /api/providers/openlist and verify bidirectional sync + limits
+        let updatedResp = try await mockClient.updateProvider(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            id: "openlist",
+            payload: UpdateProviderPayload(
+                enabled: true,
+                config: ["url": .string("https://openlist.home.arpa/"), "downloadMode": .string("direct")],
+                clearSecrets: ["token"],
+                downloadLimits: ProviderDownloadLimitsPatch(
+                    maxConcurrentDownloads: .value(2),
+                    maxSpeedLimit: .value("20M"),
+                    perFileSpeedLimit: .value("0"),
+                    split: .value(8)
+                )
+            )
+        )
+        XCTAssertEqual(updatedResp.provider.config["url"]?.stringValue, "https://openlist.home.arpa")
+        XCTAssertEqual(updatedResp.provider.secretFields["token"]?.hasValue, false)
+        XCTAssertEqual(updatedResp.provider.downloadLimits.maxConcurrentDownloads, 2)
+        XCTAssertEqual(updatedResp.provider.downloadLimits.maxSpeedLimit, "20M")
+        XCTAssertEqual(updatedResp.provider.downloadLimits.perFileSpeedLimit, "0")
+        XCTAssertEqual(updatedResp.provider.downloadLimits.split, 8)
+
+        let syncedSettings = try await mockClient.fetchSettings(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID
+        )
+        XCTAssertEqual(syncedSettings.settings.openlistUrl, "https://openlist.home.arpa")
+        XCTAssertFalse(syncedSettings.settings.hasOpenlistToken)
+        XCTAssertEqual(syncedSettings.settings.openlistDownloadMode, .direct)
+
+        // Test provider endpoints
+        let aioTest = try await mockClient.testProvider(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            id: "aiostreams"
+        )
+        XCTAssertTrue(aioTest.ok)
+        XCTAssertFalse((aioTest.details ?? []).isEmpty)
+
+        let openlistTest = try await mockClient.testProvider(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            id: "openlist"
+        )
+        XCTAssertTrue(openlistTest.ok)
+        XCTAssertEqual(openlistTest.items?.count, 2)
+
+        // Dynamic browse endpoint + PROVIDER_DISABLED enforcement when disabled
+        let dynamicBrowse = try await mockClient.listProviderDirectory(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            endpoint: "/api/providers/openlist/list",
+            payload: OpenListListPayload(path: "/")
+        )
+        XCTAssertEqual(dynamicBrowse.entries.count, 2)
+
+        _ = try await mockClient.updateProvider(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            id: "openlist",
+            payload: UpdateProviderPayload(enabled: false)
+        )
+        do {
+            _ = try await mockClient.listProviderDirectory(
+                baseURL: "https://mock.bro-watch.local",
+                token: "mock-token",
+                serverID: serverID,
+                endpoint: "/api/providers/openlist/list",
+                payload: OpenListListPayload(path: "/")
+            )
+            XCTFail("Expected PROVIDER_DISABLED when OpenList is disabled")
+        } catch let error as APIError {
+            if case .http(let status, _, let code, _, _) = error {
+                XCTAssertEqual(status, 400)
+                XCTAssertEqual(code, "PROVIDER_DISABLED")
+            } else {
+                XCTFail("Unexpected APIError: \(error)")
+            }
+        }
+
+        // Mock GET /api/downloads?sourceProvider= filtering
+        let directOnly = try await mockClient.fetchDownloads(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            sourceProvider: "direct_url"
+        )
+        XCTAssertFalse(directOnly.downloads.isEmpty)
+        XCTAssertTrue(directOnly.downloads.allSatisfy { $0.sourceProvider == .directUrl })
+
+        // V11: Legacy v0.4.0 fallback (GET /api/providers returns 404)
+        DebugMockURLProtocol.configure(scenario: "admin-legacy-v040")
+        let legacyServer = ServerProfile(
+            id: serverID,
+            name: "Legacy",
+            baseURL: "https://mock.bro-watch.local"
+        )
+        let store = await MainActor.run { AdminSettingsStore() }
+        await store.load(apiClient: mockClient, server: legacyServer, token: "mock-token")
+        let isLegacy = await MainActor.run { store.isLegacyFallbackMode }
+        let synthesizedProviders = await MainActor.run { store.providers }
+        XCTAssertTrue(isLegacy)
+        XCTAssertEqual(synthesizedProviders.map(\.id), ["aiostreams", "openlist", "direct_url"])
+        XCTAssertEqual(synthesizedProviders[1].endpoints.browse, "/api/openlist/list")
+
+        var legacyOpenListPatch = UpdateSettingsPayload()
+        legacyOpenListPatch.openlistEnabled = false
+        let updatedLegacyProvider = try await store.saveLegacyProviderFallback(
+            apiClient: mockClient,
+            server: legacyServer,
+            token: "mock-token",
+            id: "openlist",
+            settingsPayload: legacyOpenListPatch
+        )
+        XCTAssertFalse(updatedLegacyProvider.enabled)
+        #endif
+    }
 }

@@ -495,17 +495,25 @@ final class BroWatchUITests: XCTestCase {
         app.buttons["admin.userCredits.doneButton"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // 2. Server Settings: verify all 5 settings sub-pages
+        // 2. Server Settings: verify Fulfillment Providers and remaining settings sub-pages
         let settingsLink = app.buttons["admin.hub.settingsLink"]
         XCTAssertTrue(settingsLink.waitForExistence(timeout: 5))
         settingsLink.tap()
 
-        let addonLink = app.buttons["admin.settings.streamAddonLink"]
-        XCTAssertTrue(addonLink.waitForExistence(timeout: 5))
-        addonLink.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.addon.hostHintBadge"].waitForExistence(timeout: 5))
-        app.buttons["admin.settings.addon.testButton"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.addon.testResult"].waitForExistence(timeout: 5))
+        let providersLink = app.buttons["admin.settings.providersLink"]
+        XCTAssertTrue(providersLink.waitForExistence(timeout: 5))
+        providersLink.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.providers.root"].waitForExistence(timeout: 5))
+        let aioProviderRow = app.buttons["admin.settings.providers.row.aiostreams"]
+        XCTAssertTrue(aioProviderRow.waitForExistence(timeout: 5))
+        aioProviderRow.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.provider.secretBadge.manifestUrl"].waitForExistence(timeout: 5))
+        let aioTestButton = app.buttons["admin.settings.provider.testButton"]
+        if !aioTestButton.isHittable { app.swipeUp() }
+        XCTAssertTrue(aioTestButton.waitForExistence(timeout: 5))
+        aioTestButton.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.provider.testResult"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let jellyfinLink = app.buttons["admin.settings.jellyfinLink"]
@@ -557,6 +565,9 @@ final class BroWatchUITests: XCTestCase {
         downloaderLink.tap()
         XCTAssertTrue(app.descendants(matching: .any)["admin.settings.downloader.concurrentStepper"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["admin.settings.downloader.splitStepper"].waitForExistence(timeout: 5))
+        let overridesCard = app.descendants(matching: .any)["admin.settings.downloader.providerOverridesCard"]
+        if !overridesCard.isHittable { app.swipeUp() }
+        XCTAssertTrue(overridesCard.waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let creditsSettingsLink = app.buttons["admin.settings.creditsLink"]
@@ -1325,7 +1336,7 @@ final class BroWatchUITests: XCTestCase {
             let settingsLink = app.buttons["admin.hub.settingsLink"]
             XCTAssertTrue(settingsLink.waitForExistence(timeout: 5))
             settingsLink.tap()
-            XCTAssertTrue(app.buttons["admin.settings.streamAddonLink"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["admin.settings.providersLink"].waitForExistence(timeout: 5))
             try saveScreenshot("\(mode)-settings.png")
 
             app.terminate()
@@ -1356,39 +1367,83 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(settingsLink.waitForExistence(timeout: 5))
         settingsLink.tap()
 
-        let openlistLink = app.buttons["admin.settings.openlistLink"]
-        if !openlistLink.isHittable { app.swipeUp() }
-        XCTAssertTrue(openlistLink.waitForExistence(timeout: 5))
-        openlistLink.tap()
+        let providersLink = app.buttons["admin.settings.providersLink"]
+        XCTAssertTrue(providersLink.waitForExistence(timeout: 5))
+        providersLink.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.providers.root"].waitForExistence(timeout: 5))
 
-        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.openlist.root"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.openlist.tokenSavedBadge"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.openlist.downloadModePicker"].waitForExistence(timeout: 5))
+        // Inline toggle Direct URLs off and back on
+        let directToggle = app.switches["admin.settings.providers.toggle.direct_url"]
+        XCTAssertTrue(directToggle.waitForExistence(timeout: 5))
+        directToggle.tap()
+        directToggle.tap()
 
-        // Test clear token confirmation alert appears and can be cancelled
-        let clearToggle = app.switches["admin.settings.openlist.clearTokenToggle"]
+        // Open dynamic OpenList provider detail view
+        let openlistRow = app.buttons["admin.settings.providers.row.openlist"]
+        XCTAssertTrue(openlistRow.waitForExistence(timeout: 5))
+        openlistRow.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.provider.root"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.provider.secretBadge.token"].waitForExistence(timeout: 5))
+        let modePicker = app.descendants(matching: .any)["admin.settings.provider.field.downloadMode"]
+        for _ in 0..<3 where !modePicker.exists || !modePicker.isHittable { app.swipeUp() }
+        XCTAssertTrue(modePicker.waitForExistence(timeout: 5))
+
+        // Test clear secret confirmation alert appears and can be cancelled
+        let clearToggle = app.switches["admin.settings.provider.clearToggle.token"]
+        for _ in 0..<3 where !clearToggle.exists || !clearToggle.isHittable { app.swipeDown() }
         if !clearToggle.isHittable { app.swipeUp() }
         XCTAssertTrue(clearToggle.waitForExistence(timeout: 5))
         clearToggle.tap()
-        let cancelClear = app.alerts["Clear OpenList Admin Token?"].buttons["Cancel"]
+        let cancelClear = app.alerts["Clear API Token?"].buttons["Cancel"]
         XCTAssertTrue(cancelClear.waitForExistence(timeout: 5))
         cancelClear.tap()
 
         // Test connection renders discovered drives
-        let testBtn = app.buttons["admin.settings.openlist.testButton"]
-        if !testBtn.isHittable { app.swipeUp() }
+        let testBtn = app.buttons["admin.settings.provider.testButton"]
+        for _ in 0..<4 where !testBtn.exists || !testBtn.isHittable { app.swipeUp() }
         XCTAssertTrue(testBtn.waitForExistence(timeout: 5))
         testBtn.tap()
 
-        let testResult = app.descendants(matching: .any)["admin.settings.openlist.testResult"]
+        let testResult = app.descendants(matching: .any)["admin.settings.provider.testResult"]
         if !testResult.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(testResult.waitForExistence(timeout: 5))
 
-        // Save OpenList settings shows success banner
-        let saveBtn = app.buttons["admin.settings.openlist.saveButton"]
+        // Enable custom per-provider concurrency limit
+        let concurrentToggle = app.switches["admin.settings.provider.limits.concurrentToggle"]
+        for _ in 0..<5 where !concurrentToggle.exists || !concurrentToggle.isHittable { app.swipeUp() }
+        XCTAssertTrue(concurrentToggle.waitForExistence(timeout: 5))
+        if concurrentToggle.switches.firstMatch.exists {
+            concurrentToggle.switches.firstMatch.tap()
+        } else {
+            concurrentToggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        if (concurrentToggle.value as? String) != "1" {
+            concurrentToggle.tap()
+        }
+        let concurrentStepper = app.descendants(matching: .any)["admin.settings.provider.limits.concurrentStepper"]
+        if !concurrentStepper.exists { app.swipeUp() }
+        XCTAssertTrue(concurrentStepper.waitForExistence(timeout: 5))
+
+        // Save provider settings shows success banner
+        let saveBtn = app.buttons["admin.settings.provider.saveButton"]
         XCTAssertTrue(saveBtn.waitForExistence(timeout: 5))
         saveBtn.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.openlist.successBanner"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.provider.successBanner"].waitForExistence(timeout: 5))
+
+        // Navigate back to Server Settings -> Downloader and confirm Per-Provider Overrides card lists OpenList
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        let downloaderLink = app.buttons["admin.settings.downloaderLink"]
+        XCTAssertTrue(downloaderLink.waitForExistence(timeout: 5))
+        downloaderLink.tap()
+
+        let openlistOverrideRow = app.buttons["admin.settings.downloader.override.openlist"]
+        for _ in 0..<4 where !openlistOverrideRow.exists || !openlistOverrideRow.isHittable { app.swipeUp() }
+        XCTAssertTrue(openlistOverrideRow.waitForExistence(timeout: 5))
+        openlistOverrideRow.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.provider.root"].waitForExistence(timeout: 5))
     }
 
     @MainActor
