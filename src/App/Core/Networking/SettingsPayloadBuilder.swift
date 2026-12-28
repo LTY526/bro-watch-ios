@@ -136,6 +136,20 @@ struct TestOpenSubtitlesDraft: Equatable, Sendable {
     var clearPassword: Bool
 }
 
+struct OpenListDraft: Equatable, Sendable {
+    var openlistEnabled: Bool
+    var openlistUrl: String
+    var tokenInput: String
+    var clearToken: Bool
+    var openlistDownloadMode: OpenListDownloadMode
+}
+
+struct TestOpenListDraft: Equatable, Sendable {
+    var openlistUrl: String
+    var tokenInput: String
+    var clearToken: Bool
+}
+
 enum SettingsPayloadBuilder: Sendable {
     static let maxAdminEmailRecipients = 50
     static let maxSecretLength = 512
@@ -883,6 +897,79 @@ enum SettingsPayloadBuilder: Sendable {
             payload.clearOpensubtitlesPassword = true
         } else if !trimmedPassword.isEmpty {
             payload.opensubtitlesPassword = trimmedPassword
+        }
+
+        return payload
+    }
+
+    // MARK: - OpenList Helpers & Payloads
+
+    static func validateOpenListDraft(_ draft: OpenListDraft) -> String? {
+        let trimmedUrl = draft.openlistUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedUrl.isEmpty && !isValidHTTPURL(trimmedUrl) {
+            return "OpenList URL must be a valid http:// or https:// address."
+        }
+
+        let trimmedToken = draft.tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.tokenInput.count > maxSecretLength {
+            return "OpenList token must be at most \(maxSecretLength) characters."
+        }
+        if draft.clearToken && !trimmedToken.isEmpty {
+            return "Cannot set a new OpenList token and clear the stored token at the same time."
+        }
+
+        return nil
+    }
+
+    static func validateTestOpenListDraft(_ draft: TestOpenListDraft) -> String? {
+        let trimmedUrl = draft.openlistUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedUrl.isEmpty && !isValidHTTPURL(trimmedUrl) {
+            return "OpenList URL must be a valid http:// or https:// address."
+        }
+
+        let trimmedToken = draft.tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.tokenInput.count > maxSecretLength {
+            return "OpenList token must be at most \(maxSecretLength) characters."
+        }
+        if draft.clearToken && !trimmedToken.isEmpty {
+            return "Cannot set a new OpenList token and clear the stored token at the same time."
+        }
+
+        return nil
+    }
+
+    static func buildOpenListUpdatePayload(_ draft: OpenListDraft) -> UpdateSettingsPayload {
+        let trimmedUrl = draft.openlistUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedUrl = trimmedUrl.replacingOccurrences(of: #"/+$"#, with: "", options: .regularExpression)
+
+        var payload = UpdateSettingsPayload()
+        payload.openlistEnabled = draft.openlistEnabled
+        payload.openlistUrl = normalizedUrl.isEmpty ? .clear : .value(normalizedUrl)
+        payload.openlistDownloadMode = draft.openlistDownloadMode
+
+        let trimmedToken = draft.tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.clearToken {
+            payload.clearOpenlistToken = true
+        } else if !trimmedToken.isEmpty {
+            payload.openlistToken = trimmedToken
+        }
+
+        return payload
+    }
+
+    static func buildTestOpenListPayload(_ draft: TestOpenListDraft) -> TestOpenListPayload {
+        let trimmedUrl = draft.openlistUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedUrl = trimmedUrl.replacingOccurrences(of: #"/+$"#, with: "", options: .regularExpression)
+
+        var payload = TestOpenListPayload(
+            openlistUrl: normalizedUrl.isEmpty ? .clear : .value(normalizedUrl)
+        )
+
+        let trimmedToken = draft.tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.clearToken {
+            payload.clearOpenlistToken = true
+        } else if !trimmedToken.isEmpty {
+            payload.openlistToken = trimmedToken
         }
 
         return payload

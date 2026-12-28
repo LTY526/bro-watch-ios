@@ -161,6 +161,22 @@ struct ServerSettingsView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("admin.settings.subtitlesLink")
+
+                            NavigationLink {
+                                OpenListSettingsView(server: server, store: store)
+                            } label: {
+                                let modeLabel = settings.openlistDownloadMode.displayName
+                                settingsRow(
+                                    title: "OpenList Cloud Drive",
+                                    subtitle: settings.openlistEnabled
+                                        ? "\(settings.openlistUrl ?? "URL not set") · \(modeLabel)"
+                                        : "Disabled · \(modeLabel)",
+                                    icon: "externaldrive.connected.to.line.below",
+                                    badge: settings.openlistEnabled ? modeLabel : "Off"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("admin.settings.openlistLink")
                         }
                     }
                 }

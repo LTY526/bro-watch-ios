@@ -101,6 +101,163 @@ enum DownloadsSegment: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+// MARK: - External Source Provenance & Subtitle Attachments
+
+enum DownloadSourceProvider: Equatable, Hashable, Sendable, Codable {
+    case aiostreams
+    case openlist
+    case directUrl
+    case unknown(String)
+
+    init(rawValue: String) {
+        switch rawValue.lowercased() {
+        case "aiostreams": self = .aiostreams
+        case "openlist": self = .openlist
+        case "direct_url": self = .directUrl
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .aiostreams: "aiostreams"
+        case .openlist: "openlist"
+        case .directUrl: "direct_url"
+        case .unknown(let value): value
+        }
+    }
+
+    var displayLabel: String {
+        switch self {
+        case .aiostreams: "AIOStreams"
+        case .openlist: "OpenList"
+        case .directUrl: "Direct URL"
+        case .unknown(let value):
+            value.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+enum DownloadFileRole: Equatable, Hashable, Sendable, Codable {
+    case video
+    case uncategorized
+    case unknown(String)
+
+    init(rawValue: String) {
+        switch rawValue.lowercased() {
+        case "video": self = .video
+        case "uncategorized": self = .uncategorized
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    var rawValue: String {
+        switch self {
+        case .video: "video"
+        case .uncategorized: "uncategorized"
+        case .unknown(let value): value
+        }
+    }
+
+    var displayLabel: String {
+        switch self {
+        case .video: "Video"
+        case .uncategorized: "Extra"
+        case .unknown(let value):
+            value.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+enum DownloadSourceRefKind: String, Codable, Equatable, Hashable, Sendable {
+    case openlist
+}
+
+struct DownloadSourceRef: Codable, Equatable, Hashable, Sendable {
+    let kind: DownloadSourceRefKind
+    let path: String
+
+    init(kind: DownloadSourceRefKind = .openlist, path: String) {
+        self.kind = kind
+        self.path = path
+    }
+
+    static func openlist(path: String) -> DownloadSourceRef {
+        DownloadSourceRef(kind: .openlist, path: path)
+    }
+}
+
+struct ExternalSubtitleInputPayload: Codable, Equatable, Hashable, Sendable {
+    let language: String
+    let `extension`: String?
+    let originalFilename: String?
+    let sourceRef: DownloadSourceRef?
+    let sourceUrl: String?
+    let sourceHeaders: [String: String]?
+
+    init(
+        language: String,
+        extension: String? = nil,
+        originalFilename: String? = nil,
+        sourceRef: DownloadSourceRef? = nil,
+        sourceUrl: String? = nil,
+        sourceHeaders: [String: String]? = nil
+    ) {
+        self.language = language
+        self.extension = `extension`
+        self.originalFilename = originalFilename
+        self.sourceRef = sourceRef
+        self.sourceUrl = sourceUrl
+        self.sourceHeaders = sourceHeaders
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case language, `extension`, originalFilename, sourceRef, sourceUrl, sourceHeaders
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(language, forKey: .language)
+        if let ext = `extension`?.trimmingCharacters(in: .whitespacesAndNewlines), !ext.isEmpty {
+            try container.encode(ext, forKey: .extension)
+        }
+        if let originalFilename {
+            try container.encode(originalFilename, forKey: .originalFilename)
+        }
+        if let sourceRef {
+            try container.encode(sourceRef, forKey: .sourceRef)
+        }
+        if let sourceUrl = sourceUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !sourceUrl.isEmpty {
+            try container.encode(sourceUrl, forKey: .sourceUrl)
+        }
+        if let sourceHeaders, !sourceHeaders.isEmpty {
+            try container.encode(sourceHeaders, forKey: .sourceHeaders)
+        }
+    }
+}
+
 // MARK: - Download DTOs
 
 struct DownloadDTO: Codable, Equatable, Identifiable, Sendable {
@@ -116,6 +273,8 @@ struct DownloadDTO: Codable, Equatable, Identifiable, Sendable {
     let aria2Gid: String?
     let sourceUrlRedacted: String?
     let sourceFingerprint: [String: JSONValue]?
+    let sourceProvider: DownloadSourceProvider
+    let fileRole: DownloadFileRole
     let destinationRoot: String
     let destinationBaseDir: String?
     let destinationPath: String
@@ -161,7 +320,9 @@ struct DownloadDTO: Codable, Equatable, Identifiable, Sendable {
         createdBy: Int?,
         createdAt: Int64,
         updatedAt: Int64,
-        completedAt: Int64?
+        completedAt: Int64?,
+        sourceProvider: DownloadSourceProvider = .aiostreams,
+        fileRole: DownloadFileRole = .video
     ) {
         self.id = id
         self.requestId = requestId
@@ -175,6 +336,8 @@ struct DownloadDTO: Codable, Equatable, Identifiable, Sendable {
         self.aria2Gid = aria2Gid
         self.sourceUrlRedacted = sourceUrlRedacted
         self.sourceFingerprint = sourceFingerprint
+        self.sourceProvider = sourceProvider
+        self.fileRole = fileRole
         self.destinationRoot = destinationRoot
         self.destinationBaseDir = destinationBaseDir
         self.destinationPath = destinationPath
@@ -196,7 +359,8 @@ struct DownloadDTO: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, requestId, requestItemId, mediaType, imdbId, title
         case seasonKey, episodeKey, status, aria2Gid, sourceUrlRedacted
-        case sourceFingerprint, destinationRoot, destinationBaseDir, destinationPath
+        case sourceFingerprint, sourceProvider, fileRole
+        case destinationRoot, destinationBaseDir, destinationPath
         case stagingDir, collisionPolicy, jellyfinNaming, expectedBytes
         case downloadedBytes, totalBytes, speedBytes, etaSeconds
         case errorMessage, createdBy, createdAt, updatedAt, completedAt
@@ -216,6 +380,8 @@ struct DownloadDTO: Codable, Equatable, Identifiable, Sendable {
         aria2Gid = try container.decodeIfPresent(String.self, forKey: .aria2Gid)
         sourceUrlRedacted = try container.decodeIfPresent(String.self, forKey: .sourceUrlRedacted)
         sourceFingerprint = try? container.decodeIfPresent([String: JSONValue].self, forKey: .sourceFingerprint)
+        sourceProvider = (try? container.decodeIfPresent(DownloadSourceProvider.self, forKey: .sourceProvider)) ?? .aiostreams
+        fileRole = (try? container.decodeIfPresent(DownloadFileRole.self, forKey: .fileRole)) ?? .video
         destinationRoot = (try? container.decodeIfPresent(String.self, forKey: .destinationRoot)) ?? ""
         destinationBaseDir = try container.decodeIfPresent(String.self, forKey: .destinationBaseDir)
         destinationPath = (try? container.decodeIfPresent(String.self, forKey: .destinationPath)) ?? ""
@@ -285,7 +451,12 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
     let season: Int?
     let episode: Int?
     let episodeTitle: String?
-    let sourceUrl: String
+    let sourceUrl: String?
+    let sourceRef: DownloadSourceRef?
+    let sourceProvider: DownloadSourceProvider?
+    let fileRole: DownloadFileRole?
+    let skipRedirectResolve: Bool?
+    let splitOverride: Int?
     let sourceHeaders: [String: String]?
     let sourceFingerprint: [String: JSONValue]?
     let destinationBaseDir: String
@@ -296,6 +467,7 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
     let collisionPolicy: CollisionPolicy?
     let expectedBytes: Int64?
     let subtitles: [SubtitleSelectionInput]?
+    let externalSubtitles: [ExternalSubtitleInputPayload]?
 
     init(
         requestId: Int?,
@@ -308,7 +480,7 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         season: Int?,
         episode: Int?,
         episodeTitle: String?,
-        sourceUrl: String,
+        sourceUrl: String? = nil,
         sourceHeaders: [String: String]?,
         sourceFingerprint: [String: JSONValue]?,
         destinationBaseDir: String,
@@ -318,7 +490,13 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         smartNaming: Bool?,
         collisionPolicy: CollisionPolicy?,
         expectedBytes: Int64?,
-        subtitles: [SubtitleSelectionInput]? = nil
+        subtitles: [SubtitleSelectionInput]? = nil,
+        sourceRef: DownloadSourceRef? = nil,
+        sourceProvider: DownloadSourceProvider? = nil,
+        fileRole: DownloadFileRole? = nil,
+        skipRedirectResolve: Bool? = nil,
+        splitOverride: Int? = nil,
+        externalSubtitles: [ExternalSubtitleInputPayload]? = nil
     ) {
         self.requestId = requestId
         self.requestItemId = requestItemId
@@ -331,6 +509,11 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         self.episode = episode
         self.episodeTitle = episodeTitle
         self.sourceUrl = sourceUrl
+        self.sourceRef = sourceRef
+        self.sourceProvider = sourceProvider
+        self.fileRole = fileRole
+        self.skipRedirectResolve = skipRedirectResolve
+        self.splitOverride = splitOverride
         self.sourceHeaders = sourceHeaders
         self.sourceFingerprint = sourceFingerprint
         self.destinationBaseDir = destinationBaseDir
@@ -341,13 +524,17 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         self.collisionPolicy = collisionPolicy
         self.expectedBytes = expectedBytes
         self.subtitles = subtitles
+        self.externalSubtitles = externalSubtitles
     }
 
     private enum CodingKeys: String, CodingKey {
         case requestId, requestItemId, mediaType, imdbId, title, year, posterUrl
-        case season, episode, episodeTitle, sourceUrl, sourceHeaders, sourceFingerprint
+        case season, episode, episodeTitle, sourceUrl, sourceRef, sourceProvider
+        case fileRole, skipRedirectResolve, splitOverride
+        case sourceHeaders, sourceFingerprint
         case destinationBaseDir, originalFilename, `extension`
-        case useJellyfinNaming, smartNaming, collisionPolicy, expectedBytes, subtitles
+        case useJellyfinNaming, smartNaming, collisionPolicy, expectedBytes
+        case subtitles, externalSubtitles
     }
 
     func encode(to encoder: Encoder) throws {
@@ -364,7 +551,14 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         if let season { try container.encode(season, forKey: .season) }
         if let episode { try container.encode(episode, forKey: .episode) }
         if let episodeTitle { try container.encode(episodeTitle, forKey: .episodeTitle) }
-        try container.encode(sourceUrl, forKey: .sourceUrl)
+        if let sourceUrl = sourceUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !sourceUrl.isEmpty {
+            try container.encode(sourceUrl, forKey: .sourceUrl)
+        }
+        if let sourceRef { try container.encode(sourceRef, forKey: .sourceRef) }
+        if let sourceProvider { try container.encode(sourceProvider, forKey: .sourceProvider) }
+        if let fileRole { try container.encode(fileRole, forKey: .fileRole) }
+        if let skipRedirectResolve { try container.encode(skipRedirectResolve, forKey: .skipRedirectResolve) }
+        if let splitOverride { try container.encode(splitOverride, forKey: .splitOverride) }
         if let sourceHeaders { try container.encode(sourceHeaders, forKey: .sourceHeaders) }
         if let sourceFingerprint { try container.encode(sourceFingerprint, forKey: .sourceFingerprint) }
         try container.encode(destinationBaseDir, forKey: .destinationBaseDir)
@@ -374,7 +568,12 @@ struct EnqueueDownloadPayload: Encodable, Equatable, Sendable {
         if let smartNaming { try container.encode(smartNaming, forKey: .smartNaming) }
         if let collisionPolicy { try container.encode(collisionPolicy, forKey: .collisionPolicy) }
         if let expectedBytes, expectedBytes > 0 { try container.encode(expectedBytes, forKey: .expectedBytes) }
-        if let subtitles, !subtitles.isEmpty { try container.encode(subtitles, forKey: .subtitles) }
+        if fileRole != .uncategorized {
+            if let subtitles, !subtitles.isEmpty { try container.encode(subtitles, forKey: .subtitles) }
+            if let externalSubtitles, !externalSubtitles.isEmpty {
+                try container.encode(externalSubtitles, forKey: .externalSubtitles)
+            }
+        }
     }
 }
 
@@ -388,32 +587,43 @@ struct RetryDownloadPayload: Encodable, Equatable, Sendable {
     let expectedBytes: Int64?
     let collisionPolicy: CollisionPolicy?
     let sourceFingerprint: [String: JSONValue]?
+    let skipRedirectResolve: Bool?
+    let splitOverride: Int?
 
     init(
         url: String? = nil,
         headers: [String: String]? = nil,
         expectedBytes: Int64? = nil,
         collisionPolicy: CollisionPolicy? = nil,
-        sourceFingerprint: [String: JSONValue]? = nil
+        sourceFingerprint: [String: JSONValue]? = nil,
+        skipRedirectResolve: Bool? = nil,
+        splitOverride: Int? = nil
     ) {
         self.url = url
         self.headers = headers
         self.expectedBytes = expectedBytes
         self.collisionPolicy = collisionPolicy
         self.sourceFingerprint = sourceFingerprint
+        self.skipRedirectResolve = skipRedirectResolve
+        self.splitOverride = splitOverride
     }
 
     private enum CodingKeys: String, CodingKey {
         case url, headers, expectedBytes, collisionPolicy, sourceFingerprint
+        case skipRedirectResolve, splitOverride
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        if let url { try container.encode(url, forKey: .url) }
+        if let url = url?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
+            try container.encode(url, forKey: .url)
+        }
         if let headers { try container.encode(headers, forKey: .headers) }
         if let expectedBytes, expectedBytes > 0 { try container.encode(expectedBytes, forKey: .expectedBytes) }
         if let collisionPolicy { try container.encode(collisionPolicy, forKey: .collisionPolicy) }
         if let sourceFingerprint { try container.encode(sourceFingerprint, forKey: .sourceFingerprint) }
+        if let skipRedirectResolve { try container.encode(skipRedirectResolve, forKey: .skipRedirectResolve) }
+        if let splitOverride { try container.encode(splitOverride, forKey: .splitOverride) }
     }
 }
 

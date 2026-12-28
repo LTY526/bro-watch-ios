@@ -961,4 +961,127 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(mockResponse.ok)
         #endif
     }
+
+    func testOpenListEndpointAndDebugMockRoutes() async throws {
+        let seen = LockedBox<(method: String, path: String, body: String)?>(nil)
+        StubURLProtocol.setHandler { request in
+            let url = try XCTUnwrap(request.url)
+            let body = StubURLProtocol.readBody(from: request)
+            seen.value = (request.httpMethod ?? "", url.path, body)
+            return StubURLProtocol.jsonResponse(
+                url: url,
+                status: 200,
+                body: #"{"ok":true,"drives":[{"name":"baidu","path":"/baidu"},{"name":"quark","path":"/quark"}]}"#
+            )
+        }
+
+        let client = makeClient()
+        let serverID = UUID()
+        let testPayload = SettingsPayloadBuilder.buildTestOpenListPayload(
+            TestOpenListDraft(
+                openlistUrl: "http://192.168.1.50:5244/",
+                tokenInput: "ol-secret",
+                clearToken: false
+            )
+        )
+        let result = try await client.testOpenList(
+            baseURL: "https://watch.example.com",
+            token: "tok",
+            serverID: serverID,
+            payload: testPayload
+        )
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(result.drives?.map(\.path), ["/baidu", "/quark"])
+
+        let call = try XCTUnwrap(seen.value)
+        XCTAssertEqual(call.method, "POST")
+        XCTAssertEqual(call.path, "/api/settings/test-openlist")
+        let bodyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(call.body.utf8)) as? [String: Any])
+        XCTAssertEqual(bodyJSON["openlistUrl"] as? String, "http://192.168.1.50:5244")
+        XCTAssertEqual(bodyJSON["openlistToken"] as? String, "ol-secret")
+        XCTAssertNil(bodyJSON["clearOpenlistToken"])
+
+        #if DEBUG
+        DebugMockURLProtocol.configure(scenario: "admin")
+        let mockClient = BroWatchAPIClient(protocolClasses: [DebugMockURLProtocol.self])
+
+        let mockTest = try await mockClient.testOpenList(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID
+        )
+        XCTAssertTrue(mockTest.ok)
+        XCTAssertEqual(mockTest.drives?.count, 2)
+
+        let clearedTest = try await mockClient.testOpenList(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            payload: TestOpenListPayload(openlistUrl: .clear)
+        )
+        XCTAssertFalse(clearedTest.ok)
+        XCTAssertNotNil(clearedTest.error)
+
+        let updated = try await mockClient.updateSettings(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            payload: SettingsPayloadBuilder.buildOpenListUpdatePayload(
+                OpenListDraft(
+                    openlistEnabled: true,
+                    openlistUrl: "https://openlist.home.arpa/",
+                    tokenInput: "",
+                    clearToken: true,
+                    openlistDownloadMode: .direct
+                )
+            )
+        )
+        XCTAssertTrue(updated.settings.openlistEnabled)
+        XCTAssertEqual(updated.settings.openlistUrl, "https://openlist.home.arpa")
+        XCTAssertFalse(updated.settings.hasOpenlistToken)
+        XCTAssertEqual(updated.settings.openlistDownloadMode, .direct)
+
+        // V02: Uncategorized downloads must never appear in mock /api/subtitles/targets
+        let uncatResp = try await mockClient.enqueueDownload(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            payload: EnqueueDownloadPayload(
+                requestId: nil,
+                requestItemId: nil,
+                mediaType: .movie,
+                imdbId: "tt9999999",
+                title: "Extras Pack",
+                year: "2026",
+                season: nil,
+                episode: nil,
+                episodeTitle: nil,
+                sourceUrl: nil,
+                sourceHeaders: nil,
+                sourceFingerprint: nil,
+                destinationBaseDir: "/media/movies",
+                originalFilename: "README.txt",
+                extension: ".txt",
+                useJellyfinNaming: true,
+                smartNaming: nil,
+                collisionPolicy: .error,
+                expectedBytes: 128,
+                sourceRef: .openlist(path: "/baidu/Extras/README.txt"),
+                sourceProvider: .openlist,
+                fileRole: .uncategorized
+            )
+        )
+        XCTAssertEqual(uncatResp.download.fileRole, .uncategorized)
+        XCTAssertEqual(uncatResp.download.sourceProvider, .openlist)
+
+        let targetsResp = try await mockClient.fetchSubtitleTargets(
+            baseURL: "https://mock.bro-watch.local",
+            token: "mock-token",
+            serverID: serverID,
+            mediaType: .movie,
+            imdbId: "tt9999999"
+        )
+        XCTAssertTrue(targetsResp.targets.isEmpty)
+        #endif
+    }
 }

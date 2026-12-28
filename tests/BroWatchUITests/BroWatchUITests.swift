@@ -1331,4 +1331,63 @@ final class BroWatchUITests: XCTestCase {
             app.terminate()
         }
     }
+
+    @MainActor
+    func testAdminOpenListSettingsFlow() {
+        let app = launchApp(appearance: "dark", scenario: "admin")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("admin")
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        app.tabBars.buttons["Admin"].tap()
+        let settingsLink = app.buttons["admin.hub.settingsLink"]
+        XCTAssertTrue(settingsLink.waitForExistence(timeout: 5))
+        settingsLink.tap()
+
+        let openlistLink = app.buttons["admin.settings.openlistLink"]
+        if !openlistLink.isHittable { app.swipeUp() }
+        XCTAssertTrue(openlistLink.waitForExistence(timeout: 5))
+        openlistLink.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.openlist.root"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.openlist.tokenSavedBadge"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.openlist.downloadModePicker"].waitForExistence(timeout: 5))
+
+        // Test clear token confirmation alert appears and can be cancelled
+        let clearToggle = app.switches["admin.settings.openlist.clearTokenToggle"]
+        if !clearToggle.isHittable { app.swipeUp() }
+        XCTAssertTrue(clearToggle.waitForExistence(timeout: 5))
+        clearToggle.tap()
+        let cancelClear = app.alerts["Clear OpenList Admin Token?"].buttons["Cancel"]
+        XCTAssertTrue(cancelClear.waitForExistence(timeout: 5))
+        cancelClear.tap()
+
+        // Test connection renders discovered drives
+        let testBtn = app.buttons["admin.settings.openlist.testButton"]
+        if !testBtn.isHittable { app.swipeUp() }
+        XCTAssertTrue(testBtn.waitForExistence(timeout: 5))
+        testBtn.tap()
+
+        let testResult = app.descendants(matching: .any)["admin.settings.openlist.testResult"]
+        if !testResult.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(testResult.waitForExistence(timeout: 5))
+
+        // Save OpenList settings shows success banner
+        let saveBtn = app.buttons["admin.settings.openlist.saveButton"]
+        XCTAssertTrue(saveBtn.waitForExistence(timeout: 5))
+        saveBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["admin.settings.openlist.successBanner"].waitForExistence(timeout: 5))
+    }
 }

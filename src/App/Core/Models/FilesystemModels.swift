@@ -179,10 +179,42 @@ struct PreviewPathPayload: Encodable, Equatable, Sendable {
     let useJellyfinNaming: Bool
     let smartNaming: Bool?
     let collisionPolicy: CollisionPolicy
+    let fileRole: DownloadFileRole?
+
+    init(
+        baseDir: String,
+        mediaType: CatalogMediaType,
+        title: String,
+        year: String?,
+        season: Int?,
+        episode: Int?,
+        episodeTitle: String?,
+        originalFilename: String?,
+        extension: String?,
+        useJellyfinNaming: Bool,
+        smartNaming: Bool?,
+        collisionPolicy: CollisionPolicy,
+        fileRole: DownloadFileRole? = nil
+    ) {
+        self.baseDir = baseDir
+        self.mediaType = mediaType
+        self.title = title
+        self.year = year
+        self.season = season
+        self.episode = episode
+        self.episodeTitle = episodeTitle
+        self.originalFilename = originalFilename
+        self.extension = `extension`
+        self.useJellyfinNaming = useJellyfinNaming
+        self.smartNaming = smartNaming
+        self.collisionPolicy = collisionPolicy
+        self.fileRole = fileRole
+    }
 
     private enum CodingKeys: String, CodingKey {
         case baseDir, mediaType, title, year, season, episode, episodeTitle
         case originalFilename, `extension`, useJellyfinNaming, smartNaming, collisionPolicy
+        case fileRole
     }
 
     func encode(to encoder: Encoder) throws {
@@ -213,6 +245,9 @@ struct PreviewPathPayload: Encodable, Equatable, Sendable {
             try container.encode(smartNaming, forKey: .smartNaming)
         }
         try container.encode(collisionPolicy, forKey: .collisionPolicy)
+        if let fileRole {
+            try container.encode(fileRole, forKey: .fileRole)
+        }
     }
 }
 
@@ -256,6 +291,9 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
     let libraryRoots: [DownloadLibraryRootPreset]
     let hasOpensubtitlesApiKey: Bool
     let subtitlePreferredLanguages: [String]
+    let hasAIOStreamsUrl: Bool
+    let openlistEnabled: Bool
+    let openlistDownloadMode: OpenListDownloadMode
 
     init(
         cachedOnlyDefault: Bool = true,
@@ -263,7 +301,10 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
         jellyfinEnabled: Bool = false,
         libraryRoots: [DownloadLibraryRootPreset] = [],
         hasOpensubtitlesApiKey: Bool = false,
-        subtitlePreferredLanguages: [String] = SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
+        subtitlePreferredLanguages: [String] = SettingsPayloadBuilder.defaultSubtitlePreferredLanguages,
+        hasAIOStreamsUrl: Bool = false,
+        openlistEnabled: Bool = false,
+        openlistDownloadMode: OpenListDownloadMode = .proxy
     ) {
         self.cachedOnlyDefault = cachedOnlyDefault
         self.jellyfinNamingEnabled = jellyfinNamingEnabled
@@ -271,11 +312,15 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
         self.libraryRoots = libraryRoots
         self.hasOpensubtitlesApiKey = hasOpensubtitlesApiKey
         self.subtitlePreferredLanguages = subtitlePreferredLanguages
+        self.hasAIOStreamsUrl = hasAIOStreamsUrl
+        self.openlistEnabled = openlistEnabled
+        self.openlistDownloadMode = openlistDownloadMode
     }
 
     private enum CodingKeys: String, CodingKey {
         case cachedOnlyDefault, jellyfinNamingEnabled, jellyfinEnabled, libraryRoots
         case hasOpensubtitlesApiKey, subtitlePreferredLanguages
+        case hasAIOStreamsUrl, openlistEnabled, openlistDownloadMode
     }
 
     init(from decoder: Decoder) throws {
@@ -287,6 +332,9 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
         hasOpensubtitlesApiKey = (try? container.decodeIfPresent(Bool.self, forKey: .hasOpensubtitlesApiKey)) ?? false
         subtitlePreferredLanguages = (try? container.decodeIfPresent([String].self, forKey: .subtitlePreferredLanguages))
             ?? SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
+        hasAIOStreamsUrl = (try? container.decodeIfPresent(Bool.self, forKey: .hasAIOStreamsUrl)) ?? false
+        openlistEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .openlistEnabled)) ?? false
+        openlistDownloadMode = (try? container.decodeIfPresent(OpenListDownloadMode.self, forKey: .openlistDownloadMode)) ?? .proxy
     }
 }
 

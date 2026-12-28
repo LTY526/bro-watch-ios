@@ -562,4 +562,478 @@ final class SettingsPayloadTests: XCTestCase {
         XCTAssertNil(testJson["clearOpensubtitlesApiKey"])
         XCTAssertNil(testJson["clearOpensubtitlesPassword"])
     }
+
+    // MARK: - OpenList Settings Validation & Payloads (T04)
+
+    func testOpenListDraftValidation() {
+        let validKeep = OpenListDraft(
+            openlistEnabled: true,
+            openlistUrl: "  http://192.168.1.50:5244/  ",
+            tokenInput: "   ",
+            clearToken: false,
+            openlistDownloadMode: .proxy
+        )
+        XCTAssertNil(SettingsPayloadBuilder.validateOpenListDraft(validKeep))
+
+        let validBlankUrl = OpenListDraft(
+            openlistEnabled: false,
+            openlistUrl: "   ",
+            tokenInput: "",
+            clearToken: true,
+            openlistDownloadMode: .direct
+        )
+        XCTAssertNil(SettingsPayloadBuilder.validateOpenListDraft(validBlankUrl))
+
+        let invalidScheme = OpenListDraft(
+            openlistEnabled: true,
+            openlistUrl: "ftp://openlist.local:5244",
+            tokenInput: "",
+            clearToken: false,
+            openlistDownloadMode: .proxy
+        )
+        XCTAssertNotNil(SettingsPayloadBuilder.validateOpenListDraft(invalidScheme))
+
+        let invalidUrl = OpenListDraft(
+            openlistEnabled: true,
+            openlistUrl: "not-a-url",
+            tokenInput: "",
+            clearToken: false,
+            openlistDownloadMode: .proxy
+        )
+        XCTAssertNotNil(SettingsPayloadBuilder.validateOpenListDraft(invalidUrl))
+
+        let conflictingToken = OpenListDraft(
+            openlistEnabled: true,
+            openlistUrl: "https://openlist.example.com",
+            tokenInput: "new-secret-token",
+            clearToken: true,
+            openlistDownloadMode: .proxy
+        )
+        XCTAssertNotNil(SettingsPayloadBuilder.validateOpenListDraft(conflictingToken))
+
+        let conflictingTest = TestOpenListDraft(
+            openlistUrl: "https://openlist.example.com",
+            tokenInput: "new-secret-token",
+            clearToken: true
+        )
+        XCTAssertNotNil(SettingsPayloadBuilder.validateTestOpenListDraft(conflictingTest))
+
+        let oversizedToken = OpenListDraft(
+            openlistEnabled: true,
+            openlistUrl: "https://openlist.example.com",
+            tokenInput: String(repeating: "x", count: SettingsPayloadBuilder.maxSecretLength + 1),
+            clearToken: false,
+            openlistDownloadMode: .proxy
+        )
+        XCTAssertNotNil(SettingsPayloadBuilder.validateOpenListDraft(oversizedToken))
+    }
+
+    func testOpenListUpdateAndTestPayloadStrictWireEncoding() throws {
+        // Blank token is omitted so server preserves stored secret; trailing slashes stripped
+        let keepDraft = OpenListDraft(
+            openlistEnabled: true,
+            openlistUrl: "  http://192.168.1.50:5244///  ",
+            tokenInput: "   ",
+            clearToken: false,
+            openlistDownloadMode: .proxy
+        )
+        let keepJson = try encodeToDictionary(SettingsPayloadBuilder.buildOpenListUpdatePayload(keepDraft))
+        XCTAssertEqual(keepJson["openlistEnabled"] as? Bool, true)
+        XCTAssertEqual(keepJson["openlistUrl"] as? String, "http://192.168.1.50:5244")
+        XCTAssertEqual(keepJson["openlistDownloadMode"] as? String, "proxy")
+        XCTAssertNil(keepJson["openlistToken"])
+        XCTAssertNil(keepJson["clearOpenlistToken"])
+        XCTAssertEqual(keepJson.count, 3)
+
+        // New token sent without clear flag
+        let tokenDraft = OpenListDraft(
+            openlistEnabled: true,
+            openlistUrl: "https://openlist.example.com",
+            tokenInput: "  admin-token-xyz  ",
+            clearToken: false,
+            openlistDownloadMode: .direct
+        )
+        let tokenJson = try encodeToDictionary(SettingsPayloadBuilder.buildOpenListUpdatePayload(tokenDraft))
+        XCTAssertEqual(tokenJson["openlistToken"] as? String, "admin-token-xyz")
+        XCTAssertNil(tokenJson["clearOpenlistToken"])
+        XCTAssertEqual(tokenJson["openlistDownloadMode"] as? String, "direct")
+
+        // Clear flag encodes exclusively; blank URL encodes null
+        let clearDraft = OpenListDraft(
+            openlistEnabled: false,
+            openlistUrl: "   ",
+            tokenInput: "ignored",
+            clearToken: true,
+            openlistDownloadMode: .proxy
+        )
+        let clearJson = try encodeToDictionary(SettingsPayloadBuilder.buildOpenListUpdatePayload(clearDraft))
+        XCTAssertEqual(clearJson["openlistEnabled"] as? Bool, false)
+        XCTAssertTrue(clearJson["openlistUrl"] is NSNull)
+        XCTAssertEqual(clearJson["clearOpenlistToken"] as? Bool, true)
+        XCTAssertNil(clearJson["openlistToken"])
+
+        // Default TestOpenListPayload omits all fields (tests saved server config)
+        let emptyTestJson = try encodeToDictionary(TestOpenListPayload())
+        XCTAssertTrue(emptyTestJson.isEmpty)
+
+        // Draft test payload sends candidate overrides
+        let testDraft = TestOpenListDraft(
+            openlistUrl: "  http://192.168.1.50:5244/  ",
+            tokenInput: "  candidate-tok  ",
+            clearToken: false
+        )
+        let testJson = try encodeToDictionary(SettingsPayloadBuilder.buildTestOpenListPayload(testDraft))
+        XCTAssertEqual(testJson["openlistUrl"] as? String, "http://192.168.1.50:5244")
+        XCTAssertEqual(testJson["openlistToken"] as? String, "candidate-tok")
+        XCTAssertNil(testJson["clearOpenlistToken"])
+    }
+
+    // MARK: - Backward-Compatible Decoding & Multi-Source Wire Contracts (T04)
+
+    func testPublicSettingsAndDownloadDefaultsDecodePreAndPostT01Payloads() throws {
+        let legacyPublicSettingsJSON = """
+        {
+          "hasAIOStreamsUrl": true,
+          "aiostreamsHostHint": "addon.example.com",
+          "jellyfinEnabled": false,
+          "jellyfinUrl": null,
+          "hasJellyfinApiKey": false,
+          "jellyfinNamingEnabled": true,
+          "jellyfinExcludedLibraryIds": [],
+          "jellyfinExcludedTags": [],
+          "libraryRoots": [],
+          "maxConcurrentDownloads": 3,
+          "downloadSplit": 16,
+          "downloadSpeedLimit": "0",
+          "downloadPerFileSpeedLimit": "0",
+          "cachedOnlyDefault": true,
+          "creditsEnabled": true,
+          "defaultDailyCredits": 5,
+          "serverTimezone": "UTC",
+          "emailEnabled": false,
+          "emailProvider": "resend",
+          "emailFromAddress": null,
+          "emailFromName": "bro-watch",
+          "hasResendApiKey": false,
+          "smtpHost": null,
+          "smtpPort": 587,
+          "smtpSecure": false,
+          "smtpUser": null,
+          "hasSmtpPassword": false,
+          "adminEmailRecipients": [],
+          "adminDigest": {"mode": "debounce", "debounceMinutes": 10, "maxWaitMinutes": 60, "intervalHours": 4, "dailyTime": "09:00"},
+          "userDigest": {"mode": "debounce", "debounceMinutes": 5, "maxWaitMinutes": 30, "intervalHours": 4, "dailyTime": "09:00"},
+          "suppressEmailIfReadInApp": true,
+          "notifyAdminOnDownloadFailed": false
+        }
+        """
+        let legacySettings = try JSONDecoder().decode(PublicSettings.self, from: Data(legacyPublicSettingsJSON.utf8))
+        XCTAssertFalse(legacySettings.openlistEnabled)
+        XCTAssertNil(legacySettings.openlistUrl)
+        XCTAssertFalse(legacySettings.hasOpenlistToken)
+        XCTAssertEqual(legacySettings.openlistDownloadMode, .proxy)
+
+        let postT01PublicSettingsJSON = legacyPublicSettingsJSON.replacingOccurrences(
+            of: "\"notifyAdminOnDownloadFailed\": false",
+            with: """
+            "notifyAdminOnDownloadFailed": false,
+            "openlistEnabled": true,
+            "openlistUrl": "http://openlist.local:5244",
+            "hasOpenlistToken": true,
+            "openlistDownloadMode": "direct"
+            """
+        )
+        let postSettings = try JSONDecoder().decode(PublicSettings.self, from: Data(postT01PublicSettingsJSON.utf8))
+        XCTAssertTrue(postSettings.openlistEnabled)
+        XCTAssertEqual(postSettings.openlistUrl, "http://openlist.local:5244")
+        XCTAssertTrue(postSettings.hasOpenlistToken)
+        XCTAssertEqual(postSettings.openlistDownloadMode, .direct)
+
+        let unknownModeJSON = legacyPublicSettingsJSON.replacingOccurrences(
+            of: "\"notifyAdminOnDownloadFailed\": false",
+            with: "\"notifyAdminOnDownloadFailed\": false, \"openlistDownloadMode\": \"future_mode\""
+        )
+        let unknownModeSettings = try JSONDecoder().decode(PublicSettings.self, from: Data(unknownModeJSON.utf8))
+        XCTAssertEqual(unknownModeSettings.openlistDownloadMode, .proxy)
+
+        let legacyDefaults = try JSONDecoder().decode(
+            DownloadDefaultsSettings.self,
+            from: Data(#"{"cachedOnlyDefault":true,"jellyfinNamingEnabled":true}"#.utf8)
+        )
+        XCTAssertFalse(legacyDefaults.hasAIOStreamsUrl)
+        XCTAssertFalse(legacyDefaults.openlistEnabled)
+        XCTAssertEqual(legacyDefaults.openlistDownloadMode, .proxy)
+
+        let postDefaults = try JSONDecoder().decode(
+            DownloadDefaultsSettings.self,
+            from: Data(#"{"hasAIOStreamsUrl":true,"openlistEnabled":true,"openlistDownloadMode":"direct"}"#.utf8)
+        )
+        XCTAssertTrue(postDefaults.hasAIOStreamsUrl)
+        XCTAssertTrue(postDefaults.openlistEnabled)
+        XCTAssertEqual(postDefaults.openlistDownloadMode, .direct)
+    }
+
+    func testDownloadDTODefensiveDecodingAndUnknownFallbacks() throws {
+        let legacyDownloadJSON = """
+        {
+          "id": 10,
+          "mediaType": "movie",
+          "imdbId": "tt0133093",
+          "title": "The Matrix",
+          "status": "downloading"
+        }
+        """
+        let legacy = try JSONDecoder().decode(DownloadDTO.self, from: Data(legacyDownloadJSON.utf8))
+        XCTAssertEqual(legacy.sourceProvider, .aiostreams)
+        XCTAssertEqual(legacy.fileRole, .video)
+
+        let openlistDownloadJSON = """
+        {
+          "id": 11,
+          "mediaType": "series",
+          "imdbId": "tt11280740",
+          "title": "Severance",
+          "status": "queued",
+          "sourceProvider": "openlist",
+          "fileRole": "uncategorized"
+        }
+        """
+        let openlist = try JSONDecoder().decode(DownloadDTO.self, from: Data(openlistDownloadJSON.utf8))
+        XCTAssertEqual(openlist.sourceProvider, .openlist)
+        XCTAssertEqual(openlist.fileRole, .uncategorized)
+
+        let futureDownloadJSON = """
+        {
+          "id": 12,
+          "mediaType": "movie",
+          "imdbId": "tt0133093",
+          "title": "The Matrix",
+          "status": "completed",
+          "sourceProvider": "webdav_v2",
+          "fileRole": "artwork"
+        }
+        """
+        let future = try JSONDecoder().decode(DownloadDTO.self, from: Data(futureDownloadJSON.utf8))
+        XCTAssertEqual(future.sourceProvider, .unknown("webdav_v2"))
+        XCTAssertEqual(future.fileRole, .unknown("artwork"))
+    }
+
+    func testMultiSourceEnqueueFulfillPreviewAndRetryStrictEncoding() throws {
+        let extSub = ExternalSubtitleInputPayload(
+            language: "zh-cn",
+            extension: ".ass",
+            originalFilename: "Show.S01E01.chs.ass",
+            sourceRef: .openlist(path: "/quark/Show/Show.S01E01.chs.ass")
+        )
+
+        // EnqueueDownloadPayload omits sourceUrl when nil/blank and encodes sourceRef + externalSubtitles
+        let openlistEnqueue = EnqueueDownloadPayload(
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .series,
+            imdbId: "tt11280740",
+            title: "Severance",
+            year: "2022",
+            season: 1,
+            episode: 1,
+            episodeTitle: "Good News About Hell",
+            sourceUrl: "   ",
+            sourceHeaders: nil,
+            sourceFingerprint: nil,
+            destinationBaseDir: "/media/tv",
+            originalFilename: "Show.S01E01.mkv",
+            extension: ".mkv",
+            useJellyfinNaming: true,
+            smartNaming: true,
+            collisionPolicy: .error,
+            expectedBytes: 1_200_000_000,
+            sourceRef: .openlist(path: "/quark/Show/Show.S01E01.mkv"),
+            sourceProvider: .openlist,
+            fileRole: .video,
+            skipRedirectResolve: true,
+            splitOverride: 4,
+            externalSubtitles: [extSub]
+        )
+        let enqueueJson = try encodeToDictionary(openlistEnqueue)
+        XCTAssertNil(enqueueJson["sourceUrl"])
+        let refObj = try XCTUnwrap(enqueueJson["sourceRef"] as? [String: Any])
+        XCTAssertEqual(refObj["kind"] as? String, "openlist")
+        XCTAssertEqual(refObj["path"] as? String, "/quark/Show/Show.S01E01.mkv")
+        XCTAssertEqual(enqueueJson["sourceProvider"] as? String, "openlist")
+        XCTAssertEqual(enqueueJson["fileRole"] as? String, "video")
+        XCTAssertEqual(enqueueJson["skipRedirectResolve"] as? Bool, true)
+        XCTAssertEqual(enqueueJson["splitOverride"] as? Int, 4)
+        let extSubs = try XCTUnwrap(enqueueJson["externalSubtitles"] as? [[String: Any]])
+        XCTAssertEqual(extSubs.count, 1)
+        XCTAssertEqual(extSubs[0]["language"] as? String, "zh-cn")
+        XCTAssertNil(extSubs[0]["sourceUrl"])
+
+        // Uncategorized enqueue omits subtitles and externalSubtitles even if supplied
+        let uncatEnqueue = EnqueueDownloadPayload(
+            requestId: nil,
+            requestItemId: nil,
+            mediaType: .series,
+            imdbId: "tt11280740",
+            title: "Severance",
+            year: "2022",
+            season: nil,
+            episode: nil,
+            episodeTitle: nil,
+            sourceUrl: nil,
+            sourceHeaders: nil,
+            sourceFingerprint: nil,
+            destinationBaseDir: "/media/tv",
+            originalFilename: "README.txt",
+            extension: ".txt",
+            useJellyfinNaming: true,
+            smartNaming: true,
+            collisionPolicy: .error,
+            expectedBytes: 256,
+            sourceRef: .openlist(path: "/quark/Show/README.txt"),
+            sourceProvider: .openlist,
+            fileRole: .uncategorized,
+            externalSubtitles: [extSub]
+        )
+        let uncatJson = try encodeToDictionary(uncatEnqueue)
+        XCTAssertEqual(uncatJson["fileRole"] as? String, "uncategorized")
+        XCTAssertNil(uncatJson["externalSubtitles"])
+        XCTAssertNil(uncatJson["subtitles"])
+
+        // FulfillStreamPayload omits url when nil and never carries fileRole or externalSubtitles
+        let fulfillStream = FulfillStreamPayload(
+            url: nil,
+            originalFilename: "Show.S01E01.mkv",
+            extension: ".mkv",
+            sourceRef: .openlist(path: "/quark/Show/Show.S01E01.mkv"),
+            sourceProvider: .openlist,
+            skipRedirectResolve: true,
+            splitOverride: 8
+        )
+        let streamJson = try encodeToDictionary(fulfillStream)
+        XCTAssertNil(streamJson["url"])
+        XCTAssertNil(streamJson["fileRole"])
+        XCTAssertNil(streamJson["externalSubtitles"])
+        XCTAssertEqual((streamJson["sourceRef"] as? [String: Any])?["path"] as? String, "/quark/Show/Show.S01E01.mkv")
+        XCTAssertEqual(streamJson["sourceProvider"] as? String, "openlist")
+        XCTAssertEqual(streamJson["skipRedirectResolve"] as? Bool, true)
+        XCTAssertEqual(streamJson["splitOverride"] as? Int, 8)
+
+        // FulfillDispositionPayload encodes externalSubtitles only for .download
+        let downloadDisposition = FulfillDispositionPayload(
+            requestItemId: 42,
+            action: .download,
+            stream: fulfillStream,
+            destination: FulfillDestinationPayload(dir: "/media/tv", useJellyfinNaming: true, smartNaming: true, collisionPolicy: .error),
+            subtitles: nil,
+            externalSubtitles: [extSub],
+            note: nil,
+            reason: nil
+        )
+        let dispJson = try encodeToDictionary(downloadDisposition)
+        let dispExtSubs = try XCTUnwrap(dispJson["externalSubtitles"] as? [[String: Any]])
+        XCTAssertEqual(dispExtSubs.count, 1)
+
+        let pendingDisposition = FulfillDispositionPayload(
+            requestItemId: 43,
+            action: .pending,
+            stream: nil,
+            destination: nil,
+            subtitles: nil,
+            externalSubtitles: [extSub],
+            note: nil,
+            reason: nil
+        )
+        let pendingJson = try encodeToDictionary(pendingDisposition)
+        XCTAssertNil(pendingJson["externalSubtitles"])
+
+        // PreviewPathPayload encodes fileRole when set and omits when nil
+        let previewUncat = PreviewPathPayload(
+            baseDir: "/media/tv",
+            mediaType: .series,
+            title: "Severance",
+            year: "2022",
+            season: nil,
+            episode: nil,
+            episodeTitle: nil,
+            originalFilename: "README.txt",
+            extension: ".txt",
+            useJellyfinNaming: true,
+            smartNaming: true,
+            collisionPolicy: .error,
+            fileRole: .uncategorized
+        )
+        let previewJson = try encodeToDictionary(previewUncat)
+        XCTAssertEqual(previewJson["fileRole"] as? String, "uncategorized")
+
+        // RetryDownloadPayload encodes skipRedirectResolve & splitOverride and omits blank url
+        let retryPayload = RetryDownloadPayload(
+            url: "   ",
+            skipRedirectResolve: true,
+            splitOverride: 4
+        )
+        let retryJson = try encodeToDictionary(retryPayload)
+        XCTAssertNil(retryJson["url"])
+        XCTAssertEqual(retryJson["skipRedirectResolve"] as? Bool, true)
+        XCTAssertEqual(retryJson["splitOverride"] as? Int, 4)
+    }
+
+    func testExternalSourceModelsEncodeAndDecodeWithUnknownFallbacks() throws {
+        let listReq = try encodeToDictionary(OpenListListPayload(path: "/quark/JDrama", refresh: true, page: 1, perPage: 200))
+        XCTAssertEqual(listReq["path"] as? String, "/quark/JDrama")
+        XCTAssertEqual(listReq["refresh"] as? Bool, true)
+        XCTAssertEqual(listReq["perPage"] as? Int, 200)
+
+        let listResp = try JSONDecoder().decode(
+            OpenListListResponse.self,
+            from: Data(#"{"path":"/quark","parentPath":"/","total":2,"entries":[{"name":"ep01.mp4","path":"/quark/ep01.mp4","isDir":false,"sizeBytes":1200000000,"modifiedAt":"2026-12-28T00:00:00Z","extension":".mp4","detectedRole":"video"},{"name":"mystery.bin","path":"/quark/mystery.bin","isDir":false,"sizeBytes":42,"modifiedAt":null,"extension":".bin","detectedRole":"future_role"}]}"#.utf8)
+        )
+        XCTAssertEqual(listResp.entries.count, 2)
+        XCTAssertEqual(listResp.entries[0].detectedRole, .video)
+        XCTAssertEqual(listResp.entries[1].detectedRole, .unknown("future_role"))
+
+        let mapResp = try JSONDecoder().decode(
+            MapEpisodesResponse.self,
+            from: Data(#"{"mediaType":"series","imdbId":"tt1234567","seasonHint":1,"episodeOffset":0,"items":[{"id":"f1","filename":"Show 第01集.mp4","sizeBytes":1200,"extension":".mp4","role":"video","season":1,"episode":1,"rawParsedEpisode":1,"subtitleLanguage":null,"requestItemId":42,"confidence":"high","inLibrary":false,"alreadyDownloaded":false,"skipReason":"future_skip","action":"download"}]}"#.utf8)
+        )
+        XCTAssertEqual(mapResp.items.count, 1)
+        XCTAssertEqual(mapResp.items[0].role, .video)
+        XCTAssertEqual(mapResp.items[0].confidence, .high)
+        XCTAssertEqual(mapResp.items[0].skipReason, .unknown("future_skip"))
+        XCTAssertEqual(mapResp.items[0].action, .download)
+
+        let probeResp = try JSONDecoder().decode(
+            ProbeURLsResponse.self,
+            from: Data(#"{"results":[{"id":"u1","ok":true,"filename":"ep01.mkv","extension":".mkv","sizeBytes":5000,"contentType":"video/x-matroska"}]}"#.utf8)
+        )
+        XCTAssertEqual(probeResp.results.first?.ok, true)
+        XCTAssertEqual(probeResp.results.first?.extension, ".mkv")
+
+        let installReq = try encodeToDictionary(
+            InstallExternalSubtitlesPayload(
+                mediaType: .series,
+                imdbId: "tt1234567",
+                title: "Show",
+                year: "2025",
+                destinationBaseDir: "/media/tv",
+                useJellyfinNaming: true,
+                smartNaming: true,
+                items: [
+                    StandaloneExternalSubtitleItemPayload(
+                        season: 1,
+                        episode: 1,
+                        language: "zh-cn",
+                        extension: ".ass",
+                        sourceRef: .openlist(path: "/quark/Show/01.chs.ass")
+                    )
+                ]
+            )
+        )
+        XCTAssertEqual(installReq["mediaType"] as? String, "series")
+        let installResp = try JSONDecoder().decode(
+            InstallExternalSubtitlesResponse.self,
+            from: Data(#"{"results":[{"status":"saved","season":1,"episode":1,"language":"zh-cn","extension":".ass","matchedExistingVideo":true,"finalPath":"/media/tv/Show/S01E01.zh-cn.ass","filename":"S01E01.zh-cn.ass"}],"warnings":[]}"#.utf8)
+        )
+        XCTAssertEqual(installResp.results.first?.status, .saved)
+        XCTAssertEqual(installResp.results.first?.matchedExistingVideo, true)
+    }
 }
