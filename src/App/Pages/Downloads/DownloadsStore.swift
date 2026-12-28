@@ -434,7 +434,10 @@ final class DownloadsStore {
         }
     }
 
-    func retryDownload(id: Int) async -> Bool {
+    func retryDownload(
+        id: Int,
+        payload: RetryDownloadPayload = RetryDownloadPayload()
+    ) async -> Bool {
         guard let context, busyDownloadID == nil else { return false }
         busyDownloadID = id
         clearBanners()
@@ -445,10 +448,18 @@ final class DownloadsStore {
                 baseURL: context.server.baseURL,
                 token: context.token,
                 serverID: context.server.id,
-                id: id
+                id: id,
+                payload: payload
             )
             applyUpsertedDownload(response.download)
-            feedbackMessage = "Re-queued \(response.download.title) with fresh stream URL."
+            switch response.download.sourceProvider {
+            case .openlist:
+                feedbackMessage = "Re-queued \(response.download.title) via OpenList."
+            case .directUrl:
+                feedbackMessage = "Re-queued \(response.download.title) with fresh URL."
+            case .aiostreams, .unknown:
+                feedbackMessage = "Re-queued \(response.download.title) with fresh stream URL."
+            }
             liveStore?.bumpRequestsRevision()
             await refreshHistoryPageOne(silent: true)
             return true

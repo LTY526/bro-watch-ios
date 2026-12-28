@@ -293,6 +293,7 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
     let subtitlePreferredLanguages: [String]
     let hasAIOStreamsUrl: Bool
     let openlistEnabled: Bool
+    let openlistUrl: String?
     let openlistDownloadMode: OpenListDownloadMode
 
     init(
@@ -304,6 +305,7 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
         subtitlePreferredLanguages: [String] = SettingsPayloadBuilder.defaultSubtitlePreferredLanguages,
         hasAIOStreamsUrl: Bool = false,
         openlistEnabled: Bool = false,
+        openlistUrl: String? = nil,
         openlistDownloadMode: OpenListDownloadMode = .proxy
     ) {
         self.cachedOnlyDefault = cachedOnlyDefault
@@ -314,13 +316,14 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
         self.subtitlePreferredLanguages = subtitlePreferredLanguages
         self.hasAIOStreamsUrl = hasAIOStreamsUrl
         self.openlistEnabled = openlistEnabled
+        self.openlistUrl = openlistUrl
         self.openlistDownloadMode = openlistDownloadMode
     }
 
     private enum CodingKeys: String, CodingKey {
         case cachedOnlyDefault, jellyfinNamingEnabled, jellyfinEnabled, libraryRoots
         case hasOpensubtitlesApiKey, subtitlePreferredLanguages
-        case hasAIOStreamsUrl, openlistEnabled, openlistDownloadMode
+        case hasAIOStreamsUrl, openlistEnabled, openlistUrl, openlistDownloadMode
     }
 
     init(from decoder: Decoder) throws {
@@ -334,6 +337,7 @@ struct DownloadDefaultsSettings: Codable, Equatable, Sendable {
             ?? SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
         hasAIOStreamsUrl = (try? container.decodeIfPresent(Bool.self, forKey: .hasAIOStreamsUrl)) ?? false
         openlistEnabled = (try? container.decodeIfPresent(Bool.self, forKey: .openlistEnabled)) ?? false
+        openlistUrl = try? container.decodeIfPresent(String.self, forKey: .openlistUrl)
         openlistDownloadMode = (try? container.decodeIfPresent(OpenListDownloadMode.self, forKey: .openlistDownloadMode)) ?? .proxy
     }
 }

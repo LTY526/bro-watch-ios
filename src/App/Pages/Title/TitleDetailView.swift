@@ -199,6 +199,9 @@ struct TitleDetailView: View {
                     case .fulfilledRequest(let response):
                         downloadFeedbackBanner = "Download queued."
                         subtitleWarningBanner = SubtitlePickerUtils.formatWarningsSummary(response.subtitleWarnings)
+                    case .externalFulfillment(let summary):
+                        downloadFeedbackBanner = summary.summaryMessage
+                        subtitleWarningBanner = SubtitlePickerUtils.formatWarningsSummary(summary.subtitleWarnings)
                     }
                     if user.role == .admin {
                         Task { await loadSubtitleTargets() }

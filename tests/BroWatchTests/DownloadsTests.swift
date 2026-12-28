@@ -589,14 +589,18 @@ final class DownloadsTests: XCTestCase {
         let liveStore = LiveSessionStore(apiClient: client, sseClient: sse)
         let store = DownloadsStore(apiClient: client, sseDebounceSeconds: 0.05)
 
+        let isQueuedBox = DownloadsLockedBox<Bool>(false)
+
         DownloadsTestURLProtocol.handler = { request in
             let url = request.url!
             if url.path == "/api/downloads" {
                 let statusParam = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                     .queryItems?.first(where: { $0.name == "status" })?.value ?? ""
-                let items = statusParam.contains("completed")
-                    ? [Self.staticDownload(id: 88, title: "Failed Item", status: .failed)]
-                    : [Self.staticDownload(id: 88, title: "Failed Item", status: .queued)]
+                let items: [DownloadDTO] = if statusParam.contains("completed") {
+                    isQueuedBox.value ? [] : [Self.staticDownload(id: 88, title: "Failed Item", status: .failed)]
+                } else {
+                    isQueuedBox.value ? [Self.staticDownload(id: 88, title: "Failed Item", status: .queued)] : []
+                }
                 let res = DownloadsListResponse(
                     downloads: items,
                     pagination: PaginationMeta(page: 1, pageSize: 20, total: items.count, totalPages: 1)
@@ -619,6 +623,7 @@ final class DownloadsTests: XCTestCase {
         XCTAssertEqual(store.historyDownloads.map(\.id), [88])
 
         let revBefore = liveStore.requestsRevision
+        isQueuedBox.set(true)
         sse.yield(.event(SSEEvent(event: "download.queued", data: #"{"downloadId":88}"#, id: nil)))
         try await Task.sleep(for: .milliseconds(120))
 
@@ -732,6 +737,145 @@ final class DownloadsTests: XCTestCase {
         let otherAdmin = AuthUser(id: 99, username: "ops", role: .admin)
         store.attach(user: otherAdmin, server: server, token: "tok-3", liveStore: liveStore)
         XCTAssertTrue(store.activeDownloads.isEmpty)
+
+        store.detach(from: liveStore)
+    }
+
+    func testDirectURLRetrySubmitsReplacementURLAndHeadersAndExternalClientEndpointsDecode() async throws {
+        let client = BroWatchAPIClient(protocolClasses: [DownloadsTestURLProtocol.self])
+        let sse = DownloadsStubSSEClient()
+        let liveStore = LiveSessionStore(apiClient: client, sseClient: sse)
+        let store = DownloadsStore(apiClient: client)
+
+        let capturedRetryBody = DownloadsLockedBox<[String: Any]>([:])
+        let capturedPaths = DownloadsLockedBox<[String]>([])
+
+        DownloadsTestURLProtocol.handler = { request in
+            let url = request.url!
+            capturedPaths.mutate { $0.append("\(request.httpMethod ?? "") \(url.path)") }
+            let bodyData = Self.readBody(from: request)
+            let jsonObj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+
+            switch (request.httpMethod, url.path) {
+            case ("POST", "/api/downloads/604/retry"):
+                capturedRetryBody.set(jsonObj)
+                let updated = DownloadDTO(
+                    id: 604,
+                    requestId: nil,
+                    requestItemId: nil,
+                    mediaType: .movie,
+                    imdbId: "tt15239678",
+                    title: "Dune: Part Two",
+                    seasonKey: -1,
+                    episodeKey: -1,
+                    status: .queued,
+                    aria2Gid: "gid-604",
+                    sourceUrlRedacted: "https://fresh.example.com/***",
+                    sourceFingerprint: nil,
+                    destinationRoot: "/media/movies",
+                    destinationBaseDir: "/media/movies",
+                    destinationPath: "/media/movies/Dune.mp4",
+                    stagingDir: "/media/movies/.incomplete",
+                    collisionPolicy: .error,
+                    jellyfinNaming: true,
+                    expectedBytes: 5_000_000_000,
+                    downloadedBytes: 0,
+                    totalBytes: 5_000_000_000,
+                    speedBytes: 0,
+                    etaSeconds: nil,
+                    errorMessage: nil,
+                    createdBy: 1,
+                    createdAt: 1_700_000_000_000,
+                    updatedAt: 1_700_000_001_000,
+                    completedAt: nil,
+                    sourceProvider: .directUrl,
+                    fileRole: .video
+                )
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(DownloadResponse(download: updated)))
+            case ("POST", "/api/openlist/list"):
+                let res = OpenListListResponse(
+                    path: "/quark",
+                    parentPath: "/",
+                    total: 1,
+                    entries: [OpenListEntryDTO(name: "EP01.mp4", path: "/quark/EP01.mp4", isDir: false, sizeBytes: 1_000, extension: ".mp4", detectedRole: .video)]
+                )
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+            case ("POST", "/api/external/map-episodes"):
+                let res = MapEpisodesResponse(
+                    mediaType: .series,
+                    imdbId: "tt11280740",
+                    seasonHint: 1,
+                    episodeOffset: 0,
+                    items: [MappedEpisodeItemDTO(id: "f1", filename: "EP01.mp4", sizeBytes: 1_000, extension: ".mp4", role: .video, season: 1, episode: 1, confidence: .high, action: .download)]
+                )
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+            case ("POST", "/api/external/probe-urls"):
+                let res = ProbeURLsResponse(results: [
+                    ProbeURLItemResultDTO(id: "u1", ok: true, filename: "EP01.mp4", extension: ".mp4", sizeBytes: 2_000, contentType: "video/mp4", error: nil)
+                ])
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+            case ("POST", "/api/external/subtitles"):
+                let res = InstallExternalSubtitlesResponse(
+                    results: [StandaloneExternalSubtitleItemResultDTO(status: .saved, season: 1, episode: 1, language: "zh-cn", extension: ".ass", matchedExistingVideo: true, finalPath: "/media/tv/Show.zh-cn.ass", filename: "Show.zh-cn.ass", code: nil, error: nil)],
+                    warnings: []
+                )
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(res))
+            default:
+                let empty = DownloadsListResponse(downloads: [], pagination: PaginationMeta(page: 1, pageSize: 20, total: 0, totalPages: 1))
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONEncoder().encode(empty))
+            }
+        }
+
+        store.attach(user: adminUser, server: server, token: "tok", liveStore: liveStore)
+        let retryPayload = RetryDownloadPayload(
+            url: "https://fresh.example.com/Dune.mp4",
+            headers: ["Referer": "https://origin.example.com"],
+            skipRedirectResolve: true
+        )
+        let ok = await store.retryDownload(id: 604, payload: retryPayload)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(capturedRetryBody.value["url"] as? String, "https://fresh.example.com/Dune.mp4")
+        XCTAssertEqual(capturedRetryBody.value["skipRedirectResolve"] as? Bool, true)
+        XCTAssertEqual((capturedRetryBody.value["headers"] as? [String: String])?["Referer"], "https://origin.example.com")
+        XCTAssertEqual(store.feedbackMessage, "Re-queued Dune: Part Two with fresh URL.")
+
+        let listRes = try await client.listOpenListDirectory(
+            baseURL: server.baseURL,
+            token: "tok",
+            serverID: server.id,
+            payload: OpenListListPayload(path: "/quark", refresh: true, page: 1, perPage: 200)
+        )
+        XCTAssertEqual(listRes.entries.first?.path, "/quark/EP01.mp4")
+
+        let mapRes = try await client.mapExternalEpisodes(
+            baseURL: server.baseURL,
+            token: "tok",
+            serverID: server.id,
+            payload: MapEpisodesPayload(mediaType: .series, imdbId: "tt11280740", seasonHint: 1, episodeOffset: 0, files: [MapEpisodesFileInput(id: "f1", filename: "EP01.mp4")])
+        )
+        XCTAssertEqual(mapRes.items.first?.episode, 1)
+
+        let probeRes = try await client.probeDirectUrls(
+            baseURL: server.baseURL,
+            token: "tok",
+            serverID: server.id,
+            payload: ProbeURLsPayload(items: [ProbeURLItemInput(id: "u1", url: "https://cdn.example.com/dl/1")])
+        )
+        XCTAssertEqual(probeRes.results.first?.extension, ".mp4")
+
+        let subRes = try await client.installExternalSubtitles(
+            baseURL: server.baseURL,
+            token: "tok",
+            serverID: server.id,
+            payload: InstallExternalSubtitlesPayload(
+                mediaType: .series,
+                imdbId: "tt11280740",
+                title: "Severance",
+                destinationBaseDir: "/media/tv",
+                items: [StandaloneExternalSubtitleItemPayload(season: 1, episode: 1, language: "zh-cn", extension: ".ass", sourceRef: .openlist(path: "/quark/EP01.chs.ass"))]
+            )
+        )
+        XCTAssertEqual(subRes.results.first?.status, .saved)
 
         store.detach(from: liveStore)
     }

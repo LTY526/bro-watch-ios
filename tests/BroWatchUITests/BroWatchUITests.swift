@@ -1390,4 +1390,147 @@ final class BroWatchUITests: XCTestCase {
         saveBtn.tap()
         XCTAssertTrue(app.descendants(matching: .any)["admin.settings.openlist.successBanner"].waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testAdminMultiSourceOpenListDirectURLsAndDirectURLRetryFlow() {
+        let app = launchApp(appearance: "dark", scenario: "admin")
+
+        let urlField = app.textFields["connect.urlField"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 5))
+        urlField.tap()
+        urlField.typeText("https://watch.example.com")
+        app.buttons["connect.submitButton"].tap()
+
+        let usernameField = app.textFields["login.usernameField"]
+        XCTAssertTrue(usernameField.waitForExistence(timeout: 5))
+        usernameField.tap()
+        usernameField.typeText("admin")
+        let passwordField = app.secureTextFields["login.passwordField"]
+        passwordField.tap()
+        passwordField.typeText("password123")
+        app.buttons["login.submitButton"].tap()
+
+        // 1. Downloads tab History -> verify OpenList, Extra, and Direct URL badges + Retry with Fresh URL sheet
+        app.tabBars.buttons["Downloads"].tap()
+        let historySegment = app.segmentedControls["downloads.segmentPicker"].buttons.element(boundBy: 1)
+        XCTAssertTrue(historySegment.waitForExistence(timeout: 5))
+        historySegment.tap()
+
+        let directRetryBtn = app.buttons["downloads.retry.604"]
+        for _ in 0..<5 where !directRetryBtn.exists || !directRetryBtn.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.providerBadge.604"].waitForExistence(timeout: 5))
+        XCTAssertTrue(directRetryBtn.waitForExistence(timeout: 5))
+
+        // Check OpenList + Extra badges on #605 before retrying #604
+        let extraBadge = app.descendants(matching: .any)["downloads.extraBadge.605"]
+        if !extraBadge.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.providerBadge.605"].waitForExistence(timeout: 5))
+        XCTAssertTrue(extraBadge.waitForExistence(timeout: 5))
+
+        // Scroll back to #604 retry button and tap -> opens Retry with Fresh URL sheet
+        for _ in 0..<4 where !directRetryBtn.isHittable {
+            app.swipeDown()
+        }
+        directRetryBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.retrySheet.root"].waitForExistence(timeout: 5))
+
+        let freshURLField = app.textFields["downloads.retrySheet.urlField"]
+        XCTAssertTrue(freshURLField.waitForExistence(timeout: 5))
+        freshURLField.tap()
+        freshURLField.typeText("https://fresh.example.com/Dune.Part.Two.2024.mp4")
+        app.buttons["downloads.retrySheet.submitButton"].tap()
+
+        // Retry sheet closes and switches to Active where #604 is now queued
+        XCTAssertTrue(app.descendants(matching: .any)["downloads.card.604"].waitForExistence(timeout: 5))
+
+        // 2. Discover -> Dune: Part Two -> SourcePickerSheet -> OpenList browse + Episode Mapper submit
+        app.tabBars.buttons["Discover"].tap()
+        let duneCard = app.buttons["discover.card.tt15239678"]
+        XCTAssertTrue(duneCard.waitForExistence(timeout: 5))
+        duneCard.tap()
+
+        let adminDownloadBtn = app.buttons["title.adminDownloadButton"]
+        XCTAssertTrue(adminDownloadBtn.waitForExistence(timeout: 5))
+        adminDownloadBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.root"].waitForExistence(timeout: 5))
+
+        let sourceTabPicker = app.segmentedControls["sourcePicker.sourceTabPicker"]
+        XCTAssertTrue(sourceTabPicker.waitForExistence(timeout: 5))
+        sourceTabPicker.buttons["OpenList"].tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["openlistBrowser.root"].waitForExistence(timeout: 5))
+        let baiduDir = app.buttons["openlistBrowser.dir.baidu"]
+        XCTAssertTrue(baiduDir.waitForExistence(timeout: 5))
+        baiduDir.tap()
+
+        let moviesDir = app.buttons["openlistBrowser.dir.Movies"]
+        XCTAssertTrue(moviesDir.waitForExistence(timeout: 5))
+        moviesDir.tap()
+
+        let selectVideosAndSubs = app.buttons["openlistBrowser.selectVideosAndSubsButton"]
+        XCTAssertTrue(selectVideosAndSubs.waitForExistence(timeout: 5))
+        selectVideosAndSubs.tap()
+
+        let proceedOpenList = app.buttons["openlistBrowser.proceedButton"]
+        for _ in 0..<4 where !proceedOpenList.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(proceedOpenList.waitForExistence(timeout: 5))
+        proceedOpenList.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["externalMapper.root"].waitForExistence(timeout: 5))
+        let mapperSubmitBtn = app.buttons["externalMapper.submitButton"]
+        for _ in 0..<5 where !mapperSubmitBtn.exists || !mapperSubmitBtn.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(mapperSubmitBtn.waitForExistence(timeout: 5))
+        XCTAssertTrue(mapperSubmitBtn.isEnabled)
+        mapperSubmitBtn.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["title.downloadFeedbackBanner"].waitForExistence(timeout: 5))
+
+        // 3. Re-open SourcePickerSheet -> Direct URLs tab -> extensionless warning -> explicit Probe URLs -> Map -> Submit
+        adminDownloadBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["sourcePicker.root"].waitForExistence(timeout: 5))
+        sourceTabPicker.buttons["Direct URLs"].tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["directUrls.root"].waitForExistence(timeout: 5))
+        let urlsEditor = app.textViews["directUrls.textEditor"]
+        XCTAssertTrue(urlsEditor.waitForExistence(timeout: 5))
+        urlsEditor.tap()
+        urlsEditor.typeText("https://cdn.example.com/dl/noext")
+
+        let warning = app.descendants(matching: .any)["directUrls.missingExtensionWarning"]
+        for _ in 0..<3 where !warning.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+
+        let probeBtn = app.buttons["directUrls.probeButton"]
+        for _ in 0..<3 where !probeBtn.isHittable {
+            app.swipeDown()
+        }
+        XCTAssertTrue(probeBtn.waitForExistence(timeout: 5))
+        probeBtn.tap()
+
+        let directProceedBtn = app.buttons["directUrls.proceedButton"]
+        for _ in 0..<4 where !directProceedBtn.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(directProceedBtn.waitForExistence(timeout: 5))
+        directProceedBtn.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["externalMapper.root"].waitForExistence(timeout: 5))
+        for _ in 0..<5 where !mapperSubmitBtn.exists || !mapperSubmitBtn.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(mapperSubmitBtn.waitForExistence(timeout: 5))
+        XCTAssertTrue(mapperSubmitBtn.isEnabled)
+        mapperSubmitBtn.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["title.downloadFeedbackBanner"].waitForExistence(timeout: 5))
+    }
 }

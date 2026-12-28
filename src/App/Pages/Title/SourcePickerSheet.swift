@@ -16,16 +16,56 @@ struct SourcePickerContext: Identifiable, Equatable, Sendable {
     }
 }
 
+struct ExternalFulfillmentSummary: Sendable {
+    let fulfillResponse: FulfillRequestResponse?
+    let directDownloads: [DownloadDTO]
+    let installedSubtitlesCount: Int
+    let failedSubtitlesCount: Int
+    let subtitleWarnings: [SubtitleWarningDTO]
+
+    var totalQueuedDownloadsCount: Int {
+        (fulfillResponse?.queuedDownloads.count ?? 0) + directDownloads.count
+    }
+
+    var summaryMessage: String {
+        var parts: [String] = []
+        let queued = totalQueuedDownloadsCount
+        if queued > 0 {
+            parts.append("Queued \(queued) download\(queued == 1 ? "" : "s")")
+        }
+        if installedSubtitlesCount > 0 {
+            parts.append("Installed \(installedSubtitlesCount) subtitle\(installedSubtitlesCount == 1 ? "" : "s")")
+        }
+        if !parts.isEmpty {
+            if failedSubtitlesCount > 0 {
+                return "\(parts.joined(separator: " · ")) (\(failedSubtitlesCount) subtitle\(failedSubtitlesCount == 1 ? "" : "s") failed)."
+            }
+            return "\(parts.joined(separator: " · "))."
+        }
+        if failedSubtitlesCount > 0 {
+            return "Standalone subtitle install finished with \(failedSubtitlesCount) failure\(failedSubtitlesCount == 1 ? "" : "s")."
+        }
+        return "Fulfillment completed."
+    }
+}
+
 enum SourcePickerCompletionResult: Sendable {
     case directSingle(DownloadDTO, subtitleWarnings: [SubtitleWarningDTO])
     case directBatch([DownloadDTO], subtitleWarnings: [SubtitleWarningDTO])
     case fulfilledRequest(FulfillRequestResponse)
+    case externalFulfillment(ExternalFulfillmentSummary)
 }
 
 struct SourcePickerSheet: View {
     private enum Step {
         case anchor
         case review
+    }
+
+    private enum LastSubmitMode {
+        case single
+        case batch
+        case external
     }
 
     @Environment(AuthSessionStore.self) private var session
@@ -38,6 +78,10 @@ struct SourcePickerSheet: View {
     let downloadsStore: DownloadsStore?
     let onCompleted: (SourcePickerCompletionResult) -> Void
     let onVersionConflict: ((String) -> Void)?
+
+    @State private var sourceTab: FulfillmentSourceTab = .aiostreams
+    @State private var externalCandidates: [ExternalSourceCandidate] = []
+    @State private var lastExternalPlan: ExternalMapperSubmissionPlan?
 
     @State private var step: Step = .anchor
     @State private var settings: DownloadDefaultsSettings?
@@ -81,7 +125,7 @@ struct SourcePickerSheet: View {
     @State private var isSubmitting: Bool = false
     @State private var submitError: String?
     @State private var collisionAlertMessage: String?
-    @State private var lastSubmitWasBatch: Bool = false
+    @State private var lastSubmitMode: LastSubmitMode = .single
     @State private var triggerJellyfinRefresh: Bool = false
     @State private var fulfillIdempotencyTracker = FulfillDownloadIdempotencyTracker()
     @FocusState private var isSearchFocused: Bool
@@ -290,26 +334,71 @@ struct SourcePickerSheet: View {
                 VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
                     headerBanner
 
-                    if isMultiEpisode && seasonGroups.count > 1 {
-                        seasonSwitcherBar
-                    }
+                    sourceSwitcherCard
 
-                    if step == .anchor {
-                        anchorStepContent
+                    if sourceTab == .aiostreams {
+                        if isMultiEpisode && seasonGroups.count > 1 {
+                            seasonSwitcherBar
+                        }
+
+                        if step == .anchor {
+                            anchorStepContent
+                        } else {
+                            batchReviewStepContent
+                        }
+
+                        destinationSummaryCard
+
+                        if step == .anchor && !isMultiEpisode {
+                            singleSubtitleAttachmentCard
+                        } else if step == .review {
+                            batchSubtitleAttachmentCard
+                        }
+
+                        if let submitError {
+                            errorBanner(submitError)
+                        }
+                    } else if !externalCandidates.isEmpty {
+                        ExternalEpisodeMapperView(
+                            server: server,
+                            context: context,
+                            candidates: externalCandidates,
+                            rootPresets: rootPresets,
+                            preferredSubtitleLanguages: settings?.subtitlePreferredLanguages ?? SettingsPayloadBuilder.defaultSubtitlePreferredLanguages,
+                            destinationDir: $destinationDir,
+                            rememberedDestinationDir: rememberedDestinationDir,
+                            useJellyfinNaming: $useJellyfinNaming,
+                            smartNaming: $smartNaming,
+                            collisionPolicy: $collisionPolicy,
+                            isSubmitting: isSubmitting,
+                            submitError: submitError,
+                            onBack: {
+                                externalCandidates = []
+                                lastExternalPlan = nil
+                                submitError = nil
+                            },
+                            onSubmit: { plan in
+                                Task { await submitExternalPlan(plan) }
+                            }
+                        )
+                    } else if sourceTab == .openlist {
+                        OpenListBrowserView(
+                            server: server,
+                            openlistEnabled: settings?.openlistEnabled ?? false,
+                            openlistUrl: settings?.openlistUrl,
+                            onProceedToMapper: { candidates in
+                                externalCandidates = candidates
+                                submitError = nil
+                            }
+                        )
                     } else {
-                        batchReviewStepContent
-                    }
-
-                    destinationSummaryCard
-
-                    if step == .anchor && !isMultiEpisode {
-                        singleSubtitleAttachmentCard
-                    } else if step == .review {
-                        batchSubtitleAttachmentCard
-                    }
-
-                    if let submitError {
-                        errorBanner(submitError)
+                        DirectURLInputView(
+                            server: server,
+                            onProceedToMapper: { candidates in
+                                externalCandidates = candidates
+                                submitError = nil
+                            }
+                        )
                     }
                 }
                 .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
@@ -318,7 +407,7 @@ struct SourcePickerSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color.watchPaper.ignoresSafeArea())
-            .navigationTitle(step == .review ? "Batch Season Review" : "Source Picker")
+            .navigationTitle(navigationBarTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -328,28 +417,32 @@ struct SourcePickerSheet: View {
                     .disabled(isSubmitting || isMatchingBatch)
                 }
 
-                if step == .review {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            AppHaptics.selection()
-                            step = .anchor
-                        } label: {
-                            Label("Anchor", systemImage: "chevron.left")
+                if sourceTab == .aiostreams {
+                    if step == .review {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                AppHaptics.selection()
+                                step = .anchor
+                            } label: {
+                                Label("Anchor", systemImage: "chevron.left")
+                            }
+                            .disabled(isSubmitting)
                         }
-                        .disabled(isSubmitting)
-                    }
-                } else if isMultiEpisode && !batchRowsBySeason.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Review Table") {
-                            AppHaptics.selection()
-                            step = .review
+                    } else if isMultiEpisode && !batchRowsBySeason.isEmpty {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Review Table") {
+                                AppHaptics.selection()
+                                step = .review
+                            }
+                            .disabled(isSubmitting)
                         }
-                        .disabled(isSubmitting)
                     }
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                bottomActionBar
+                if sourceTab == .aiostreams {
+                    bottomActionBar
+                }
             }
             .sheet(isPresented: $showingFolderBrowser) {
                 FolderBrowserSheet(
@@ -414,6 +507,34 @@ struct SourcePickerSheet: View {
         }
         .tint(Color.watchAccent)
         .interactiveDismissDisabled(isSubmitting || isMatchingBatch)
+    }
+
+    private var navigationBarTitle: String {
+        switch sourceTab {
+        case .aiostreams:
+            step == .review ? "Batch Season Review" : "Source Picker"
+        case .openlist:
+            externalCandidates.isEmpty ? "OpenList Cloud Drive" : "Episode Mapper"
+        case .directUrls:
+            externalCandidates.isEmpty ? "Direct URLs" : "Episode Mapper"
+        }
+    }
+
+    private var sourceSwitcherCard: some View {
+        Picker("Fulfillment Source", selection: $sourceTab) {
+            ForEach(FulfillmentSourceTab.allCases) { tab in
+                Text(tab.title).tag(tab)
+            }
+        }
+        .pickerStyle(.segmented)
+        .disabled(isSubmitting || isMatchingBatch)
+        .accessibilityIdentifier("sourcePicker.sourceTabPicker")
+        .onChange(of: sourceTab) { _, _ in
+            AppHaptics.selection()
+            externalCandidates = []
+            lastExternalPlan = nil
+            submitError = nil
+        }
     }
 
     private var currentAnchorSelection: BatchEpisodeSelection? {
@@ -1983,6 +2104,9 @@ struct SourcePickerSheet: View {
     }
 
     private func initializeForContext() async {
+        sourceTab = .aiostreams
+        externalCandidates = []
+        lastExternalPlan = nil
         step = .anchor
         allStreams = []
         selectedStreamID = nil
@@ -2462,7 +2586,7 @@ struct SourcePickerSheet: View {
               canSubmitSingle,
               !isSubmitting else { return }
 
-        lastSubmitWasBatch = false
+        lastSubmitMode = .single
         isSubmitting = true
         submitError = nil
         defer { isSubmitting = false }
@@ -2565,7 +2689,7 @@ struct SourcePickerSheet: View {
     private func submitBatch() async {
         guard let token = session.activeToken, canSubmitBatch, !isSubmitting else { return }
 
-        lastSubmitWasBatch = true
+        lastSubmitMode = .batch
         isSubmitting = true
         submitError = nil
         defer { isSubmitting = false }
@@ -2716,13 +2840,229 @@ struct SourcePickerSheet: View {
         }
     }
 
+    private func submitExternalPlan(_ plan: ExternalMapperSubmissionPlan) async {
+        guard let token = session.activeToken, !isSubmitting else { return }
+        guard plan.errors.isEmpty, plan.counts.actionableTotal > 0 else {
+            submitError = plan.errors.first ?? "Select at least one file to submit."
+            return
+        }
+
+        lastSubmitMode = .external
+        var workingPlan = plan
+        lastExternalPlan = workingPlan
+        isSubmitting = true
+        submitError = nil
+        defer { isSubmitting = false }
+
+        var allWarnings: [SubtitleWarningDTO] = []
+        var fulfillResponse: FulfillRequestResponse?
+        var queuedDirectDownloads: [DownloadDTO] = []
+        var installedSubtitlesCount = 0
+        var failedSubtitlesCount = 0
+        var touchedRequests = false
+        defer {
+            if touchedRequests || !queuedDirectDownloads.isEmpty {
+                liveStore.bumpRequestsRevision()
+            }
+        }
+
+        do {
+            // 1. Request fulfillment dispositions (skipped completely when nil per V13)
+            if let requestId = context.requestId, let fulfillPayload = workingPlan.fulfillPayload {
+                let idempotencyKey = fulfillIdempotencyTracker.key(for: requestId, payload: fulfillPayload)
+                let response = try await session.apiClient.fulfillRequestWithDownload(
+                    baseURL: server.baseURL,
+                    token: token,
+                    serverID: server.id,
+                    id: requestId,
+                    payload: fulfillPayload,
+                    idempotencyKey: idempotencyKey
+                )
+                fulfillIdempotencyTracker.finish(with: nil)
+                workingPlan.fulfillPayload = nil
+                lastExternalPlan = workingPlan
+                fulfillResponse = response
+                downloadsStore?.recordQueuedDownloads(response.queuedDownloads)
+                touchedRequests = true
+                if let warnings = response.subtitleWarnings, !warnings.isEmpty {
+                    allWarnings.append(contentsOf: warnings)
+                }
+            }
+
+            // 2. Direct downloads & kept uncategorized extras (chunked <= 100, preserving strict in-flight lock)
+            if !workingPlan.directDownloads.isEmpty {
+                let chunks = ExternalFulfillmentUtils.chunkDirectDownloads(workingPlan.directDownloads)
+                for chunk in chunks {
+                    if chunk.count == 1 && chunks.count == 1 {
+                        let singleRes: DownloadResponse
+                        if let downloadsStore {
+                            singleRes = try await downloadsStore.enqueueDirectSingleResponse(chunk[0])
+                        } else {
+                            singleRes = try await session.apiClient.enqueueDownload(
+                                baseURL: server.baseURL,
+                                token: token,
+                                serverID: server.id,
+                                payload: chunk[0]
+                            )
+                        }
+                        workingPlan.directDownloads.removeFirst(chunk.count)
+                        lastExternalPlan = workingPlan
+                        queuedDirectDownloads.append(singleRes.download)
+                        if singleRes.request != nil || singleRes.download.requestId != nil {
+                            touchedRequests = true
+                        }
+                        if let warnings = singleRes.subtitleWarnings, !warnings.isEmpty {
+                            allWarnings.append(contentsOf: warnings)
+                        }
+                    } else {
+                        let batchRes: BatchDownloadResponse
+                        if let downloadsStore {
+                            batchRes = try await downloadsStore.enqueueDirectBatchResponse(chunk)
+                        } else {
+                            batchRes = try await session.apiClient.enqueueDownloadsBatch(
+                                baseURL: server.baseURL,
+                                token: token,
+                                serverID: server.id,
+                                items: chunk
+                            )
+                        }
+                        workingPlan.directDownloads.removeFirst(chunk.count)
+                        lastExternalPlan = workingPlan
+                        queuedDirectDownloads.append(contentsOf: batchRes.downloads)
+                        if batchRes.requests?.isEmpty == false || batchRes.downloads.contains(where: { $0.requestId != nil }) {
+                            touchedRequests = true
+                        }
+                        if let warnings = batchRes.subtitleWarnings, !warnings.isEmpty {
+                            allWarnings.append(contentsOf: warnings)
+                        }
+                    }
+                }
+            }
+
+            // 3. Standalone external subtitles (chunked <= 100)
+            if let standaloneBase = workingPlan.standaloneSubtitlesRequest {
+                let subChunks = ExternalFulfillmentUtils.chunkStandaloneSubtitles(standaloneBase)
+                var remainingItems = standaloneBase.items
+                for subChunk in subChunks {
+                    let subRes = try await session.apiClient.installExternalSubtitles(
+                        baseURL: server.baseURL,
+                        token: token,
+                        serverID: server.id,
+                        payload: subChunk
+                    )
+                    remainingItems.removeFirst(subChunk.items.count)
+                    workingPlan.standaloneSubtitlesRequest = remainingItems.isEmpty
+                        ? nil
+                        : InstallExternalSubtitlesPayload(
+                            mediaType: standaloneBase.mediaType,
+                            imdbId: standaloneBase.imdbId,
+                            title: standaloneBase.title,
+                            year: standaloneBase.year,
+                            destinationBaseDir: standaloneBase.destinationBaseDir,
+                            useJellyfinNaming: standaloneBase.useJellyfinNaming,
+                            smartNaming: standaloneBase.smartNaming,
+                            items: remainingItems
+                        )
+                    lastExternalPlan = workingPlan
+                    for item in subRes.results {
+                        if item.status == .saved {
+                            installedSubtitlesCount += 1
+                        } else {
+                            failedSubtitlesCount += 1
+                        }
+                    }
+                    if !subRes.warnings.isEmpty {
+                        allWarnings.append(contentsOf: subRes.warnings)
+                    }
+                }
+            }
+
+            lastExternalPlan = nil
+            AppHaptics.success()
+            onCompleted(
+                .externalFulfillment(
+                    ExternalFulfillmentSummary(
+                        fulfillResponse: fulfillResponse,
+                        directDownloads: queuedDirectDownloads,
+                        installedSubtitlesCount: installedSubtitlesCount,
+                        failedSubtitlesCount: failedSubtitlesCount,
+                        subtitleWarnings: allWarnings
+                    )
+                )
+            )
+            dismiss()
+        } catch {
+            handleSubmitError(error)
+        }
+    }
+
     private func resolveCollision(policy: CollisionPolicy) {
         collisionAlertMessage = nil
         collisionPolicy = policy
-        if lastSubmitWasBatch {
+        switch lastSubmitMode {
+        case .batch:
             Task { await submitBatch() }
-        } else {
+        case .single:
             Task { await submitSingle() }
+        case .external:
+            guard var plan = lastExternalPlan else { return }
+            if let existingFulfill = plan.fulfillPayload {
+                let updatedDispositions = existingFulfill.dispositions.map { disp -> FulfillDispositionPayload in
+                    guard let dest = disp.destination else { return disp }
+                    return FulfillDispositionPayload(
+                        requestItemId: disp.requestItemId,
+                        action: disp.action,
+                        stream: disp.stream,
+                        destination: FulfillDestinationPayload(
+                            dir: dest.dir,
+                            useJellyfinNaming: dest.useJellyfinNaming,
+                            smartNaming: dest.smartNaming,
+                            collisionPolicy: policy
+                        ),
+                        subtitles: disp.subtitles,
+                        externalSubtitles: disp.externalSubtitles,
+                        note: disp.note,
+                        reason: disp.reason
+                    )
+                }
+                plan.fulfillPayload = FulfillRequestPayload(
+                    expectedVersion: existingFulfill.expectedVersion,
+                    triggerJellyfinRefresh: existingFulfill.triggerJellyfinRefresh,
+                    dispositions: updatedDispositions
+                )
+            }
+            plan.directDownloads = plan.directDownloads.map { item in
+                EnqueueDownloadPayload(
+                    requestId: item.requestId,
+                    requestItemId: item.requestItemId,
+                    mediaType: item.mediaType,
+                    imdbId: item.imdbId,
+                    title: item.title,
+                    year: item.year,
+                    posterUrl: item.posterUrl,
+                    season: item.season,
+                    episode: item.episode,
+                    episodeTitle: item.episodeTitle,
+                    sourceUrl: item.sourceUrl,
+                    sourceHeaders: item.sourceHeaders,
+                    sourceFingerprint: item.sourceFingerprint,
+                    destinationBaseDir: item.destinationBaseDir,
+                    originalFilename: item.originalFilename,
+                    extension: item.extension,
+                    useJellyfinNaming: item.useJellyfinNaming,
+                    smartNaming: item.smartNaming,
+                    collisionPolicy: policy,
+                    expectedBytes: item.expectedBytes,
+                    subtitles: item.subtitles,
+                    sourceRef: item.sourceRef,
+                    sourceProvider: item.sourceProvider,
+                    fileRole: item.fileRole,
+                    skipRedirectResolve: item.skipRedirectResolve,
+                    splitOverride: item.splitOverride,
+                    externalSubtitles: item.externalSubtitles
+                )
+            }
+            Task { await submitExternalPlan(plan) }
         }
     }
 
