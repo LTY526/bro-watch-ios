@@ -252,6 +252,24 @@ extension BroWatchAPIClient {
         )
     }
 
+    func testOpenList(
+        baseURL: String,
+        token: String,
+        serverID: UUID,
+        payload: TestOpenListPayload = TestOpenListPayload()
+    ) async throws -> OpenListTestResult {
+        try await request(
+            baseURL: baseURL,
+            path: "/api/settings/test-openlist",
+            method: "POST",
+            body: payload,
+            token: token,
+            serverID: serverID,
+            requiresAuth: true,
+            timeout: 20
+        )
+    }
+
     func fetchJellyfinLibraries(
         baseURL: String,
         token: String,

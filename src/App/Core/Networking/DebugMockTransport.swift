@@ -70,7 +70,11 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             hasOpensubtitlesApiKey: true,
             opensubtitlesUsername: "subs-admin",
             hasOpensubtitlesPassword: true,
-            subtitlePreferredLanguages: ["en", "zh-cn", "zh-tw"]
+            subtitlePreferredLanguages: ["en", "zh-cn", "zh-tw"],
+            openlistEnabled: true,
+            openlistUrl: "http://openlist.local:5244",
+            hasOpenlistToken: true,
+            openlistDownloadMode: .proxy
         )
 
         static let defaultShelves: [UserCatalogShelf] = [
@@ -120,7 +124,15 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                 adminDigest: settings.adminDigest,
                 userDigest: settings.userDigest,
                 suppressEmailIfReadInApp: settings.suppressEmailIfReadInApp,
-                notifyAdminOnDownloadFailed: settings.notifyAdminOnDownloadFailed
+                notifyAdminOnDownloadFailed: settings.notifyAdminOnDownloadFailed,
+                hasOpensubtitlesApiKey: settings.hasOpensubtitlesApiKey,
+                opensubtitlesUsername: settings.opensubtitlesUsername,
+                hasOpensubtitlesPassword: settings.hasOpensubtitlesPassword,
+                subtitlePreferredLanguages: settings.subtitlePreferredLanguages,
+                openlistEnabled: settings.openlistEnabled,
+                openlistUrl: settings.openlistUrl,
+                hasOpenlistToken: settings.hasOpenlistToken,
+                openlistDownloadMode: settings.openlistDownloadMode
             )
         }
         lock.lock()
@@ -1076,6 +1088,41 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                     s.hasOpensubtitlesPassword
                 }
                 let nextLangs = (obj["subtitlePreferredLanguages"] as? [String]) ?? s.subtitlePreferredLanguages
+                if (obj["clearOpenlistToken"] as? Bool) == true,
+                   let token = obj["openlistToken"] as? String,
+                   !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return json(
+                        url: url,
+                        status: 400,
+                        body: #"{"error":"Cannot set openlistToken and clearOpenlistToken at the same time"}"#
+                    )
+                }
+                let nextOpenlistEnabled = (obj["openlistEnabled"] as? Bool) ?? s.openlistEnabled
+                let nextOpenlistUrl: String? = {
+                    if obj.keys.contains("openlistUrl") {
+                        if let raw = obj["openlistUrl"] as? String {
+                            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                                .replacingOccurrences(of: #"/+$"#, with: "", options: .regularExpression)
+                            return trimmed.isEmpty ? nil : trimmed
+                        }
+                        return nil
+                    }
+                    return s.openlistUrl
+                }()
+                let nextHasOpenlistToken: Bool = if (obj["clearOpenlistToken"] as? Bool) == true {
+                    false
+                } else if let token = obj["openlistToken"] as? String,
+                          !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    true
+                } else {
+                    s.hasOpenlistToken
+                }
+                let nextOpenlistMode: OpenListDownloadMode = if let rawMode = obj["openlistDownloadMode"] as? String,
+                                                                let parsed = OpenListDownloadMode(rawValue: rawMode) {
+                    parsed
+                } else {
+                    s.openlistDownloadMode
+                }
                 state.settings = PublicSettings(
                     hasAIOStreamsUrl: s.hasAIOStreamsUrl,
                     aiostreamsHostHint: s.aiostreamsHostHint,
@@ -1112,10 +1159,62 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                     hasOpensubtitlesApiKey: nextHasOSKey,
                     opensubtitlesUsername: nextOSUser,
                     hasOpensubtitlesPassword: nextHasOSPass,
-                    subtitlePreferredLanguages: nextLangs
+                    subtitlePreferredLanguages: nextLangs,
+                    openlistEnabled: nextOpenlistEnabled,
+                    openlistUrl: nextOpenlistUrl,
+                    hasOpenlistToken: nextHasOpenlistToken,
+                    openlistDownloadMode: nextOpenlistMode
                 )
             }
             return encodeJSON(url: url, status: 200, value: SettingsResponse(settings: state.settings))
+
+        case ("POST", "/api/settings/test-openlist"):
+            let bodyData = Data(readBody(from: request).utf8)
+            let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            if (obj["clearOpenlistToken"] as? Bool) == true,
+               let token = obj["openlistToken"] as? String,
+               !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return json(
+                    url: url,
+                    status: 400,
+                    body: #"{"error":"Cannot set openlistToken and clearOpenlistToken at the same time"}"#
+                )
+            }
+            let effectiveUrl: String? = {
+                if obj.keys.contains("openlistUrl") {
+                    if let raw = obj["openlistUrl"] as? String {
+                        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return trimmed.isEmpty ? nil : trimmed
+                    }
+                    return nil
+                }
+                return state.settings.openlistUrl
+            }()
+            guard let effectiveUrl, SettingsPayloadBuilder.isValidHTTPURL(effectiveUrl) else {
+                return encodeJSON(
+                    url: url,
+                    status: 200,
+                    value: OpenListTestResult(
+                        ok: false,
+                        drives: nil,
+                        error: effectiveUrl == nil
+                            ? "OpenList URL is not configured"
+                            : "OpenList URL must be a valid http:// or https:// address"
+                    )
+                )
+            }
+            return encodeJSON(
+                url: url,
+                status: 200,
+                value: OpenListTestResult(
+                    ok: true,
+                    drives: [
+                        OpenListTestDrive(name: "baidu", path: "/baidu"),
+                        OpenListTestDrive(name: "quark", path: "/quark"),
+                    ],
+                    error: nil
+                )
+            )
 
         case ("POST", "/api/settings/test-opensubtitles"):
             let bodyData = Data(readBody(from: request).utf8)
@@ -2314,7 +2413,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
     private static func mockSubtitleTargets(mediaType: CatalogMediaType, imdbId: String) -> [SubtitleTargetDTO] {
         var targets: [SubtitleTargetDTO] = []
 
-        for dl in state.downloads where dl.imdbId.lowercased() == imdbId.lowercased() && dl.mediaType == mediaType && dl.status.isActive {
+        for dl in state.downloads where dl.imdbId.lowercased() == imdbId.lowercased() && dl.mediaType == mediaType && dl.status.isActive && dl.fileRole != .uncategorized {
             let key = mediaType == .series
                 ? "series:\(max(0, dl.seasonKey)):\(max(0, dl.episodeKey)):download:\(dl.id)"
                 : "movie:download:\(dl.id)"
@@ -2500,6 +2599,22 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         let imdbId = (dict["imdbId"] as? String) ?? "tt15239678"
         let mediaTypeRaw = (dict["mediaType"] as? String) ?? "movie"
         let baseDir = (dict["destinationBaseDir"] as? String) ?? "/media/movies"
+        let sourceRefDict = dict["sourceRef"] as? [String: Any]
+        let sourceRefPath = sourceRefDict?["path"] as? String
+        let providerRaw = dict["sourceProvider"] as? String
+        let sourceProvider: DownloadSourceProvider = if let providerRaw {
+            DownloadSourceProvider(rawValue: providerRaw)
+        } else if sourceRefPath != nil {
+            .openlist
+        } else {
+            .aiostreams
+        }
+        let fileRole: DownloadFileRole = if let roleRaw = dict["fileRole"] as? String {
+            DownloadFileRole(rawValue: roleRaw)
+        } else {
+            .video
+        }
+        let redactedSource = sourceRefPath.map { "openlist:\($0)" } ?? "https://cdn.example.com/***"
         return DownloadDTO(
             id: id,
             requestId: nil,
@@ -2507,11 +2622,11 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             mediaType: mediaTypeRaw == "series" ? .series : .movie,
             imdbId: imdbId,
             title: title,
-            seasonKey: (dict["season"] as? Int) ?? -1,
-            episodeKey: (dict["episode"] as? Int) ?? -1,
+            seasonKey: fileRole == .uncategorized ? -1 : ((dict["season"] as? Int) ?? -1),
+            episodeKey: fileRole == .uncategorized ? -1 : ((dict["episode"] as? Int) ?? -1),
             status: .queued,
             aria2Gid: "gid-\(id)",
-            sourceUrlRedacted: "https://cdn.example.com/***",
+            sourceUrlRedacted: redactedSource,
             sourceFingerprint: nil,
             destinationRoot: baseDir,
             destinationBaseDir: baseDir,
@@ -2528,7 +2643,9 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             createdBy: 1,
             createdAt: nowMs,
             updatedAt: nowMs,
-            completedAt: nil
+            completedAt: nil,
+            sourceProvider: sourceProvider,
+            fileRole: fileRole
         )
     }
 

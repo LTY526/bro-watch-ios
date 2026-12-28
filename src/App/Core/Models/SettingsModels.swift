@@ -30,6 +30,27 @@ enum DigestMode: String, Codable, CaseIterable, Equatable, Hashable, Identifiabl
     }
 }
 
+enum OpenListDownloadMode: String, Codable, CaseIterable, Equatable, Hashable, Identifiable, Sendable {
+    case proxy
+    case direct
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .proxy: "Local Proxy"
+        case .direct: "Direct URL"
+        }
+    }
+
+    var shortDescription: String {
+        switch self {
+        case .proxy: "Streams through OpenList /p/ proxy (recommended for Baidu & Quark)."
+        case .direct: "Uses OpenList raw_url and storage headers directly."
+        }
+    }
+}
+
 struct DigestScheduleConfig: Codable, Equatable, Sendable {
     var mode: DigestMode
     var debounceMinutes: Int
@@ -103,6 +124,10 @@ struct PublicSettings: Codable, Equatable, Sendable {
     let opensubtitlesUsername: String?
     let hasOpensubtitlesPassword: Bool
     let subtitlePreferredLanguages: [String]
+    let openlistEnabled: Bool
+    let openlistUrl: String?
+    let hasOpenlistToken: Bool
+    let openlistDownloadMode: OpenListDownloadMode
 
     init(
         hasAIOStreamsUrl: Bool,
@@ -140,7 +165,11 @@ struct PublicSettings: Codable, Equatable, Sendable {
         hasOpensubtitlesApiKey: Bool = false,
         opensubtitlesUsername: String? = nil,
         hasOpensubtitlesPassword: Bool = false,
-        subtitlePreferredLanguages: [String] = SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
+        subtitlePreferredLanguages: [String] = SettingsPayloadBuilder.defaultSubtitlePreferredLanguages,
+        openlistEnabled: Bool = false,
+        openlistUrl: String? = nil,
+        hasOpenlistToken: Bool = false,
+        openlistDownloadMode: OpenListDownloadMode = .proxy
     ) {
         self.hasAIOStreamsUrl = hasAIOStreamsUrl
         self.aiostreamsHostHint = aiostreamsHostHint
@@ -178,6 +207,10 @@ struct PublicSettings: Codable, Equatable, Sendable {
         self.opensubtitlesUsername = opensubtitlesUsername
         self.hasOpensubtitlesPassword = hasOpensubtitlesPassword
         self.subtitlePreferredLanguages = subtitlePreferredLanguages
+        self.openlistEnabled = openlistEnabled
+        self.openlistUrl = openlistUrl
+        self.hasOpenlistToken = hasOpenlistToken
+        self.openlistDownloadMode = openlistDownloadMode
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -192,6 +225,7 @@ struct PublicSettings: Codable, Equatable, Sendable {
         case adminEmailRecipients, adminDigest, userDigest
         case suppressEmailIfReadInApp, notifyAdminOnDownloadFailed
         case hasOpensubtitlesApiKey, opensubtitlesUsername, hasOpensubtitlesPassword, subtitlePreferredLanguages
+        case openlistEnabled, openlistUrl, hasOpenlistToken, openlistDownloadMode
     }
 
     init(from decoder: Decoder) throws {
@@ -233,6 +267,10 @@ struct PublicSettings: Codable, Equatable, Sendable {
         hasOpensubtitlesPassword = try c.decodeIfPresent(Bool.self, forKey: .hasOpensubtitlesPassword) ?? false
         subtitlePreferredLanguages = (try? c.decodeIfPresent([String].self, forKey: .subtitlePreferredLanguages))
             ?? SettingsPayloadBuilder.defaultSubtitlePreferredLanguages
+        openlistEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .openlistEnabled)) ?? false
+        openlistUrl = try? c.decodeIfPresent(String.self, forKey: .openlistUrl)
+        hasOpenlistToken = (try? c.decodeIfPresent(Bool.self, forKey: .hasOpenlistToken)) ?? false
+        openlistDownloadMode = (try? c.decodeIfPresent(OpenListDownloadMode.self, forKey: .openlistDownloadMode)) ?? .proxy
     }
 }
 
@@ -282,6 +320,11 @@ struct UpdateSettingsPayload: Encodable, Equatable, Sendable {
     var opensubtitlesPassword: String?
     var clearOpensubtitlesPassword: Bool?
     var subtitlePreferredLanguages: [String]?
+    var openlistEnabled: Bool?
+    var openlistUrl: NullablePatch<String> = .unchanged
+    var openlistToken: String?
+    var clearOpenlistToken: Bool?
+    var openlistDownloadMode: OpenListDownloadMode?
 
     private enum CodingKeys: String, CodingKey {
         case aiostreamsManifestUrl, clearAIOStreamsUrl
@@ -298,6 +341,7 @@ struct UpdateSettingsPayload: Encodable, Equatable, Sendable {
         case opensubtitlesApiKey, clearOpensubtitlesApiKey
         case opensubtitlesUsername, opensubtitlesPassword, clearOpensubtitlesPassword
         case subtitlePreferredLanguages
+        case openlistEnabled, openlistUrl, openlistToken, clearOpenlistToken, openlistDownloadMode
     }
 
     func encode(to encoder: Encoder) throws {
@@ -355,6 +399,12 @@ struct UpdateSettingsPayload: Encodable, Equatable, Sendable {
         if let opensubtitlesPassword { try c.encode(opensubtitlesPassword, forKey: .opensubtitlesPassword) }
         if let clearOpensubtitlesPassword { try c.encode(clearOpensubtitlesPassword, forKey: .clearOpensubtitlesPassword) }
         if let subtitlePreferredLanguages { try c.encode(subtitlePreferredLanguages, forKey: .subtitlePreferredLanguages) }
+
+        if let openlistEnabled { try c.encode(openlistEnabled, forKey: .openlistEnabled) }
+        try encodeNullablePatch(openlistUrl, into: &c, forKey: .openlistUrl)
+        if let openlistToken { try c.encode(openlistToken, forKey: .openlistToken) }
+        if let clearOpenlistToken { try c.encode(clearOpenlistToken, forKey: .clearOpenlistToken) }
+        if let openlistDownloadMode { try c.encode(openlistDownloadMode, forKey: .openlistDownloadMode) }
     }
 
     private func encodeNullablePatch(
@@ -529,6 +579,40 @@ struct OpenSubtitlesTestResult: Codable, Equatable, Sendable {
     let remaining: Int?
     let allowedDownloads: Int?
     let userLevel: String?
+    let error: String?
+}
+
+struct TestOpenListPayload: Encodable, Equatable, Sendable {
+    var openlistUrl: NullablePatch<String> = .unchanged
+    var openlistToken: String?
+    var clearOpenlistToken: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case openlistUrl, openlistToken, clearOpenlistToken
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch openlistUrl {
+        case .unchanged: break
+        case .clear: try c.encodeNil(forKey: .openlistUrl)
+        case .value(let val): try c.encode(val, forKey: .openlistUrl)
+        }
+        if let openlistToken { try c.encode(openlistToken, forKey: .openlistToken) }
+        if let clearOpenlistToken { try c.encode(clearOpenlistToken, forKey: .clearOpenlistToken) }
+    }
+}
+
+struct OpenListTestDrive: Codable, Equatable, Hashable, Identifiable, Sendable {
+    let name: String
+    let path: String
+
+    var id: String { path }
+}
+
+struct OpenListTestResult: Codable, Equatable, Sendable {
+    let ok: Bool
+    let drives: [OpenListTestDrive]?
     let error: String?
 }
 

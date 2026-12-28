@@ -429,7 +429,11 @@ enum FulfillAction: String, Codable, Equatable, Hashable, CaseIterable, Sendable
 }
 
 struct FulfillStreamPayload: Codable, Equatable, Hashable, Sendable {
-    let url: String
+    let url: String?
+    let sourceRef: DownloadSourceRef?
+    let sourceProvider: DownloadSourceProvider?
+    let skipRedirectResolve: Bool?
+    let splitOverride: Int?
     let headers: [String: String]?
     let sourceName: String?
     let expectedBytes: Int64?
@@ -438,15 +442,23 @@ struct FulfillStreamPayload: Codable, Equatable, Hashable, Sendable {
     let `extension`: String?
 
     init(
-        url: String,
+        url: String? = nil,
         headers: [String: String]? = nil,
         sourceName: String? = nil,
         expectedBytes: Int64? = nil,
         fingerprint: [String: JSONValue]? = nil,
         originalFilename: String? = nil,
-        extension: String? = nil
+        extension: String? = nil,
+        sourceRef: DownloadSourceRef? = nil,
+        sourceProvider: DownloadSourceProvider? = nil,
+        skipRedirectResolve: Bool? = nil,
+        splitOverride: Int? = nil
     ) {
         self.url = url
+        self.sourceRef = sourceRef
+        self.sourceProvider = sourceProvider
+        self.skipRedirectResolve = skipRedirectResolve
+        self.splitOverride = splitOverride
         self.headers = headers
         self.sourceName = sourceName
         self.expectedBytes = expectedBytes
@@ -456,13 +468,28 @@ struct FulfillStreamPayload: Codable, Equatable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case url, headers, sourceName, expectedBytes, fingerprint, originalFilename
+        case url, sourceRef, sourceProvider, skipRedirectResolve, splitOverride
+        case headers, sourceName, expectedBytes, fingerprint, originalFilename
         case `extension`
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(url, forKey: .url)
+        if let url = url?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
+            try container.encode(url, forKey: .url)
+        }
+        if let sourceRef {
+            try container.encode(sourceRef, forKey: .sourceRef)
+        }
+        if let sourceProvider {
+            try container.encode(sourceProvider, forKey: .sourceProvider)
+        }
+        if let skipRedirectResolve {
+            try container.encode(skipRedirectResolve, forKey: .skipRedirectResolve)
+        }
+        if let splitOverride {
+            try container.encode(splitOverride, forKey: .splitOverride)
+        }
         if let headers {
             try container.encode(headers, forKey: .headers)
         }
@@ -527,6 +554,7 @@ struct FulfillDispositionPayload: Codable, Equatable, Hashable, Sendable {
     let stream: FulfillStreamPayload?
     let destination: FulfillDestinationPayload?
     let subtitles: [SubtitleSelectionInput]?
+    let externalSubtitles: [ExternalSubtitleInputPayload]?
     let note: String?
     let reason: String?
 
@@ -536,6 +564,7 @@ struct FulfillDispositionPayload: Codable, Equatable, Hashable, Sendable {
         stream: FulfillStreamPayload?,
         destination: FulfillDestinationPayload?,
         subtitles: [SubtitleSelectionInput]? = nil,
+        externalSubtitles: [ExternalSubtitleInputPayload]? = nil,
         note: String?,
         reason: String?
     ) {
@@ -544,12 +573,13 @@ struct FulfillDispositionPayload: Codable, Equatable, Hashable, Sendable {
         self.stream = stream
         self.destination = destination
         self.subtitles = subtitles
+        self.externalSubtitles = externalSubtitles
         self.note = note
         self.reason = reason
     }
 
     private enum CodingKeys: String, CodingKey {
-        case requestItemId, action, stream, destination, subtitles, note, reason
+        case requestItemId, action, stream, destination, subtitles, externalSubtitles, note, reason
     }
 
     func encode(to encoder: Encoder) throws {
@@ -562,8 +592,13 @@ struct FulfillDispositionPayload: Codable, Equatable, Hashable, Sendable {
         if let destination {
             try container.encode(destination, forKey: .destination)
         }
-        if action == .download, let subtitles, !subtitles.isEmpty {
-            try container.encode(subtitles, forKey: .subtitles)
+        if action == .download {
+            if let subtitles, !subtitles.isEmpty {
+                try container.encode(subtitles, forKey: .subtitles)
+            }
+            if let externalSubtitles, !externalSubtitles.isEmpty {
+                try container.encode(externalSubtitles, forKey: .externalSubtitles)
+            }
         }
         if let note {
             try container.encode(note, forKey: .note)
