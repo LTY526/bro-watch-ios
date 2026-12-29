@@ -144,7 +144,7 @@ enum RequestItemStatus: Equatable, Hashable, Sendable, Codable {
     var displayLabel: String {
         switch self {
         case .pending: "Pending"
-        case .queued: "Queued"
+        case .queued: "Queuing"
         case .downloading: "Downloading"
         case .available: "Fulfilled"
         case .failed: "Failed"
@@ -969,16 +969,53 @@ enum RequestUtils: Sendable {
         return mergePaginated(existing: retainedTail, incoming: sortedPageOne)
     }
 
-    static func formatSummaryCounts(_ counts: RequestCounts, progress: Double? = nil) -> String {
+    static func isQueuingOnly(_ request: RequestDTO) -> Bool {
+        guard request.status == .downloading, !request.items.isEmpty else { return false }
+        let hasQueued = request.items.contains(where: { $0.status == .queued })
+        let hasDownloading = request.items.contains(where: { $0.status == .downloading })
+        return hasQueued && !hasDownloading
+    }
+
+    static func formatSummaryCounts(
+        _ counts: RequestCounts,
+        progress: Double? = nil,
+        items: [RequestItemDTO]? = nil
+    ) -> String {
         var parts: [String] = []
         if counts.available > 0 {
             parts.append("\(counts.available)/\(counts.total) Fulfilled")
         }
         if counts.downloading > 0 {
-            if let progress, progress.isFinite, progress > 0 {
-                parts.append("\(counts.downloading) Downloading (\(Int(progress.rounded()))%)")
+            func pctSuffix(_ value: Double?) -> String {
+                if let value, value.isFinite, value > 0 {
+                    return " (\(Int(value.rounded()))%)"
+                }
+                return ""
+            }
+            if let items, !items.isEmpty {
+                let activeItems = items.filter { $0.status == .downloading }
+                let queuing = items.filter { $0.status == .queued }.count
+                if !activeItems.isEmpty || queuing > 0 {
+                    if !activeItems.isEmpty {
+                        let effectiveProgress: Double?
+                        if queuing > 0 {
+                            let sum = activeItems.reduce(0.0) { partial, item in
+                                partial + (item.progress.isFinite ? item.progress : 0.0)
+                            }
+                            effectiveProgress = sum / Double(activeItems.count)
+                        } else {
+                            effectiveProgress = progress
+                        }
+                        parts.append("\(activeItems.count) Downloading\(pctSuffix(effectiveProgress))")
+                    }
+                    if queuing > 0 {
+                        parts.append("\(queuing) Queuing")
+                    }
+                } else {
+                    parts.append("\(counts.downloading) Downloading\(pctSuffix(progress))")
+                }
             } else {
-                parts.append("\(counts.downloading) Downloading")
+                parts.append("\(counts.downloading) Downloading\(pctSuffix(progress))")
             }
         }
         if counts.pending > 0 {

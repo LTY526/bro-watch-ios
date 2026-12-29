@@ -2000,9 +2000,9 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                 guard item.status == .pending || item.status == .failed else { return item }
                 return RequestItemDTO(
                     id: item.id, requestId: item.requestId, season: item.season, episode: item.episode,
-                    episodeTitle: item.episodeTitle, status: .downloading, fulfillmentMethod: .download,
+                    episodeTitle: item.episodeTitle, status: .queued, fulfillmentMethod: .download,
                     fulfillmentNote: nil, declineReason: nil, resolvedBy: 1, resolvedAt: nil,
-                    progress: 10, createdAt: item.createdAt, updatedAt: nowMs, downloadId: state.nextDownloadID
+                    progress: 0, createdAt: item.createdAt, updatedAt: nowMs, downloadId: state.nextDownloadID
                 )
             }
             let counts = RequestCounts(
@@ -2019,7 +2019,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                 imdbId: req.imdbId, title: req.title, year: req.year, posterUrl: req.posterUrl,
                 note: req.note, status: .downloading, fulfillmentMode: .download,
                 fulfillmentNote: req.fulfillmentNote, declineReason: req.declineReason,
-                version: req.version + 1, counts: counts, progress: 10, items: updatedItems,
+                version: req.version + 1, counts: counts, progress: 0, items: updatedItems,
                 notifyTargets: req.notifyTargets, createdAt: req.createdAt, updatedAt: nowMs,
                 hasOverlap: req.hasOverlap, overlappingRequests: req.overlappingRequests
             )

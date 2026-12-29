@@ -62,7 +62,7 @@ enum DownloadStatus: Equatable, Hashable, Sendable, Codable {
 
     var displayLabel: String {
         switch self {
-        case .queued: "Queued"
+        case .queued: "Queuing"
         case .downloading: "Downloading"
         case .paused: "Paused"
         case .validating: "Validating"
@@ -779,6 +779,8 @@ enum DownloadUtils: Sendable {
 
     static func statusTelemetry(for download: DownloadDTO) -> String {
         switch download.status {
+        case .queued:
+            return "Queuing…"
         case .downloading:
             var parts: [String] = []
             if let speed = WatchFormatting.speed(Double(download.speedBytes)) {

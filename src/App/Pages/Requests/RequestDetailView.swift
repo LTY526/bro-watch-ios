@@ -255,7 +255,8 @@ struct RequestDetailView: View {
                             RequestStatusPill(
                                 status: req.status,
                                 fulfillmentMode: req.fulfillmentMode,
-                                isAdmin: isAdmin
+                                isAdmin: isAdmin,
+                                isQueuingOnly: RequestUtils.isQueuingOnly(req)
                             )
 
                             if req.origin == .direct {
@@ -283,19 +284,26 @@ struct RequestDetailView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        Text(RequestUtils.formatSummaryCounts(req.counts, progress: req.progress))
+                        Text(
+                            RequestUtils.formatSummaryCounts(
+                                req.counts,
+                                progress: req.progress,
+                                items: req.items
+                            )
+                        )
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 if req.status == .downloading {
+                    let queuingOnly = RequestUtils.isQueuingOnly(req)
                     VStack(alignment: .leading, spacing: 4) {
                         ProgressView(value: min(max(req.progress, 0), 100), total: 100)
-                            .tint(Color.watchAccent)
-                        Text("Overall download progress: \(Int(req.progress.rounded()))%")
+                            .tint(queuingOnly ? .secondary : Color.watchAccent)
+                        Text(queuingOnly ? "Queuing…" : "Overall download progress: \(Int(req.progress.rounded()))%")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(queuingOnly ? .secondary : Color.watchAccent)
                             .monospacedDigit()
                     }
                     .padding(10)
@@ -583,7 +591,7 @@ struct RequestDetailView: View {
 
             if item.status == .downloading || item.status == .queued {
                 ProgressView(value: min(max(item.progress, 0), 100), total: 100)
-                    .tint(Color.watchAccent)
+                    .tint(item.status == .queued ? .secondary : Color.watchAccent)
             }
 
             if isAdmin, let method = item.fulfillmentMethod {

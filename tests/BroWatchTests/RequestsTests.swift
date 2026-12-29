@@ -48,6 +48,135 @@ final class RequestsTests: XCTestCase {
         XCTAssertTrue(RequestFilterTab.active.matches(.downloading))
     }
 
+    func testQueuingOnlyAndMixedSummaryCounts() {
+        XCTAssertEqual(RequestItemStatus.queued.displayLabel, "Queuing")
+
+        let queuedItem = RequestItemDTO(
+            id: 1,
+            requestId: 901,
+            season: 1,
+            episode: 1,
+            episodeTitle: "Pilot",
+            status: .queued,
+            fulfillmentMethod: .download,
+            fulfillmentNote: nil,
+            declineReason: nil,
+            resolvedBy: nil,
+            resolvedAt: nil,
+            progress: 0,
+            createdAt: 100,
+            updatedAt: 100,
+            downloadId: 10
+        )
+        let queuedItem2 = RequestItemDTO(
+            id: 2,
+            requestId: 901,
+            season: 1,
+            episode: 2,
+            episodeTitle: "Second",
+            status: .queued,
+            fulfillmentMethod: .download,
+            fulfillmentNote: nil,
+            declineReason: nil,
+            resolvedBy: nil,
+            resolvedAt: nil,
+            progress: 0,
+            createdAt: 100,
+            updatedAt: 100,
+            downloadId: 11
+        )
+        let downloadingItem = RequestItemDTO(
+            id: 3,
+            requestId: 902,
+            season: 1,
+            episode: 3,
+            episodeTitle: "Third",
+            status: .downloading,
+            fulfillmentMethod: .download,
+            fulfillmentNote: nil,
+            declineReason: nil,
+            resolvedBy: nil,
+            resolvedAt: nil,
+            progress: 40,
+            createdAt: 100,
+            updatedAt: 100,
+            downloadId: 12
+        )
+
+        let countsAllQueued = RequestCounts(
+            total: 2, available: 0, downloading: 2, pending: 0, failed: 0, declined: 0, cancelled: 0
+        )
+        let queuingReq = RequestDTO(
+            id: 901,
+            userId: 1,
+            username: "admin",
+            mediaType: .series,
+            imdbId: "tt901",
+            title: "Queuing Show",
+            year: "2026",
+            posterUrl: nil,
+            note: nil,
+            status: .downloading,
+            origin: .direct,
+            fulfilledAt: nil,
+            fulfillmentMode: .download,
+            fulfillmentNote: nil,
+            declineReason: nil,
+            version: 1,
+            counts: countsAllQueued,
+            progress: 0,
+            items: [queuedItem, queuedItem2],
+            notifyTargets: nil,
+            createdAt: 100,
+            updatedAt: 100,
+            hasOverlap: false,
+            overlappingRequests: nil,
+            hidden: false
+        )
+        XCTAssertTrue(RequestUtils.isQueuingOnly(queuingReq))
+        XCTAssertEqual(
+            RequestUtils.formatSummaryCounts(queuingReq.counts, progress: queuingReq.progress, items: queuingReq.items),
+            "2 Queuing"
+        )
+
+        let countsMixed = RequestCounts(
+            total: 3, available: 0, downloading: 3, pending: 0, failed: 0, declined: 0, cancelled: 0
+        )
+        let mixedReq = RequestDTO(
+            id: 902,
+            userId: 1,
+            username: "admin",
+            mediaType: .series,
+            imdbId: "tt902",
+            title: "Mixed Show",
+            year: "2026",
+            posterUrl: nil,
+            note: nil,
+            status: .downloading,
+            origin: .direct,
+            fulfilledAt: nil,
+            fulfillmentMode: .download,
+            fulfillmentNote: nil,
+            declineReason: nil,
+            version: 1,
+            counts: countsMixed,
+            progress: 13,
+            items: [downloadingItem, queuedItem, queuedItem2],
+            notifyTargets: nil,
+            createdAt: 100,
+            updatedAt: 100,
+            hasOverlap: false,
+            overlappingRequests: nil,
+            hidden: false
+        )
+        XCTAssertFalse(RequestUtils.isQueuingOnly(mixedReq))
+        // Parent progress is diluted across all 3 items (13%), while Downloading reflects active item average (40%)
+        XCTAssertEqual(
+            RequestUtils.formatSummaryCounts(mixedReq.counts, progress: mixedReq.progress, items: mixedReq.items),
+            "1 Downloading (40%) · 2 Queuing"
+        )
+    }
+
     func testRequestDTODecodingAndUnknownEnumTolerance() throws {
         let json = """
         {

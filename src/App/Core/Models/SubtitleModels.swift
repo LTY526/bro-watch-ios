@@ -213,6 +213,13 @@ struct SubtitleTargetDTO: Codable, Equatable, Hashable, Identifiable, Sendable {
     let downloadId: Int?
     let downloadStatus: DownloadStatus?
     let videoPath: String?
+
+    var sourceBadgeLabel: String {
+        if source == .downloading, let downloadStatus {
+            return downloadStatus.displayLabel.uppercased()
+        }
+        return source.displayBadge
+    }
     let videoFilename: String?
     let pathResolved: Bool
     let pathResolutionReason: String?

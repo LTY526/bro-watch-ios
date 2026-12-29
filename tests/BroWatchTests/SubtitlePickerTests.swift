@@ -89,6 +89,36 @@ final class SubtitlePickerTests: XCTestCase {
         XCTAssertEqual(decoded.targets.count, 3)
         XCTAssertEqual(SubtitlePickerUtils.formatTargetLabel(decoded.targets[0]), "S01E01-E02")
         XCTAssertEqual(decoded.targets[1].stagedSubtitles.first?.providerFileId, "888123")
+        XCTAssertEqual(decoded.targets[0].sourceBadgeLabel, "IN JELLYFIN")
+        XCTAssertEqual(decoded.targets[1].sourceBadgeLabel, "DOWNLOADING")
+        let queuedTarget = SubtitleTargetDTO(
+            targetKey: "series:1:4:download:43",
+            mediaType: .series,
+            imdbId: "tt11280740",
+            season: 1,
+            episode: 4,
+            source: .downloading,
+            downloadId: 43,
+            downloadStatus: .queued,
+            videoPath: nil,
+            videoFilename: "S01E04.mkv",
+            pathResolved: true
+        )
+        XCTAssertEqual(queuedTarget.sourceBadgeLabel, "QUEUING")
+        let pausedTarget = SubtitleTargetDTO(
+            targetKey: "series:1:5:download:44",
+            mediaType: .series,
+            imdbId: "tt11280740",
+            season: 1,
+            episode: 5,
+            source: .downloading,
+            downloadId: 44,
+            downloadStatus: .paused,
+            videoPath: nil,
+            videoFilename: "S01E05.mkv",
+            pathResolved: true
+        )
+        XCTAssertEqual(pausedTarget.sourceBadgeLabel, "PAUSED")
         XCTAssertEqual(decoded.targets[2].source, .unknown("future_source"))
         XCTAssertFalse(SubtitlePickerUtils.isTargetActionable(decoded.targets[2]))
 

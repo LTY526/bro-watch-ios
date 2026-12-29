@@ -479,6 +479,7 @@ struct DownloadsView: View {
         case .completed: .green
         case .failed: .red
         case .paused: .orange
+        case .queued: .secondary
         default: Color.watchAccent
         }
     }

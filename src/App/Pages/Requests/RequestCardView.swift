@@ -25,6 +25,7 @@ struct RequestStatusPill: View {
     let status: RequestStatus
     let fulfillmentMode: FulfillmentMode?
     let isAdmin: Bool
+    var isQueuingOnly: Bool = false
 
     private static var partialAmber: Color {
         Color(uiColor: UIColor { traits in
@@ -34,15 +35,22 @@ struct RequestStatusPill: View {
         })
     }
 
+    private var baseLabel: String {
+        isQueuingOnly ? "QUEUING" : status.displayLabel.uppercased()
+    }
+
     private var text: String {
         if isAdmin, let suffix = fulfillmentMode?.badgeSuffix {
-            return "\(status.displayLabel.uppercased()) · \(suffix)"
+            return "\(baseLabel) · \(suffix)"
         }
-        return status.displayLabel.uppercased()
+        return baseLabel
     }
 
     private var tint: Color {
-        switch status {
+        if isQueuingOnly {
+            return .secondary
+        }
+        return switch status {
         case .available: .green
         case .downloading: Color.watchAccent
         case .pending: .orange
@@ -77,10 +85,10 @@ struct RequestItemStatusPill: View {
     private var tint: Color {
         switch status {
         case .available: .green
-        case .queued, .downloading: Color.watchAccent
+        case .downloading: Color.watchAccent
         case .pending: .orange
         case .failed, .declined: .red
-        case .cancelled, .unknown: .secondary
+        case .queued, .cancelled, .unknown: .secondary
         }
     }
 
@@ -178,7 +186,8 @@ struct RequestCardView: View {
                         RequestStatusPill(
                             status: request.status,
                             fulfillmentMode: request.fulfillmentMode,
-                            isAdmin: isAdmin
+                            isAdmin: isAdmin,
+                            isQueuingOnly: RequestUtils.isQueuingOnly(request)
                         )
 
                         if request.origin == .direct {
@@ -219,7 +228,13 @@ struct RequestCardView: View {
                     }
 
                     if request.mediaType == .series || request.counts.total > 1 {
-                        Text(RequestUtils.formatSummaryCounts(request.counts, progress: request.progress))
+                        Text(
+                            RequestUtils.formatSummaryCounts(
+                                request.counts,
+                                progress: request.progress,
+                                items: request.items
+                            )
+                        )
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -247,12 +262,13 @@ struct RequestCardView: View {
                     }
 
                     if request.status == .downloading {
+                        let queuingOnly = RequestUtils.isQueuingOnly(request)
                         VStack(alignment: .leading, spacing: 4) {
                             ProgressView(value: min(max(request.progress, 0), 100), total: 100)
-                                .tint(Color.watchAccent)
-                            Text("Downloading \(Int(request.progress.rounded()))%")
+                                .tint(queuingOnly ? .secondary : Color.watchAccent)
+                            Text(queuingOnly ? "Queuing…" : "Downloading \(Int(request.progress.rounded()))%")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(queuingOnly ? .secondary : Color.watchAccent)
                                 .monospacedDigit()
                         }
                         .padding(.top, 2)

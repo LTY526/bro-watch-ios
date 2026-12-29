@@ -324,7 +324,7 @@ struct SubtitlePickerSheet: View {
     private func movieTargetCard(_ target: SubtitleTargetDTO) -> some View {
         EditorialCardContainer(
             title: "Video Target",
-            trailing: target.source.displayBadge
+            trailing: target.sourceBadgeLabel
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 if targets.count > 1 {
@@ -392,7 +392,7 @@ struct SubtitlePickerSheet: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                StatusPillBadge(target.source.displayBadge, tint: sourceTint(target.source))
+                StatusPillBadge(target.sourceBadgeLabel, tint: sourceTint(for: target))
                 if target.mediaType == .series {
                     Text(SubtitlePickerUtils.formatTargetLabel(target))
                         .font(.caption.weight(.bold).monospacedDigit())
@@ -703,7 +703,7 @@ struct SubtitlePickerSheet: View {
                                         Text(SubtitlePickerUtils.formatTargetLabel(target))
                                             .font(.caption.weight(.bold).monospacedDigit())
                                             .foregroundStyle(Color.watchAccent)
-                                        StatusPillBadge(target.source.displayBadge, tint: sourceTint(target.source))
+                                        StatusPillBadge(target.sourceBadgeLabel, tint: sourceTint(for: target))
                                     }
 
                                     if let filename = target.videoFilename, !filename.isEmpty {
@@ -955,9 +955,14 @@ struct SubtitlePickerSheet: View {
         }
     }
 
-    private func sourceTint(_ source: SubtitleTargetSource) -> Color {
-        switch source {
-        case .downloading: Color.watchAccent
+    private func sourceTint(for target: SubtitleTargetDTO) -> Color {
+        switch target.source {
+        case .downloading:
+            switch target.downloadStatus {
+            case .queued: .secondary
+            case .paused: .orange
+            default: Color.watchAccent
+            }
         case .jellyfin: .green
         case .local: .teal
         case .unknown: .secondary

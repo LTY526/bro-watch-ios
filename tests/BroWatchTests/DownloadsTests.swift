@@ -36,6 +36,8 @@ final class DownloadsTests: XCTestCase {
             etaSeconds: nil
         )
         XCTAssertEqual(DownloadUtils.computePercent(for: fallbackExpected), 25)
+        XCTAssertEqual(DownloadStatus.queued.displayLabel, "Queuing")
+        XCTAssertEqual(DownloadUtils.statusTelemetry(for: fallbackExpected), "Queuing…")
 
         let completed = makeDownload(id: 3, status: .completed, downloadedBytes: 0, totalBytes: 0)
         XCTAssertEqual(DownloadUtils.computePercent(for: completed), 100)
