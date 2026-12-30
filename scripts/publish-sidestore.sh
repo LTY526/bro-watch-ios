@@ -36,7 +36,7 @@ exec "$SOURCE_REPO/scripts/publish-app.py" \
   --name "bro-watch" \
   --subtitle "Self-hosted media discovery, requests & downloads" \
   --description "Native iOS client for self-hosted bro-watch servers with catalog discovery, search, media requests, credit tracking, live download monitoring, notifications, and full admin controls." \
-  --tint "#0891B2" \
+  --tint "#0E7490" \
   --category entertainment \
   --notes "$NOTES" \
   "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
