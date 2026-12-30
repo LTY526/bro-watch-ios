@@ -1,24 +1,26 @@
 import SwiftUI
 
 extension FulfillmentProviderDTO {
+    @MainActor
     static func color(forAccentToken accentToken: String) -> Color {
         switch accentToken.lowercased() {
-        case "cyan": .cyan
-        case "teal": Color.watchAccent
-        case "amber", "orange": .orange
-        case "indigo": .indigo
-        case "green": .green
-        default: Color.watchAccent
+        case "cyan": BroPreset.ocean.palette.accent
+        case "teal": BroColor.accent
+        case "amber", "orange": BroColor.statusWarning
+        case "indigo": BroPreset.indigo.palette.accent
+        case "green": BroColor.statusPositive
+        default: BroColor.accent
         }
     }
 
+    @MainActor
     var accentColor: Color {
         Self.color(forAccentToken: accentToken)
     }
 
     var statusTint: Color {
         if !enabled { return .secondary }
-        return configured ? .green : .orange
+        return configured ? BroColor.statusPositive : BroColor.statusWarning
     }
 }
 
@@ -33,9 +35,9 @@ struct ProvidersSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 if store.isLegacyFallbackMode {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         title: "Legacy Server Compatibility",
                         message: "Connected to a v0.4.0 server. Per-provider download limits and AIOStreams/Direct URL toggles require bro-watch v0.5.0 or newer.",
                         style: .info
@@ -44,7 +46,7 @@ struct ProvidersSettingsView: View {
                 }
 
                 if let error = actionError ?? store.providersLoadError {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: error,
                         style: .error,
                         onDismiss: { actionError = nil }
@@ -53,15 +55,15 @@ struct ProvidersSettingsView: View {
                 }
 
                 if store.isLoadingProviders && store.providers.isEmpty {
-                    EditorialCardContainer(title: "Fulfillment Providers") {
+                    BroCardContainer(title: "Fulfillment Providers") {
                         ProgressView("Loading providers…")
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
                     }
                 } else {
                     let enabledCount = store.providers.filter(\.enabled).count
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Fulfillment Providers",
                         trailing: "\(enabledCount) of \(store.providers.count) Enabled",
                         footer: "Source Picker automatically hides disabled or unconfigured providers. Tap a provider to edit credentials, test connectivity, or configure per-provider download limits."
@@ -72,9 +74,9 @@ struct ProvidersSettingsView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                         } else {
-                            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                            VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                                 ForEach(store.providers) { provider in
                                     providerRow(provider)
                                 }
@@ -83,10 +85,10 @@ struct ProvidersSettingsView: View {
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Fulfillment Providers")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
@@ -117,10 +119,10 @@ struct ProvidersSettingsView: View {
                     Image(systemName: provider.sfSymbolName)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(provider.accentColor)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 36, height: 36)
                         .background(
                             provider.accentColor.opacity(0.14),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            in: Circle()
                         )
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -129,7 +131,7 @@ struct ProvidersSettingsView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
-                            StatusPillBadge(provider.statusLabel, tint: provider.statusTint)
+                            BroStatusPill(provider.statusLabel, tint: provider.statusTint)
                         }
 
                         if !provider.description.isEmpty {
@@ -148,7 +150,7 @@ struct ProvidersSettingsView: View {
                                     .font(.caption2.weight(.medium))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                             .padding(.top, 1)
                         }
                     }
@@ -181,14 +183,14 @@ struct ProvidersSettingsView: View {
                     EmptyView()
                 }
                 .labelsHidden()
-                .tint(Color.watchAccent)
+                .tint(BroColor.accent)
                 .disabled(toggleDisabled)
                 .accessibilityLabel("Enable \(provider.displayName)")
                 .accessibilityIdentifier("admin.settings.providers.toggle.\(provider.id)")
             }
         }
         .padding(12)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 
     private func reload() async {

@@ -351,14 +351,14 @@ struct SourcePickerSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
                     headerBanner
 
                     if isLoadingProviders && providers.isEmpty {
-                        EditorialCardContainer(title: "Fulfillment Sources") {
+                        BroCardContainer(title: "Fulfillment Sources") {
                             HStack(spacing: 10) {
                                 ProgressView()
-                                    .tint(Color.watchAccent)
+                                    .tint(BroColor.accent)
                                 Text("Loading available providers…")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
@@ -367,23 +367,23 @@ struct SourcePickerSheet: View {
                             .padding(.vertical, 12)
                         }
                     } else if let providersError, availableProviders.isEmpty {
-                        VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
-                            EditorialCardContainer(title: "Could Not Load Providers") {
+                        VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
+                            BroCardContainer(title: "Could Not Load Providers") {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    InlineStatusBanner(message: providersError, style: .error)
+                                    BroInlineStatusBanner(message: providersError, style: .error)
                                     Button {
                                         AppHaptics.selection()
                                         Task { await reloadProvidersOnly() }
                                     } label: {
                                         Label("Retry", systemImage: "arrow.clockwise")
                                     }
-                                    .buttonStyle(.registryOutline)
-                                    .controlSize(.small)
+                                    .buttonStyle(.broOutline)
+                                    .controlSize(.regular)
                                 }
                             }
 
                             if context.requestId != nil {
-                                EditorialCardContainer(title: "Request Fallback Actions") {
+                                BroCardContainer(title: "Request Fallback Actions") {
                                     requestFallbackActionsBlock
                                 }
                             }
@@ -499,8 +499,8 @@ struct SourcePickerSheet: View {
                             }
 
                         case .unknown(let rawKind):
-                            EditorialCardContainer(title: activeProvider.displayName) {
-                                InlineStatusBanner(
+                            BroCardContainer(title: activeProvider.displayName) {
+                                BroInlineStatusBanner(
                                     title: "Unsupported Provider Type",
                                     message: "This version of Bro Watch does not support the \"\(rawKind)\" fulfillment UI yet. Update the iOS app or pick another provider.",
                                     style: .info
@@ -510,12 +510,12 @@ struct SourcePickerSheet: View {
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.top, EditorialLayoutMetrics.sectionSpacing)
-                .padding(.bottom, EditorialLayoutMetrics.sectionSpacing + 12)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.top, BroLayoutMetrics.sectionSpacing)
+                .padding(.bottom, BroLayoutMetrics.sectionSpacing + 12)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle(navigationBarTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -614,7 +614,7 @@ struct SourcePickerSheet: View {
                 await initializeForContext()
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isSubmitting || isMatchingBatch)
     }
 
@@ -634,7 +634,7 @@ struct SourcePickerSheet: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(availableProviders) { provider in
-                    EditorialFilterChip(
+                    BroFilterChip(
                         title: provider.shortLabel,
                         systemImage: provider.sfSymbolName,
                         isSelected: selectedProvider?.id == provider.id
@@ -660,12 +660,12 @@ struct SourcePickerSheet: View {
     }
 
     private var noProvidersAvailableCard: some View {
-        EditorialCardContainer(title: "No Fulfillment Providers Available") {
+        BroCardContainer(title: "No Fulfillment Providers Available") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "square.stack.3d.up.slash")
                         .font(.title3)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(BroColor.statusWarning)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("No enabled and configured providers")
                             .font(.subheadline.weight(.semibold))
@@ -677,7 +677,7 @@ struct SourcePickerSheet: View {
                     }
                 }
                 .padding(10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
 
                 if context.requestId != nil {
                     requestFallbackActionsBlock
@@ -699,7 +699,7 @@ struct SourcePickerSheet: View {
     // MARK: - Header & Season Switcher
 
     private var headerBanner: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: context.requestId != nil ? "Request Fulfillment" : "Direct Download",
             trailing: context.mediaType.displayName
         ) {
@@ -707,7 +707,7 @@ struct SourcePickerSheet: View {
                 ArtworkImageView(
                     urlString: context.posterUrl,
                     mediaType: context.mediaType,
-                    cornerRadius: 10
+                    cornerRadius: BroRadius.subTile
                 )
                 .frame(width: 44, height: 66)
 
@@ -726,15 +726,15 @@ struct SourcePickerSheet: View {
                         if let requestId = context.requestId {
                             Text("Fulfilling Request #\(requestId)")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                         } else if isMultiEpisode {
                             Text("Batch · \(context.episodes.count) episodes")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                         } else if context.mediaType == .series, let ep = currentAnchorEpisode {
                             Text(WatchFormatting.episodeCode(season: activeSeason, episode: ep))
                                 .font(.caption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                         }
                     }
                 }
@@ -751,7 +751,7 @@ struct SourcePickerSheet: View {
                     let matchedCount = (batchRowsBySeason[group.season] ?? [])
                         .filter { $0.action == .download && $0.selectedStream != nil }
                         .count
-                    EditorialFilterChip(
+                    BroFilterChip(
                         title: "\(group.season == 0 ? "Season 00" : "Season \(group.season)") (\(matchedCount)/\(group.episodes.count))",
                         isSelected: isSelected
                     ) {
@@ -774,7 +774,7 @@ struct SourcePickerSheet: View {
                 "\(WatchFormatting.episodeCode(season: $0.season, episode: $0.episode))\($0.episodeTitle.map { " — \($0)" } ?? "")"
             } ?? "Episode \(currentEpNumber)"
 
-            EditorialCardContainer(title: "Anchor Episode") {
+            BroCardContainer(title: "Anchor Episode") {
                 HStack(spacing: 10) {
                     Text("Pick stream for anchor")
                         .font(.subheadline.weight(.medium))
@@ -816,10 +816,10 @@ struct SourcePickerSheet: View {
         }
 
         if isLoadingStreams {
-            EditorialCardContainer(title: "Loading Streams") {
+            BroCardContainer(title: "Loading Streams") {
                 HStack(spacing: 10) {
                     ProgressView()
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                     Text("Querying \(selectedProvider?.displayName ?? "AIOStreams") for available HTTP streams…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -831,7 +831,7 @@ struct SourcePickerSheet: View {
             zeroPlayableStreamsCard
 
             if !allStreams.isEmpty {
-                EditorialCardContainer(
+                BroCardContainer(
                     title: "Unsupported / Addon Rows",
                     trailing: "\(allStreams.count)"
                 ) {
@@ -843,7 +843,7 @@ struct SourcePickerSheet: View {
                 }
             }
         } else if filteredStreams.isEmpty {
-            EditorialCardContainer(title: "No Matching Streams") {
+            BroCardContainer(title: "No Matching Streams") {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(
                         "No streams match your active filters. Try disabling Cached only or clearing the search query."
@@ -858,12 +858,12 @@ struct SourcePickerSheet: View {
                         streamVisibleLimit = SourcePickerUtils.streamBatchSize
                         handleUserPreferenceEdit(resolution: "all", cachedOnly: false)
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                 }
             }
         } else {
-            EditorialCardContainer(
+            BroCardContainer(
                 title: "Available Streams",
                 trailing: "\(filteredStreams.count) of \(allStreams.count)"
             ) {
@@ -884,8 +884,8 @@ struct SourcePickerSheet: View {
                                 Text("Show more streams (\(remainingStreamsCount) remaining)")
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.registryOutline)
-                            .controlSize(.small)
+                            .buttonStyle(.broOutline)
+                            .controlSize(.regular)
                             .accessibilityIdentifier("sourcePicker.showMoreStreamsButton")
 
                             Text("Showing \(visibleStreams.count) of \(filteredStreams.count) streams")
@@ -905,7 +905,7 @@ struct SourcePickerSheet: View {
     }
 
     private var filterControlsCard: some View {
-        EditorialCardContainer(title: "Filter & Sort") {
+        BroCardContainer(title: "Filter & Sort") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -942,7 +942,7 @@ struct SourcePickerSheet: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .editorialInsetSubCard(highlighted: isSearchFocused)
+                .broInsetSubCard(highlighted: isSearchFocused)
 
                 VStack(spacing: 0) {
                     Toggle("Cached only", isOn: Binding(
@@ -954,7 +954,7 @@ struct SourcePickerSheet: View {
                         }
                     ))
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                         .accessibilityIdentifier("sourcePicker.cachedOnlyToggle")
@@ -964,7 +964,7 @@ struct SourcePickerSheet: View {
 
                     Toggle("Playable only", isOn: $playableOnly)
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                         .accessibilityIdentifier("sourcePicker.playableOnlyToggle")
@@ -972,12 +972,12 @@ struct SourcePickerSheet: View {
                             streamVisibleLimit = SourcePickerUtils.streamBatchSize
                         }
                 }
-                .editorialInsetSubCard()
+                .broInsetSubCard()
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(SourcePickerUtils.resolutionChoices, id: \.self) { res in
-                            EditorialFilterChip(
+                            BroFilterChip(
                                 title: res == "all" ? "All Res" : res,
                                 isSelected: resFilter == res
                             ) {
@@ -1021,8 +1021,8 @@ struct SourcePickerSheet: View {
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .disabled(isLoadingStreams)
                 }
             }
@@ -1037,13 +1037,13 @@ struct SourcePickerSheet: View {
             HStack(alignment: .top, spacing: 6) {
                 FlowChipsLayout(spacing: 5) {
                     if let res = stream.resolution {
-                        streamBadge(res, tint: Color.watchAccent)
+                        streamBadge(res, tint: BroColor.accent)
                     }
                     if let codec = stream.codec {
-                        streamBadge(codec, tint: .indigo)
+                        streamBadge(codec, tint: BroPreset.indigo.palette.accent)
                     }
                     ForEach(stream.hdr, id: \.self) { tag in
-                        streamBadge(tag, tint: .purple)
+                        streamBadge(tag, tint: BroColor.chartReserved)
                     }
                     if let size = stream.sizeBytes {
                         streamBadge(WatchFormatting.byteSize(size), tint: .secondary)
@@ -1051,7 +1051,7 @@ struct SourcePickerSheet: View {
                     if !stream.playable {
                         streamBadge(
                             stream.unsupportedReason == .errorRow ? "ERROR" : "UNSUPPORTED",
-                            tint: .red
+                            tint: BroColor.statusNegative
                         )
                     } else {
                         streamBadge(stream.cacheStatus.displayBadge, tint: cacheStatusTint(stream.cacheStatus))
@@ -1060,7 +1060,7 @@ struct SourcePickerSheet: View {
                         streamBadge(group, tint: .secondary)
                     }
                     if let addon = stream.addonName {
-                        streamBadge(addon, tint: .teal)
+                        streamBadge(addon, tint: BroColor.accent)
                     }
                 }
 
@@ -1068,7 +1068,7 @@ struct SourcePickerSheet: View {
 
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                 }
             }
 
@@ -1087,7 +1087,7 @@ struct SourcePickerSheet: View {
             if !stream.playable {
                 Text(SourcePickerUtils.formatUnsupportedReason(stream.unsupportedReason))
                     .font(.caption2)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(BroColor.statusNegative)
             }
 
             HStack {
@@ -1096,7 +1096,7 @@ struct SourcePickerSheet: View {
                     expandedRawStreamID = isRawExpanded ? nil : stream.id
                 }
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.watchAccent)
+                .foregroundStyle(BroColor.accent)
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("sourcePicker.rawInfo.\(stream.id)")
             }
@@ -1115,15 +1115,15 @@ struct SourcePickerSheet: View {
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                        .strokeBorder(BroColor.border, lineWidth: BroBorder.standard)
                 }
             }
         }
         .padding(11)
-        .editorialInsetSubCard(highlighted: isSelected)
+        .broInsetSubCard(highlighted: isSelected)
         .opacity(stream.playable ? 1.0 : 0.65)
         .contentShape(Rectangle())
         .onTapGesture {
@@ -1143,11 +1143,11 @@ struct SourcePickerSheet: View {
     }
 
     private var zeroPlayableStreamsCard: some View {
-        EditorialCardContainer(title: "No Playable HTTP Streams Found") {
+        BroCardContainer(title: "No Playable HTTP Streams Found") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(BroColor.statusWarning)
                     let epSuffix: String = {
                         if context.mediaType == .series, let ep = currentAnchorEpisode {
                             return " (\(WatchFormatting.episodeCode(season: activeSeason, episode: ep)))"
@@ -1182,10 +1182,10 @@ struct SourcePickerSheet: View {
             .font(.subheadline)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.subTile, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                RoundedRectangle(cornerRadius: BroRadius.subTile, style: .continuous)
+                    .strokeBorder(BroColor.borderStrong, lineWidth: BroBorder.standard)
             }
             .accessibilityIdentifier("sourcePicker.fallbackReasonField")
 
@@ -1196,8 +1196,8 @@ struct SourcePickerSheet: View {
                     Text("Mark Fulfilled Externally")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.small)
+                .buttonStyle(.broOutline)
+                .controlSize(.regular)
                 .disabled(isSubmitting)
                 .accessibilityIdentifier("sourcePicker.zeroSourceExternalButton")
 
@@ -1207,21 +1207,21 @@ struct SourcePickerSheet: View {
                     Text("Reject with Reason")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryDestructive)
-                .controlSize(.small)
+                .buttonStyle(.broDestructive)
+                .controlSize(.regular)
                 .disabled(isSubmitting)
                 .accessibilityIdentifier("sourcePicker.zeroSourceRejectButton")
             }
         }
         .padding(10)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 
     // MARK: - Batch Review Step
 
     @ViewBuilder
     private var batchReviewStepContent: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Matched Episodes",
             trailing: "\(batchDownloadCount) download"
         ) {
@@ -1239,10 +1239,10 @@ struct SourcePickerSheet: View {
         }
 
         if context.requestId != nil && batchExternalCount > 0 {
-            EditorialCardContainer(title: "Jellyfin Library Refresh") {
+            BroCardContainer(title: "Jellyfin Library Refresh") {
                 Toggle("Trigger Jellyfin refresh for external items", isOn: $triggerJellyfinRefresh)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
             }
         }
     }
@@ -1252,7 +1252,7 @@ struct SourcePickerSheet: View {
             HStack(spacing: 6) {
                 Text(WatchFormatting.episodeCode(season: row.season, episode: row.episode))
                     .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Color.watchAccent)
+                    .foregroundStyle(BroColor.accent)
 
                 Text(row.episodeTitle)
                     .font(.subheadline.weight(.semibold))
@@ -1264,7 +1264,7 @@ struct SourcePickerSheet: View {
                 streamBadge(row.confidence.displayBadge, tint: confidenceTint(row.confidence))
 
                 if row.selectedStream?.cacheStatus == .uncached {
-                    streamBadge("UNCACHED", tint: .orange)
+                    streamBadge("UNCACHED", tint: BroColor.statusWarning)
                 }
             }
 
@@ -1285,7 +1285,7 @@ struct SourcePickerSheet: View {
             } else {
                 Text(row.error ?? "No automatic stream match found.")
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(BroColor.statusWarning)
             }
 
             if let matchedSubRow = batchSubtitleRows.first(where: { $0.season == row.season && $0.episode == row.episode }) {
@@ -1294,9 +1294,9 @@ struct SourcePickerSheet: View {
                 if !picked.isEmpty {
                     FlowChipsLayout(spacing: 5) {
                         ForEach(picked) { sub in
-                            StatusPillBadge(
+                            BroStatusPill(
                                 "SUB: \(SubtitlePickerUtils.formatLanguageCode(sub.language))",
-                                tint: .teal
+                                tint: BroColor.accent
                             )
                         }
                     }
@@ -1319,8 +1319,8 @@ struct SourcePickerSheet: View {
                     } label: {
                         Label("Swap Stream (\(row.alternatives.count))", systemImage: "arrow.triangle.2.circlepath")
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .accessibilityIdentifier("sourcePicker.swapStream.\(row.season).\(row.episode)")
                 }
 
@@ -1334,8 +1334,8 @@ struct SourcePickerSheet: View {
                         Label("Fetch", systemImage: "magnifyingglass")
                     }
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.small)
+                .buttonStyle(.broOutline)
+                .controlSize(.regular)
                 .disabled(row.loadingStreams)
 
                 Spacer()
@@ -1389,10 +1389,10 @@ struct SourcePickerSheet: View {
                 .font(.subheadline)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                        .strokeBorder(BroColor.borderStrong, lineWidth: BroBorder.standard)
                 }
             }
 
@@ -1413,15 +1413,15 @@ struct SourcePickerSheet: View {
                 .font(.subheadline)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                        .strokeBorder(BroColor.borderStrong, lineWidth: BroBorder.standard)
                 }
             }
         }
         .padding(11)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sourcePicker.batchRow.\(row.season).\(row.episode)")
     }
@@ -1429,19 +1429,19 @@ struct SourcePickerSheet: View {
     // MARK: - Destination & Uncached Cards
 
     private var uncachedConfirmationCard: some View {
-        EditorialCardContainer(title: "Uncached Stream Warning") {
+        BroCardContainer(title: "Uncached Stream Warning") {
             Toggle(
                 "I understand this stream is uncached and may fail or stall in aria2",
                 isOn: $allowUncached
             )
             .font(.subheadline.weight(.medium))
-            .tint(.orange)
+            .tint(BroColor.statusWarning)
             .accessibilityIdentifier("sourcePicker.allowUncachedToggle")
         }
     }
 
     private var destinationSummaryCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Destination & Naming",
             trailing: collisionPolicy.shortLabel
         ) {
@@ -1450,7 +1450,7 @@ struct SourcePickerSheet: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(rootPresets) { preset in
-                                EditorialFilterChip(
+                                BroFilterChip(
                                     title: preset.label,
                                     isSelected: destinationDir == preset.containerPath
                                 ) {
@@ -1470,13 +1470,13 @@ struct SourcePickerSheet: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(destinationDir.isEmpty ? "No folder selected" : destinationDir)
                             .font(.caption.weight(.semibold).monospaced())
-                            .foregroundStyle(destinationDir.isEmpty ? .orange : .primary)
+                            .foregroundStyle(destinationDir.isEmpty ? BroColor.statusWarning : .primary)
                             .lineLimit(2)
 
                         if let remembered = rememberedDestinationDir, remembered == destinationDir {
                             Text("Restored from last download")
                                 .font(.caption2)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(BroColor.statusPositive)
                         }
                     }
 
@@ -1488,12 +1488,12 @@ struct SourcePickerSheet: View {
                     } label: {
                         Label("Browse", systemImage: "folder.fill")
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .accessibilityIdentifier("sourcePicker.browseFolderButton")
                 }
                 .padding(10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
 
                 VStack(spacing: 0) {
                     Toggle(
@@ -1509,7 +1509,7 @@ struct SourcePickerSheet: View {
                         )
                     )
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .accessibilityIdentifier("sourcePicker.jellyfinNamingToggle")
@@ -1531,13 +1531,13 @@ struct SourcePickerSheet: View {
                             )
                         )
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                         .accessibilityIdentifier("sourcePicker.smartNamingToggle")
                     }
                 }
-                .editorialInsetSubCard()
+                .broInsetSubCard()
 
                 if isLoadingPreview {
                     HStack(spacing: 6) {
@@ -1558,7 +1558,7 @@ struct SourcePickerSheet: View {
                         if let detected = preview.detectedNaming {
                             Text("Smart Naming: matched \(detected.sampleCount) file\(detected.sampleCount == 1 ? "" : "s") (\(detected.sampleFilename))")
                                 .font(.caption2.weight(.medium))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(BroColor.statusPositive)
                         }
 
                         if collisionPolicy != .error {
@@ -1574,7 +1574,7 @@ struct SourcePickerSheet: View {
                                     Task { await refreshPathPreview() }
                                 }
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("sourcePicker.resetNoClobberButton")
                             }
@@ -1584,28 +1584,31 @@ struct SourcePickerSheet: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Destination already exists under No-Clobber policy.")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(BroColor.statusNegative)
                                 HStack(spacing: 8) {
                                     Button("Keep Both") {
                                         collisionPolicy = .suffix
                                         submitError = nil
                                         Task { await refreshPathPreview() }
                                     }
-                                    .buttonStyle(.registryOutline)
-                                    .controlSize(.mini)
+                                    .buttonStyle(.broOutline)
+                                    .controlSize(.regular)
 
                                     Button("Overwrite", role: .destructive) {
                                         collisionPolicy = .overwrite
                                         submitError = nil
                                         Task { await refreshPathPreview() }
                                     }
-                                    .buttonStyle(.registryDestructive)
-                                    .controlSize(.mini)
+                                    .buttonStyle(.broDestructive)
+                                    .controlSize(.regular)
                                 }
                             }
-                            .padding(8)
+                            .padding(BroSpacing.sm)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(
+                                BroColor.statusNegative.opacity(BroOpacity.statusPillLight),
+                                in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                            )
                         }
                     }
                 } else if collisionPolicy != .error && !destinationDir.isEmpty {
@@ -1621,7 +1624,7 @@ struct SourcePickerSheet: View {
                             Task { await refreshPathPreview() }
                         }
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("sourcePicker.resetNoClobberButton")
                     }
@@ -1631,7 +1634,7 @@ struct SourcePickerSheet: View {
     }
 
     private var bottomActionBar: some View {
-        EditorialStickyFooterBar {
+        BroStickyFooterBar {
             if step == .anchor {
                 if isMultiEpisode {
                     Button {
@@ -1648,7 +1651,7 @@ struct SourcePickerSheet: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .disabled(!canProceedAnchor || isMatchingBatch || isSubmitting)
                     .accessibilityIdentifier("sourcePicker.matchBatchButton")
@@ -1670,7 +1673,7 @@ struct SourcePickerSheet: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .disabled(!canSubmitSingle || isSubmitting)
                     .accessibilityIdentifier("sourcePicker.submitButton")
@@ -1690,7 +1693,7 @@ struct SourcePickerSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(!canSubmitBatch || isSubmitting)
                 .accessibilityIdentifier("sourcePicker.submitButton")
@@ -1739,7 +1742,7 @@ struct SourcePickerSheet: View {
             isSubtitleSectionExpanded ? "Hide" : "Optional"
         }
 
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: "Also Find Subtitles (Optional)",
             trailing: trailingText
         ) {
@@ -1752,7 +1755,7 @@ struct SourcePickerSheet: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "captions.bubble")
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                         Text(
                             selectedSingleSubtitles.isEmpty
                                 ? "Attach OpenSubtitles sidecar files to this download"
@@ -1768,14 +1771,14 @@ struct SourcePickerSheet: View {
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .editorialInsetSubCard(highlighted: !selectedSingleSubtitles.isEmpty)
+                    .broInsetSubCard(highlighted: !selectedSingleSubtitles.isEmpty)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("sourcePicker.subtitles.toggleButton")
 
                 if isSubtitleSectionExpanded {
                     if !hasConfiguredSubtitleProvider {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: "OpenSubtitles is not configured yet. Add an API key in Admin → Server Settings → Subtitles.",
                             style: .info
                         )
@@ -1789,12 +1792,12 @@ struct SourcePickerSheet: View {
                             .onSubmit { Task { await searchSingleSubtitles() } }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                             .accessibilityIdentifier("sourcePicker.subtitles.searchField")
 
                         Toggle("Match IMDb ID", isOn: $subtitleMatchImdb)
                             .font(.subheadline.weight(.medium))
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                             .accessibilityIdentifier("sourcePicker.subtitles.matchImdbToggle")
 
                         subtitleLanguageChipsRow
@@ -1814,8 +1817,8 @@ struct SourcePickerSheet: View {
                                 }
                                 .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.registryOutline)
-                            .controlSize(.small)
+                            .buttonStyle(.broOutline)
+                            .controlSize(.regular)
                             .disabled(isSearchingSingleSubtitles || isSubmitting)
                             .accessibilityIdentifier("sourcePicker.subtitles.searchButton")
 
@@ -1824,13 +1827,13 @@ struct SourcePickerSheet: View {
                                     AppHaptics.selection()
                                     selectedSingleSubtitles = []
                                 }
-                                .buttonStyle(.registryOutline)
-                                .controlSize(.small)
+                                .buttonStyle(.broOutline)
+                                .controlSize(.regular)
                             }
                         }
 
                         if let singleSubtitleError {
-                            InlineStatusBanner(message: singleSubtitleError, style: .error)
+                            BroInlineStatusBanner(message: singleSubtitleError, style: .error)
                         }
 
                         if hasSearchedSingleSubtitles && singleSubtitleResults.isEmpty && !isSearchingSingleSubtitles {
@@ -1867,29 +1870,29 @@ struct SourcePickerSheet: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .top, spacing: 6) {
                     FlowChipsLayout(spacing: 5) {
-                        StatusPillBadge(SubtitlePickerUtils.formatLanguageCode(candidate.language), tint: Color.watchAccent)
+                        BroStatusPill(SubtitlePickerUtils.formatLanguageCode(candidate.language), tint: BroColor.accent)
                         if candidate.bestMatch {
-                            StatusPillBadge("BEST MATCH", tint: .green, filled: true)
+                            BroStatusPill("BEST MATCH", tint: BroColor.statusPositive, filled: true)
                         }
                         if candidate.fromTrusted {
-                            StatusPillBadge("TRUSTED", tint: .teal)
+                            BroStatusPill("TRUSTED", tint: BroColor.accent)
                         }
                         if candidate.hearingImpaired {
-                            StatusPillBadge("HI", tint: .indigo)
+                            BroStatusPill("HI", tint: BroPreset.indigo.palette.accent)
                         }
                         if candidate.foreignPartsOnly {
-                            StatusPillBadge("FORCED", tint: .orange)
+                            BroStatusPill("FORCED", tint: BroColor.statusWarning)
                         }
                         if candidate.aiTranslated {
-                            StatusPillBadge("AI", tint: .purple)
+                            BroStatusPill("AI", tint: BroColor.chartReserved)
                         } else if candidate.machineTranslated {
-                            StatusPillBadge("MT", tint: .purple)
+                            BroStatusPill("MT", tint: BroColor.chartReserved)
                         }
                     }
                     Spacer(minLength: 4)
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.subheadline)
-                        .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                        .foregroundStyle(isSelected ? BroColor.accent : .secondary)
                 }
 
                 Text(candidate.release.isEmpty ? candidate.fileName : candidate.release)
@@ -1914,7 +1917,7 @@ struct SourcePickerSheet: View {
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .editorialInsetSubCard(highlighted: isSelected)
+            .broInsetSubCard(highlighted: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1931,7 +1934,7 @@ struct SourcePickerSheet: View {
             isSubtitleSectionExpanded ? "Hide" : "Optional"
         }
 
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: "Batch Match Subtitles (Optional)",
             trailing: trailingText
         ) {
@@ -1944,7 +1947,7 @@ struct SourcePickerSheet: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "captions.bubble")
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                         Text(
                             count == 0
                                 ? "Auto-match OpenSubtitles across queued episodes"
@@ -1960,14 +1963,14 @@ struct SourcePickerSheet: View {
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .editorialInsetSubCard(highlighted: count > 0)
+                    .broInsetSubCard(highlighted: count > 0)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("sourcePicker.batchSubtitles.toggleButton")
 
                 if isSubtitleSectionExpanded {
                     if !hasConfiguredSubtitleProvider {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: "OpenSubtitles is not configured yet. Add an API key in Admin → Server Settings → Subtitles.",
                             style: .info
                         )
@@ -1980,12 +1983,12 @@ struct SourcePickerSheet: View {
                             .autocorrectionDisabled()
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                             .accessibilityIdentifier("sourcePicker.batchSubtitles.releaseHintField")
 
                         Toggle("Match IMDb ID", isOn: $batchSubtitleMatchImdb)
                             .font(.subheadline.weight(.medium))
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
 
                         Button {
                             Task { await runBatchSubtitleMatch() }
@@ -2004,13 +2007,13 @@ struct SourcePickerSheet: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
-                        .controlSize(.small)
+                        .buttonStyle(.broOutline)
+                        .controlSize(.regular)
                         .disabled(isBatchMatchingSubtitles || isSubmitting || batchDownloadCount == 0)
                         .accessibilityIdentifier("sourcePicker.batchSubtitles.matchButton")
 
                         if let batchSubtitleError {
-                            InlineStatusBanner(message: batchSubtitleError, style: .error)
+                            BroInlineStatusBanner(message: batchSubtitleError, style: .error)
                         }
 
                         if !batchSubtitleRows.isEmpty {
@@ -2018,13 +2021,13 @@ struct SourcePickerSheet: View {
                                 selectedCount: count,
                                 quota: subtitleQuotaInfo
                             )
-                            let guardStyle: InlineStatusBanner.Style = switch guardState.severity {
+                            let guardStyle: BroInlineStatusBanner.Style = switch guardState.severity {
                             case .danger: .error
                             case .warning: .warning
                             case .ok: .success
                             case .unknown: .info
                             }
-                            InlineStatusBanner(
+                            BroInlineStatusBanner(
                                 title: "Daily Quota Guard",
                                 message: guardState.summaryText,
                                 style: guardStyle
@@ -2050,7 +2053,7 @@ struct SourcePickerSheet: View {
             HStack(spacing: 6) {
                 Text(WatchFormatting.episodeCode(season: subRow.season, episode: subRow.episode))
                     .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Color.watchAccent)
+                    .foregroundStyle(BroColor.accent)
                 Text(subRow.episodeTitle)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
@@ -2061,7 +2064,7 @@ struct SourcePickerSheet: View {
             if let error = subRow.error, !error.isEmpty {
                 Text(error)
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(BroColor.statusWarning)
             }
 
             ForEach(activeBatchSubtitleLanguages, id: \.self) { lang in
@@ -2069,7 +2072,7 @@ struct SourcePickerSheet: View {
                 let alternatives = SubtitlePickerUtils.alternativesForLanguage(row: subRow, language: lang)
 
                 HStack(spacing: 8) {
-                    StatusPillBadge(SubtitlePickerUtils.formatLanguageCode(lang), tint: Color.watchAccent)
+                    BroStatusPill(SubtitlePickerUtils.formatLanguageCode(lang), tint: BroColor.accent)
 
                     if let selected {
                         Text(selected.release.isEmpty ? selected.fileName : selected.release)
@@ -2116,10 +2119,10 @@ struct SourcePickerSheet: View {
                         } label: {
                             Label("Swap", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                         }
                         .accessibilityIdentifier("sourcePicker.batchSubtitles.swap.\(subRow.season).\(subRow.episode).\(lang)")
                     }
@@ -2127,14 +2130,14 @@ struct SourcePickerSheet: View {
             }
         }
         .padding(9)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 
     private var subtitleLanguageChipsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(availableSubtitleLanguageChoices, id: \.self) { code in
-                    EditorialFilterChip(
+                    BroFilterChip(
                         title: SubtitlePickerUtils.formatLanguageCode(code),
                         isSelected: subtitleLanguages.contains(code)
                     ) {
@@ -2170,32 +2173,32 @@ struct SourcePickerSheet: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .frame(minHeight: 32)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 
     private func streamBadge(_ text: String, tint: Color) -> some View {
-        StatusPillBadge(text, tint: tint)
+        BroStatusPill(text, tint: tint)
     }
 
     private func cacheStatusTint(_ status: CacheStatus) -> Color {
         switch status {
-        case .cached: .green
-        case .uncached: .orange
+        case .cached: BroColor.statusPositive
+        case .uncached: BroColor.statusWarning
         case .unknown, .other: .secondary
         }
     }
 
     private func confidenceTint(_ confidence: BatchConfidence) -> Color {
         switch confidence {
-        case .high: .green
-        case .medium: .orange
-        case .none: .red
+        case .high: BroColor.statusPositive
+        case .medium: BroColor.statusWarning
+        case .none: BroColor.statusNegative
         case .unknown: .secondary
         }
     }
 
     private func errorBanner(_ message: String) -> some View {
-        InlineStatusBanner(message: message, style: .error)
+        BroInlineStatusBanner(message: message, style: .error)
             .accessibilityIdentifier("sourcePicker.errorBanner")
     }
 

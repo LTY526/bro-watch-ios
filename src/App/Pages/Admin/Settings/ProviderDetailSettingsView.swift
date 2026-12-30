@@ -49,9 +49,9 @@ struct ProviderDetailSettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if isLegacyMode {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             title: "Legacy Server Mode (v0.4.0)",
                             message: legacyBannerMessage,
                             style: .info
@@ -60,7 +60,7 @@ struct ProviderDetailSettingsView: View {
                     }
 
                     if let errorMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: errorMessage,
                             style: .error,
                             onDismiss: { self.errorMessage = nil }
@@ -69,7 +69,7 @@ struct ProviderDetailSettingsView: View {
                     }
 
                     if let successMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: successMessage,
                             style: .success,
                             onDismiss: { self.successMessage = nil }
@@ -90,18 +90,18 @@ struct ProviderDetailSettingsView: View {
 
                         downloadLimitsCard(for: provider)
                     } else {
-                        EditorialCardContainer(title: "Provider Unavailable") {
+                        BroCardContainer(title: "Provider Unavailable") {
                             Text("This provider is no longer registered on the server.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
                 .id("provider.top")
             }
             .scrollDismissesKeyboard(.interactively)
@@ -116,13 +116,13 @@ struct ProviderDetailSettingsView: View {
                 }
             }
         }
-        .keyboardDoneToolbar()
-        .background(Color.watchPaper.ignoresSafeArea())
+        .broKeyboardDoneToolbar()
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle(provider?.displayName ?? "Provider Settings")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
             if provider != nil {
-                EditorialStickyFooterBar {
+                BroStickyFooterBar {
                     Button {
                         Task { await save() }
                     } label: {
@@ -140,7 +140,7 @@ struct ProviderDetailSettingsView: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .disabled(isSaving || isTesting || !isSaveSupported)
                     .accessibilityIdentifier("admin.settings.provider.saveButton")
@@ -192,7 +192,7 @@ struct ProviderDetailSettingsView: View {
     // MARK: - Cards
 
     private func statusCard(for provider: FulfillmentProviderDTO) -> some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Provider Status",
             trailing: provider.statusLabel,
             footer: isToggleSupported
@@ -207,14 +207,14 @@ struct ProviderDetailSettingsView: View {
                         .frame(width: 40, height: 40)
                         .background(
                             provider.accentColor.opacity(0.14),
-                            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            in: Circle()
                         )
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(provider.displayName)
                                 .font(.headline)
-                            StatusPillBadge(provider.statusLabel, tint: provider.statusTint)
+                            BroStatusPill(provider.statusLabel, tint: provider.statusTint)
                         }
                         if !provider.description.isEmpty {
                             Text(provider.description)
@@ -226,10 +226,10 @@ struct ProviderDetailSettingsView: View {
 
                 Toggle("Enable \(provider.displayName)", isOn: $draft.enabled)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .disabled(!isToggleSupported)
                     .padding(12)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier("admin.settings.provider.enabledToggle")
             }
         }
@@ -242,7 +242,7 @@ struct ProviderDetailSettingsView: View {
             : "Changes apply immediately after saving."
         let canTest = ProviderSettingsPayloadBuilder.canTest(provider: provider, draft: draft)
 
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: "Configuration",
             trailing: provider.configured ? "Configured" : "Setup Needed",
             footer: footer
@@ -267,7 +267,7 @@ struct ProviderDetailSettingsView: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registryOutline)
+                    .buttonStyle(.broOutline)
                     .disabled(isTesting || isSaving || !canTest)
                     .accessibilityIdentifier("admin.settings.provider.testButton")
                 }
@@ -291,9 +291,9 @@ struct ProviderDetailSettingsView: View {
                         )
                     )
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .padding(12)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier("admin.settings.provider.field.\(field.key)")
 
                     if let help = field.helpText, !help.isEmpty {
@@ -330,17 +330,17 @@ struct ProviderDetailSettingsView: View {
             if hasStoredValue {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield.fill")
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                     Text(secretState?.hint ?? "\(field.label) saved on server")
                         .font(.caption.weight(.semibold))
                         .monospaced(secretState?.hint != nil)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     Spacer()
-                    StatusPillBadge("WRITE-ONLY", tint: Color.watchAccent)
+                    BroStatusPill("WRITE-ONLY", tint: BroColor.accent)
                 }
                 .padding(10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
                 .accessibilityIdentifier("admin.settings.provider.secretBadge.\(field.key)")
             }
 
@@ -362,7 +362,7 @@ struct ProviderDetailSettingsView: View {
                 .disabled(isClearing)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
                 .accessibilityIdentifier("admin.settings.provider.field.\(field.key)")
 
                 if let help = field.helpText, !help.isEmpty {
@@ -389,9 +389,9 @@ struct ProviderDetailSettingsView: View {
                 ) {
                     Text("Clear stored \(field.label.lowercased()) on save")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(isClearing ? .red : .secondary)
+                        .foregroundStyle(isClearing ? BroColor.statusNegative : .secondary)
                 }
-                .tint(.red)
+                .tint(BroColor.statusNegative)
                 .accessibilityIdentifier("admin.settings.provider.clearToggle.\(field.key)")
             }
         }
@@ -416,7 +416,7 @@ struct ProviderDetailSettingsView: View {
             .autocorrectionDisabled()
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .editorialInsetSubCard()
+            .broInsetSubCard()
             .accessibilityIdentifier("admin.settings.provider.field.\(field.key)")
 
             if let help = field.helpText, !help.isEmpty {
@@ -458,7 +458,7 @@ struct ProviderDetailSettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
                 .accessibilityIdentifier("admin.settings.provider.field.\(field.key)")
             }
 
@@ -475,19 +475,19 @@ struct ProviderDetailSettingsView: View {
     }
 
     private func testResultCard(_ result: ProviderTestResultDTO, provider: FulfillmentProviderDTO) -> some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: result.ok ? "\(provider.displayName) Verified" : "Connection Test Failed"
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 if result.ok {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(BroColor.statusPositive)
                         Text(result.message ?? "Connected to \(provider.displayName)")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         if let items = result.items {
-                            StatusPillBadge("\(items.count) ITEMS", tint: Color.watchAccent)
+                            BroStatusPill("\(items.count) ITEMS", tint: BroColor.accent)
                         }
                     }
 
@@ -518,7 +518,7 @@ struct ProviderDetailSettingsView: View {
                                     HStack(spacing: 8) {
                                         Image(systemName: "externaldrive.fill")
                                             .font(.caption)
-                                            .foregroundStyle(Color.watchAccent)
+                                            .foregroundStyle(BroColor.accent)
                                         Text(item.name)
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(.primary)
@@ -535,16 +535,16 @@ struct ProviderDetailSettingsView: View {
                 } else {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "xmark.octagon.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(BroColor.statusNegative)
                         Text(result.error ?? "Unable to connect to \(provider.displayName).")
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(BroColor.statusNegative)
                     }
                 }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .editorialInsetSubCard(highlighted: result.ok)
+            .broInsetSubCard(highlighted: result.ok)
         }
         .accessibilityIdentifier("admin.settings.provider.testResult")
     }
@@ -556,7 +556,7 @@ struct ProviderDetailSettingsView: View {
             ? "Per-provider download limits require bro-watch v0.5.0 or newer."
             : "Global totals: max \(globalLimits.maxConcurrentDownloads) concurrent · \(globalSpeedLabel) overall · \(globalPerFileLabel) per-file · \(globalLimits.downloadSplit) connections. Provider limits always stay within the global ceiling."
 
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: "Download Limits",
             trailing: provider.downloadLimits.hasCustomOverrides ? "Custom" : "Global",
             footer: footer
@@ -566,7 +566,7 @@ struct ProviderDetailSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Custom Max Concurrent", isOn: $draft.limits.useCustomConcurrency)
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .accessibilityIdentifier("admin.settings.provider.limits.concurrentToggle")
 
                     if draft.limits.useCustomConcurrency {
@@ -585,7 +585,7 @@ struct ProviderDetailSettingsView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.provider.limits.concurrentStepper")
                     } else {
                         Text("Inherits global ceiling (\(globalLimits.maxConcurrentDownloads) active downloads).")
@@ -600,7 +600,7 @@ struct ProviderDetailSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Custom Provider Total Speed", isOn: $draft.limits.useCustomMaxSpeed)
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .accessibilityIdentifier("admin.settings.provider.limits.maxSpeedToggle")
 
                     if draft.limits.useCustomMaxSpeed {
@@ -610,7 +610,7 @@ struct ProviderDetailSettingsView: View {
                                 .keyboardType(.numberPad)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 10)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                                 .accessibilityIdentifier("admin.settings.provider.limits.maxSpeedField")
 
                             Picker("Unit", selection: $draft.limits.maxSpeedUnit) {
@@ -662,7 +662,7 @@ struct ProviderDetailSettingsView: View {
                                 .keyboardType(.numberPad)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 10)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                                 .accessibilityIdentifier("admin.settings.provider.limits.perFileSpeedField")
 
                             Picker("Unit", selection: $draft.limits.perFileSpeedUnit) {
@@ -682,7 +682,7 @@ struct ProviderDetailSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Custom Connections / Split", isOn: $draft.limits.useCustomSplit)
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .accessibilityIdentifier("admin.settings.provider.limits.splitToggle")
 
                     if draft.limits.useCustomSplit {
@@ -701,7 +701,7 @@ struct ProviderDetailSettingsView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.provider.limits.splitStepper")
                     } else {
                         Text("Inherits global split (\(globalLimits.downloadSplit) connections / file).")

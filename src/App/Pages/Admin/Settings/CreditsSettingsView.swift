@@ -24,32 +24,32 @@ struct CreditsSettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 if let errorMessage {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: errorMessage,
                         style: .error,
                         onDismiss: { self.errorMessage = nil }
                     )
                 }
                 if let successMessage {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: successMessage,
                         style: .success,
                         onDismiss: { self.successMessage = nil }
                     )
                 }
 
-                EditorialCardContainer(
+                BroCardContainer(
                     title: "Request Credit Policy",
                     footer: "Admins always have unlimited credits. Non-admin users refill up to their daily allowance at midnight in the server timezone."
                 ) {
                     VStack(spacing: 12) {
                         Toggle("Enable Request Credits", isOn: $creditsEnabled)
                             .font(.subheadline.weight(.medium))
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                             .padding(12)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                             .accessibilityIdentifier("admin.settings.credits.enabledToggle")
 
                         VStack(alignment: .leading, spacing: 8) {
@@ -66,10 +66,10 @@ struct CreditsSettingsView: View {
                                     .frame(width: 76)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
-                                    .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                        RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                                            .strokeBorder(BroColor.borderStrong, lineWidth: BroBorder.standard)
                                     }
                                     .accessibilityIdentifier("admin.settings.credits.dailyField")
                                     .onChange(of: defaultDailyCreditsInput) { _, newValue in
@@ -98,14 +98,14 @@ struct CreditsSettingsView: View {
                             }
                         }
                         .padding(12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                     }
                 }
 
-                EditorialCardContainer(
+                BroCardContainer(
                     title: "Server Timezone",
                     trailing: timezoneIsValid ? "Valid IANA" : "Invalid",
-                    trailingColor: timezoneIsValid ? Color.watchAccent : .red,
+                    trailingColor: timezoneIsValid ? BroColor.accent : .red,
                     footer: "Used for daily credit refills and daily notification digests. Offset strings like GMT+8 are not allowed."
                 ) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -130,7 +130,7 @@ struct CreditsSettingsView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
@@ -143,7 +143,7 @@ struct CreditsSettingsView: View {
                                 .autocorrectionDisabled()
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 10)
-                                .editorialInsetSubCard(borderColor: timezoneIsValid ? nil : .red)
+                                .broInsetSubCard(borderColor: timezoneIsValid ? nil : .red)
                                 .accessibilityIdentifier("admin.settings.credits.timezoneField")
                         }
 
@@ -154,14 +154,14 @@ struct CreditsSettingsView: View {
                             Label("Use Device Timezone (\(SettingsPayloadBuilder.detectDeviceTimeZone()))", systemImage: "globe")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
-                        .controlSize(.small)
+                        .buttonStyle(.broOutline)
+                        .controlSize(.regular)
                         .accessibilityIdentifier("admin.settings.credits.deviceTimezoneButton")
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             .id("credits.top")
         }
         .scrollDismissesKeyboard(.interactively)
@@ -176,12 +176,12 @@ struct CreditsSettingsView: View {
             }
         }
         }
-        .keyboardDoneToolbar()
-        .background(Color.watchPaper.ignoresSafeArea())
+        .broKeyboardDoneToolbar()
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Request Credits")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            EditorialStickyFooterBar {
+            BroStickyFooterBar {
                 Button {
                     Task { await save() }
                 } label: {
@@ -196,7 +196,7 @@ struct CreditsSettingsView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(isSaving || !timezoneIsValid)
                 .accessibilityIdentifier("admin.settings.credits.saveButton")

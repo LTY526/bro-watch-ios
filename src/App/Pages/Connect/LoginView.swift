@@ -2,7 +2,7 @@ import SwiftUI
 
 struct LoginView: View {
     @Environment(AuthSessionStore.self) private var session
-    @Environment(\.registryTheme) private var theme
+    @Environment(\.broTheme) private var theme
 
     let server: ServerProfile
     let notice: String?
@@ -13,22 +13,22 @@ struct LoginView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     serverHero
                     loginCard
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Sign In")
             .navigationBarTitleDisplayMode(.large)
         }
     }
 
     private var serverHero: some View {
-        EditorialHeroBanner(
+        BroHeroBanner(
             systemImage: "lock.shield.fill",
             title: server.name,
             subtitle: server.baseURL,
@@ -38,13 +38,13 @@ struct LoginView: View {
     }
 
     private var loginCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Account Credentials",
             footer: "Your mobile session token is stored securely in iOS Keychain on this device only."
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 if let notice, !notice.isEmpty {
-                    InlineStatusBanner(message: notice, style: .info)
+                    BroInlineStatusBanner(message: notice, style: .info)
                         .accessibilityIdentifier("login.noticeBanner")
                 }
 
@@ -61,7 +61,7 @@ struct LoginView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("login.usernameField")
                 }
 
@@ -78,20 +78,20 @@ struct LoginView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("login.passwordField")
                 }
 
                 if let error = session.inlineError {
                     if session.retryAfterSeconds != nil || session.isRateLimited {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             title: "Too many sign-in attempts",
                             message: error,
                             style: .warning
                         )
                         .accessibilityIdentifier("login.rateLimitBanner")
                     } else {
-                        InlineStatusBanner(message: error, style: .error)
+                        BroInlineStatusBanner(message: error, style: .error)
                             .accessibilityIdentifier("login.errorBanner")
                     }
                 }
@@ -107,7 +107,7 @@ struct LoginView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("login.submitButton")
@@ -119,7 +119,7 @@ struct LoginView: View {
                     Text("Switch Server")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("login.changeServerButton")

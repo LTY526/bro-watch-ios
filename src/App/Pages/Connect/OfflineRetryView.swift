@@ -2,7 +2,7 @@ import SwiftUI
 
 struct OfflineRetryView: View {
     @Environment(AuthSessionStore.self) private var session
-    @Environment(\.registryTheme) private var theme
+    @Environment(\.broTheme) private var theme
 
     let server: ServerProfile
     let message: String
@@ -10,21 +10,21 @@ struct OfflineRetryView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     heroBanner
                     retryCard
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Connection Issue")
             .navigationBarTitleDisplayMode(.large)
         }
     }
 
     private var heroBanner: some View {
-        EditorialHeroBanner(
+        BroHeroBanner(
             systemImage: "wifi.exclamationmark",
             title: server.name,
             subtitle: server.baseURL,
@@ -34,12 +34,12 @@ struct OfflineRetryView: View {
     }
 
     private var retryCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Server Unreachable",
             footer: "Your session token is still saved in Keychain so you won't need to sign in again once your server is back."
         ) {
             VStack(alignment: .leading, spacing: 12) {
-                InlineStatusBanner(message: message, style: .error)
+                BroInlineStatusBanner(message: message, style: .error)
                     .accessibilityIdentifier("offline.errorBanner")
 
                 Button {
@@ -58,7 +58,7 @@ struct OfflineRetryView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("offline.retryButton")
@@ -70,7 +70,7 @@ struct OfflineRetryView: View {
                     Text("Switch Server")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("offline.switchServerButton")
@@ -84,7 +84,7 @@ struct OfflineRetryView: View {
                     Text(session.isWorking ? "Signing Out…" : "Sign Out")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryDestructive)
+                .buttonStyle(.broDestructive)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("offline.signOutButton")

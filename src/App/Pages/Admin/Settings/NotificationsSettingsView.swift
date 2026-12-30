@@ -61,9 +61,9 @@ struct NotificationsSettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: errorMessage,
                             style: .error,
                             onDismiss: { self.errorMessage = nil }
@@ -71,7 +71,7 @@ struct NotificationsSettingsView: View {
                         .accessibilityIdentifier("admin.settings.notifications.saveErrorBanner")
                     }
                     if let successMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: successMessage,
                             style: .success,
                             onDismiss: { self.successMessage = nil }
@@ -87,8 +87,8 @@ struct NotificationsSettingsView: View {
                     deliveryPoliciesCard
                     testEmailCard
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
                 .id("notifications.top")
             }
             .scrollDismissesKeyboard(.interactively)
@@ -106,12 +106,12 @@ struct NotificationsSettingsView: View {
                 }
             }
         }
-        .keyboardDoneToolbar()
-        .background(Color.watchPaper.ignoresSafeArea())
+        .broKeyboardDoneToolbar()
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Notifications & Email")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            EditorialStickyFooterBar {
+            BroStickyFooterBar {
                 Button {
                     Task { await save() }
                 } label: {
@@ -126,7 +126,7 @@ struct NotificationsSettingsView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(isSaving)
                 .accessibilityIdentifier("admin.settings.notifications.saveButton")
@@ -165,11 +165,11 @@ struct NotificationsSettingsView: View {
     }
 
     private var senderCard: some View {
-        EditorialCardContainer(title: "Outbound Email") {
+        BroCardContainer(title: "Outbound Email") {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Enable Outbound Email", isOn: $emailEnabled)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .accessibilityIdentifier("admin.settings.notifications.enabledToggle")
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -199,7 +199,7 @@ struct NotificationsSettingsView: View {
                         .autocorrectionDisabled()
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.notifications.fromAddressField")
                         .onChange(of: emailFromAddress) { _, _ in
                             clearStaleTestState()
@@ -214,7 +214,7 @@ struct NotificationsSettingsView: View {
                         .font(.subheadline)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.notifications.fromNameField")
                         .onChange(of: emailFromName) { _, _ in
                             clearStaleTestState()
@@ -225,7 +225,7 @@ struct NotificationsSettingsView: View {
     }
 
     private var providerCredentialsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: emailProvider == .resend ? "Resend Credentials" : "SMTP Configuration",
             trailing: emailProvider == .resend
                 ? (hasResendKey ? "Key Stored" : "No Key")
@@ -252,7 +252,7 @@ struct NotificationsSettingsView: View {
                         .disabled(clearResendApiKey)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.notifications.resendKeyField")
                         .onChange(of: resendApiKeyInput) { _, newValue in
                             if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -276,9 +276,9 @@ struct NotificationsSettingsView: View {
                         )) {
                             Text("Clear stored Resend API key on save")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(clearResendApiKey ? .red : .secondary)
+                                .foregroundStyle(clearResendApiKey ? BroColor.statusNegative : .secondary)
                         }
-                        .tint(.red)
+                        .tint(BroColor.statusNegative)
                         .accessibilityIdentifier("admin.settings.notifications.clearResendToggle")
                     }
 
@@ -298,10 +298,10 @@ struct NotificationsSettingsView: View {
                     } label: {
                         Label("Cloudflare + Resend Setup Guide", systemImage: "book.closed")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                     }
                     .padding(10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier("admin.settings.notifications.cloudflareGuide")
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
@@ -314,7 +314,7 @@ struct NotificationsSettingsView: View {
                             .autocorrectionDisabled()
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                             .accessibilityIdentifier("admin.settings.notifications.smtpHostField")
                             .onChange(of: smtpHost) { _, _ in
                                 clearStaleTestState()
@@ -330,7 +330,7 @@ struct NotificationsSettingsView: View {
                             .keyboardType(.numberPad)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                             .accessibilityIdentifier("admin.settings.notifications.smtpPortField")
                             .onChange(of: smtpPortInput) { _, _ in
                                 clearStaleTestState()
@@ -339,9 +339,9 @@ struct NotificationsSettingsView: View {
 
                     Toggle("Implicit TLS", isOn: $smtpSecure)
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .padding(12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .onChange(of: smtpSecure) { _, _ in
                             clearStaleTestState()
                         }
@@ -356,7 +356,7 @@ struct NotificationsSettingsView: View {
                             .autocorrectionDisabled()
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                             .accessibilityIdentifier("admin.settings.notifications.smtpUserField")
                             .onChange(of: smtpUser) { _, _ in
                                 clearStaleTestState()
@@ -379,7 +379,7 @@ struct NotificationsSettingsView: View {
                         .disabled(clearSmtpPassword)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.notifications.smtpPassField")
                         .onChange(of: smtpPassInput) { _, newValue in
                             if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -403,9 +403,9 @@ struct NotificationsSettingsView: View {
                         )) {
                             Text("Clear stored SMTP password on save")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(clearSmtpPassword ? .red : .secondary)
+                                .foregroundStyle(clearSmtpPassword ? BroColor.statusNegative : .secondary)
                         }
-                        .tint(.red)
+                        .tint(BroColor.statusNegative)
                         .accessibilityIdentifier("admin.settings.notifications.clearSmtpToggle")
                     }
                 }
@@ -414,14 +414,14 @@ struct NotificationsSettingsView: View {
     }
 
     private var personalAdminTargetsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Your Saved Email Targets",
             trailing: "\(optedInPersonalTargetsCount)/\(personalEmailTargets.count) opted in",
             footer: "Manage saved email addresses under Account. Pull to refresh; toggling Admin alerts saves immediately."
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 if let personalTargetsError {
-                    InlineStatusBanner(message: personalTargetsError, style: .error)
+                    BroInlineStatusBanner(message: personalTargetsError, style: .error)
                 }
 
                 if personalEmailTargets.isEmpty {
@@ -430,7 +430,7 @@ struct NotificationsSettingsView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                 } else {
                     VStack(spacing: 8) {
                         ForEach(personalEmailTargets) { target in
@@ -448,7 +448,7 @@ struct NotificationsSettingsView: View {
                                                 .foregroundStyle(.secondary)
                                         }
                                         if target.isDefault {
-                                            StatusPillBadge("DEFAULT", tint: Color.watchAccent)
+                                            BroStatusPill("DEFAULT", tint: BroColor.accent)
                                         }
                                     }
                                 }
@@ -463,13 +463,13 @@ struct NotificationsSettingsView: View {
                                     )
                                 )
                                 .labelsHidden()
-                                .tint(Color.watchAccent)
+                                .tint(BroColor.accent)
                                 .disabled(updatingTargetIDs.contains(target.id))
                                 .accessibilityLabel("Admin alerts for \(target.target)")
                                 .accessibilityIdentifier("admin.settings.notifications.personalTarget.\(target.id)")
                             }
                             .padding(10)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                         }
                     }
                 }
@@ -480,14 +480,14 @@ struct NotificationsSettingsView: View {
     }
 
     private var adminRecipientsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Static Admin Recipients",
             trailing: "\(adminEmailRecipients.count) / \(SettingsPayloadBuilder.maxAdminEmailRecipients)",
             footer: "Additional email addresses notified for admin digests alongside admins with personal alerts enabled."
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 if let recipientInputError {
-                    InlineStatusBanner(message: recipientInputError, style: .error)
+                    BroInlineStatusBanner(message: recipientInputError, style: .error)
                         .accessibilityIdentifier("admin.settings.notifications.recipientError")
                 }
 
@@ -499,7 +499,7 @@ struct NotificationsSettingsView: View {
                         .autocorrectionDisabled()
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.notifications.recipientField")
                         .onSubmit {
                             _ = addRecipients()
@@ -508,7 +508,7 @@ struct NotificationsSettingsView: View {
                     Button("Add") {
                         _ = addRecipients()
                     }
-                    .buttonStyle(.registryOutline)
+                    .buttonStyle(.broOutline)
                     .disabled(newRecipientInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("admin.settings.notifications.addRecipientButton")
                 }
@@ -533,7 +533,7 @@ struct NotificationsSettingsView: View {
                             }
                             .padding(.leading, 12)
                             .padding(.trailing, 2)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                         }
                     }
                 }
@@ -546,7 +546,7 @@ struct NotificationsSettingsView: View {
         config: Binding<DigestScheduleConfig>,
         idPrefix: String
     ) -> some View {
-        EditorialCardContainer(title: title, trailing: config.wrappedValue.mode.displayName) {
+        BroCardContainer(title: title, trailing: config.wrappedValue.mode.displayName) {
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Mode", selection: config.mode) {
                     ForEach(DigestMode.allCases) { mode in
@@ -579,7 +579,7 @@ struct NotificationsSettingsView: View {
                         in: 1...24
                     )
                     .padding(10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
 
                 case .daily:
                     HStack {
@@ -587,7 +587,7 @@ struct NotificationsSettingsView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        StatusPillBadge(serverTimezone, tint: Color.watchAccent)
+                        BroStatusPill(serverTimezone, tint: BroColor.accent)
                     }
                     TextField("09:00", text: config.dailyTime)
                         .font(.subheadline)
@@ -595,7 +595,7 @@ struct NotificationsSettingsView: View {
                         .monospaced()
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.notifications.\(idPrefix).dailyTime")
                 }
             }
@@ -636,10 +636,10 @@ struct NotificationsSettingsView: View {
                 .frame(width: 72)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                        .strokeBorder(BroColor.borderStrong, lineWidth: BroBorder.standard)
                 }
                 .accessibilityIdentifier(fieldIdentifier)
             }
@@ -652,29 +652,29 @@ struct NotificationsSettingsView: View {
             .font(.caption)
         }
         .padding(10)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 
     private var deliveryPoliciesCard: some View {
-        EditorialCardContainer(title: "Delivery Policies") {
+        BroCardContainer(title: "Delivery Policies") {
             VStack(spacing: 10) {
                 Toggle("Suppress email if read in-app", isOn: $suppressEmailIfReadInApp)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .padding(10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
 
                 Toggle("Notify admin on download failure", isOn: $notifyAdminOnDownloadFailed)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .padding(10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
             }
         }
     }
 
     private var testEmailCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Send Test Email",
             footer: "Uses your current unsaved provider, sender, and credential fields without saving them first."
         ) {
@@ -690,7 +690,7 @@ struct NotificationsSettingsView: View {
                         .autocorrectionDisabled()
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.notifications.testRecipientField")
                         .onChange(of: testEmailRecipient) { _, _ in
                             clearStaleTestState()
@@ -714,10 +714,10 @@ struct NotificationsSettingsView: View {
                                 }
                                 .font(.caption2.weight(.medium))
                                 .monospaced()
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
-                                .background(Color.watchAccent.opacity(0.12), in: Capsule())
+                                .background(BroColor.accent.opacity(0.12), in: Capsule())
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("admin.settings.notifications.quickFill.\(target.id)")
                             }
@@ -726,7 +726,7 @@ struct NotificationsSettingsView: View {
                 }
 
                 if let testEmailError {
-                    InlineStatusBanner(message: testEmailError, style: .error)
+                    BroInlineStatusBanner(message: testEmailError, style: .error)
                         .accessibilityIdentifier("admin.settings.notifications.testEmailError")
                 }
 
@@ -736,12 +736,12 @@ struct NotificationsSettingsView: View {
                     Text(isTestingEmail ? "Sending Test Email…" : "Send Test Email")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .disabled(isTestingEmail || isSaving)
                 .accessibilityIdentifier("admin.settings.notifications.testEmailButton")
 
                 if let result = emailTestResult {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: result.ok
                             ? "Test email sent via \(result.provider?.displayName ?? emailProvider.displayName)."
                             : (result.error ?? "Failed to send test email."),

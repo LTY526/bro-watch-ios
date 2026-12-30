@@ -25,15 +25,15 @@ struct AdminHubView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 administrationCard
                 accountCard
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.top, EditorialLayoutMetrics.sectionSpacing)
-            .padding(.bottom, EditorialLayoutMetrics.tabBarScrollClearance)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.top, BroLayoutMetrics.sectionSpacing)
+            .padding(.bottom, BroLayoutMetrics.tabBarScrollClearance)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Admin")
         .navigationBarTitleDisplayMode(.large)
         .task {
@@ -45,11 +45,11 @@ struct AdminHubView: View {
     }
 
     private var administrationCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Server Administration",
             footer: "Manage user accounts, per-user credits, server configuration, and durable background jobs."
         ) {
-            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+            VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                 NavigationLink {
                     UsersView(user: user, server: server)
                 } label: {
@@ -93,7 +93,7 @@ struct AdminHubView: View {
     }
 
     private var accountCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Account & Appearance",
             footer: "Email notification targets, theme appearance, server switching, and sign out."
         ) {
@@ -107,9 +107,9 @@ struct AdminHubView: View {
                 HStack(spacing: 12) {
                     Image(systemName: "person.crop.circle.fill")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.watchAccent)
-                        .frame(width: 32, height: 32)
-                        .background(Color.watchAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .foregroundStyle(BroColor.accent)
+                        .frame(width: 36, height: 36)
+                        .background(BroColor.accent.opacity(0.12), in: Circle())
                     VStack(alignment: .leading, spacing: 2) {
                         Text(user.username)
                             .font(.subheadline.weight(.semibold))
@@ -125,7 +125,7 @@ struct AdminHubView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .padding(12)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("shell.admin.accountLink")
@@ -136,9 +136,9 @@ struct AdminHubView: View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.watchAccent)
-                .frame(width: 32, height: 32)
-                .background(Color.watchAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .foregroundStyle(BroColor.accent)
+                .frame(width: 36, height: 36)
+                .background(BroColor.accent.opacity(0.12), in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -147,7 +147,7 @@ struct AdminHubView: View {
                         .foregroundStyle(.primary)
 
                     if alertBadgeCount > 0 {
-                        StatusPillBadge("\(alertBadgeCount)", tint: .red)
+                        BroStatusPill("\(alertBadgeCount)", tint: BroColor.statusNegative)
                             .accessibilityIdentifier("admin.hub.outboxBadge")
                     }
                 }
@@ -164,7 +164,7 @@ struct AdminHubView: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(12)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 
     private func loadOutboxAlertCount() async {

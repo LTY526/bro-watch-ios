@@ -163,16 +163,16 @@ struct SubtitlePickerSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
                     headerCard
 
                     if let warning = targetsResponse?.jellyfinWarning, !warning.isEmpty {
-                        InlineStatusBanner(message: warning, style: .warning)
+                        BroInlineStatusBanner(message: warning, style: .warning)
                             .accessibilityIdentifier("subtitlePicker.jellyfinWarning")
                     }
 
                     if let feedbackMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: feedbackMessage,
                             style: .success,
                             onDismiss: { self.feedbackMessage = nil }
@@ -181,7 +181,7 @@ struct SubtitlePickerSheet: View {
                     }
 
                     if let warningMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: warningMessage,
                             style: .warning,
                             onDismiss: { self.warningMessage = nil }
@@ -190,7 +190,7 @@ struct SubtitlePickerSheet: View {
                     }
 
                     if let downloadError {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: downloadError,
                             style: .error,
                             onDismiss: { self.downloadError = nil }
@@ -199,14 +199,14 @@ struct SubtitlePickerSheet: View {
                     }
 
                     if let targetsError {
-                        InlineStatusBanner(message: targetsError, style: .error)
+                        BroInlineStatusBanner(message: targetsError, style: .error)
                     }
 
                     if isLoadingTargets && targetsResponse == nil {
-                        EditorialCardContainer(title: "Loading Subtitle Targets") {
+                        BroCardContainer(title: "Loading Subtitle Targets") {
                             HStack(spacing: 10) {
                                 ProgressView()
-                                    .tint(Color.watchAccent)
+                                    .tint(BroColor.accent)
                                 Text("Checking active downloads and Jellyfin files…")
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
@@ -215,20 +215,24 @@ struct SubtitlePickerSheet: View {
                             .padding(.vertical, 12)
                         }
                     } else if let response = targetsResponse, !response.hasConfiguredProvider {
-                        EditorialEmptyStateCard(
+                        ContentUnavailableView(
+                            "OpenSubtitles Not Configured",
                             systemImage: "captions.bubble",
-                            title: "OpenSubtitles Not Configured",
-                            subtitle: "Add an OpenSubtitles REST API key in Admin → Server Settings → Subtitles before searching or downloading subtitles."
+                            description: Text("Add an OpenSubtitles REST API key in Admin → Server Settings → Subtitles before searching or downloading subtitles.")
                         )
+                        .padding(.vertical, BroSpacing.xxl)
                         .accessibilityIdentifier("subtitlePicker.unconfiguredCard")
                     } else if targets.isEmpty {
-                        EditorialEmptyStateCard(
+                        ContentUnavailableView(
+                            "No Eligible Video Targets",
                             systemImage: "film.stack",
-                            title: "No Eligible Video Targets",
-                            subtitle: mediaType == .movie
-                                ? "Download this movie or add it to Jellyfin first."
-                                : "Download at least one episode or add it to Jellyfin first."
+                            description: Text(
+                                mediaType == .movie
+                                    ? "Download this movie or add it to Jellyfin first."
+                                    : "Download at least one episode or add it to Jellyfin first."
+                            )
                         )
+                        .padding(.vertical, BroSpacing.xxl)
                         .accessibilityIdentifier("subtitlePicker.noTargetsCard")
                     } else {
                         if mediaType == .series {
@@ -248,12 +252,12 @@ struct SubtitlePickerSheet: View {
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.top, EditorialLayoutMetrics.sectionSpacing)
-                .padding(.bottom, EditorialLayoutMetrics.sectionSpacing + 12)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.top, BroLayoutMetrics.sectionSpacing)
+                .padding(.bottom, BroLayoutMetrics.sectionSpacing + 12)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Find Subtitles")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -276,14 +280,14 @@ struct SubtitlePickerSheet: View {
                 await initialize()
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isDownloading)
     }
 
     // MARK: - Header & Targets
 
     private var headerCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: mediaType == .series ? "Series Subtitles" : "Movie Subtitles",
             trailing: "\(targets.count) target\(targets.count == 1 ? "" : "s")"
         ) {
@@ -291,7 +295,7 @@ struct SubtitlePickerSheet: View {
                 ArtworkImageView(
                     urlString: posterUrl,
                     mediaType: mediaType,
-                    cornerRadius: 10
+                    cornerRadius: BroRadius.subTile
                 )
                 .frame(width: 44, height: 66)
 
@@ -322,7 +326,7 @@ struct SubtitlePickerSheet: View {
     }
 
     private func movieTargetCard(_ target: SubtitleTargetDTO) -> some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Video Target",
             trailing: target.sourceBadgeLabel
         ) {
@@ -331,7 +335,7 @@ struct SubtitlePickerSheet: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(targets) { item in
-                                EditorialFilterChip(
+                                BroFilterChip(
                                     title: SubtitlePickerUtils.formatTargetLabel(item),
                                     isSelected: item.targetKey == target.targetKey
                                 ) {
@@ -355,7 +359,7 @@ struct SubtitlePickerSheet: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(seasonGroups) { group in
-                        EditorialFilterChip(
+                        BroFilterChip(
                             title: group.label,
                             count: group.targets.count,
                             isSelected: activeSeason == group.season
@@ -392,15 +396,15 @@ struct SubtitlePickerSheet: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                StatusPillBadge(target.sourceBadgeLabel, tint: sourceTint(for: target))
+                BroStatusPill(target.sourceBadgeLabel, tint: sourceTint(for: target))
                 if target.mediaType == .series {
                     Text(SubtitlePickerUtils.formatTargetLabel(target))
                         .font(.caption.weight(.bold).monospacedDigit())
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                 }
                 Spacer()
                 if !actionable {
-                    StatusPillBadge("UNMAPPED", tint: .orange)
+                    BroStatusPill("UNMAPPED", tint: BroColor.statusWarning)
                 }
             }
 
@@ -414,14 +418,14 @@ struct SubtitlePickerSheet: View {
             if !actionable {
                 Text(SubtitlePickerUtils.formatPathResolutionReason(target.pathResolutionReason))
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(BroColor.statusWarning)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if !badges.isEmpty {
                 FlowChipsLayout(spacing: 6) {
                     ForEach(badges) { badge in
-                        StatusPillBadge(badge.label, tint: badgeTint(badge.kind))
+                        BroStatusPill(badge.label, tint: badgeTint(badge.kind))
                     }
                 }
             } else {
@@ -432,7 +436,7 @@ struct SubtitlePickerSheet: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 
     // MARK: - Single Search Section
@@ -440,7 +444,7 @@ struct SubtitlePickerSheet: View {
     @ViewBuilder
     private var singleSearchSection: some View {
         if mediaType == .series {
-            EditorialCardContainer(
+            BroCardContainer(
                 title: "Eligible Episodes",
                 trailing: "\(activeSeasonTargets.count)"
             ) {
@@ -449,7 +453,7 @@ struct SubtitlePickerSheet: View {
                         HStack(spacing: 8) {
                             ForEach(activeSeasonTargets) { target in
                                 let isSelected = selectedTarget?.targetKey == target.targetKey
-                                EditorialFilterChip(
+                                BroFilterChip(
                                     title: SubtitlePickerUtils.formatTargetLabel(target),
                                     isSelected: isSelected
                                 ) {
@@ -469,7 +473,7 @@ struct SubtitlePickerSheet: View {
             }
         }
 
-        EditorialCardContainer(title: "Search OpenSubtitles") {
+        BroCardContainer(title: "Search OpenSubtitles") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -503,11 +507,11 @@ struct SubtitlePickerSheet: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .editorialInsetSubCard(highlighted: isQueryFocused)
+                .broInsetSubCard(highlighted: isQueryFocused)
 
                 Toggle("Match IMDb ID", isOn: $matchImdb)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .accessibilityIdentifier("subtitlePicker.matchImdbToggle")
 
                 languageChipsRow
@@ -526,21 +530,21 @@ struct SubtitlePickerSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .disabled(isSearching || isDownloading)
                 .accessibilityIdentifier("subtitlePicker.searchButton")
             }
         }
 
         if let searchError {
-            InlineStatusBanner(message: searchError, style: .error)
+            BroInlineStatusBanner(message: searchError, style: .error)
         }
 
         if isSearching {
-            EditorialCardContainer(title: "Searching") {
+            BroCardContainer(title: "Searching") {
                 HStack(spacing: 10) {
                     ProgressView()
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                     Text("Querying OpenSubtitles…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -549,14 +553,15 @@ struct SubtitlePickerSheet: View {
                 .padding(.vertical, 12)
             }
         } else if hasSearchedOnce && searchResults.isEmpty {
-            EditorialEmptyStateCard(
+            ContentUnavailableView(
+                "No Subtitles Found",
                 systemImage: "captions.bubble",
-                title: "No Subtitles Found",
-                subtitle: "Try adding more languages, editing the search term, or turning off Match IMDb ID."
+                description: Text("Try adding more languages, editing the search term, or turning off Match IMDb ID.")
             )
+            .padding(.vertical, BroSpacing.xxl)
             .accessibilityIdentifier("subtitlePicker.emptyResults")
         } else if !searchResults.isEmpty {
-            EditorialCardContainer(
+            BroCardContainer(
                 title: "Subtitle Results",
                 trailing: "\(selectedCandidates.count) selected · \(searchResults.count) found"
             ) {
@@ -585,23 +590,23 @@ struct SubtitlePickerSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .top, spacing: 6) {
                     FlowChipsLayout(spacing: 5) {
-                        StatusPillBadge(SubtitlePickerUtils.formatLanguageCode(candidate.language), tint: Color.watchAccent)
+                        BroStatusPill(SubtitlePickerUtils.formatLanguageCode(candidate.language), tint: BroColor.accent)
                         if candidate.bestMatch {
-                            StatusPillBadge("BEST MATCH", tint: .green, filled: true)
+                            BroStatusPill("BEST MATCH", tint: BroColor.statusPositive, filled: true)
                         }
                         if candidate.fromTrusted {
-                            StatusPillBadge("TRUSTED", tint: .teal)
+                            BroStatusPill("TRUSTED", tint: BroColor.accent)
                         }
                         if candidate.hearingImpaired {
-                            StatusPillBadge("HI", tint: .indigo)
+                            BroStatusPill("HI", tint: BroPreset.indigo.palette.accent)
                         }
                         if candidate.foreignPartsOnly {
-                            StatusPillBadge("FORCED", tint: .orange)
+                            BroStatusPill("FORCED", tint: BroColor.statusWarning)
                         }
                         if candidate.aiTranslated {
-                            StatusPillBadge("AI", tint: .purple)
+                            BroStatusPill("AI", tint: BroColor.chartReserved)
                         } else if candidate.machineTranslated {
-                            StatusPillBadge("MT", tint: .purple)
+                            BroStatusPill("MT", tint: BroColor.chartReserved)
                         }
                     }
 
@@ -609,7 +614,7 @@ struct SubtitlePickerSheet: View {
 
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                        .foregroundStyle(isSelected ? BroColor.accent : .secondary)
                 }
 
                 Text(candidate.release.isEmpty ? candidate.fileName : candidate.release)
@@ -641,7 +646,7 @@ struct SubtitlePickerSheet: View {
             }
             .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .editorialInsetSubCard(highlighted: isSelected)
+            .broInsetSubCard(highlighted: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -652,7 +657,7 @@ struct SubtitlePickerSheet: View {
 
     @ViewBuilder
     private var batchMatchSection: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Select Episodes to Match",
             trailing: "\(batchSelectedTargetKeys.count) of \(actionableSeasonTargets.count)"
         ) {
@@ -662,16 +667,16 @@ struct SubtitlePickerSheet: View {
                         AppHaptics.selection()
                         selectMissingBatchTargets()
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .accessibilityIdentifier("subtitlePicker.batch.selectMissingButton")
 
                     Button("Select All") {
                         AppHaptics.selection()
                         batchSelectedTargetKeys = Set(actionableSeasonTargets.map(\.targetKey))
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .accessibilityIdentifier("subtitlePicker.batch.selectAllButton")
 
                     Spacer()
@@ -695,15 +700,15 @@ struct SubtitlePickerSheet: View {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: isSelected ? "checkmark.square.fill" : "square")
                                     .font(.title3)
-                                    .foregroundStyle(actionable ? (isSelected ? Color.watchAccent : Color.secondary) : Color.secondary.opacity(0.45))
+                                    .foregroundStyle(actionable ? (isSelected ? BroColor.accent : Color.secondary) : Color.secondary.opacity(0.45))
                                     .frame(minWidth: 24, minHeight: 24)
 
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
                                         Text(SubtitlePickerUtils.formatTargetLabel(target))
                                             .font(.caption.weight(.bold).monospacedDigit())
-                                            .foregroundStyle(Color.watchAccent)
-                                        StatusPillBadge(target.sourceBadgeLabel, tint: sourceTint(for: target))
+                                            .foregroundStyle(BroColor.accent)
+                                        BroStatusPill(target.sourceBadgeLabel, tint: sourceTint(for: target))
                                     }
 
                                     if let filename = target.videoFilename, !filename.isEmpty {
@@ -716,11 +721,11 @@ struct SubtitlePickerSheet: View {
                                     if !actionable {
                                         Text(SubtitlePickerUtils.formatPathResolutionReason(target.pathResolutionReason))
                                             .font(.caption2)
-                                            .foregroundStyle(.orange)
+                                            .foregroundStyle(BroColor.statusWarning)
                                     } else if !badges.isEmpty {
                                         FlowChipsLayout(spacing: 5) {
                                             ForEach(badges) { badge in
-                                                StatusPillBadge(badge.label, tint: badgeTint(badge.kind))
+                                                BroStatusPill(badge.label, tint: badgeTint(badge.kind))
                                             }
                                         }
                                     }
@@ -728,7 +733,7 @@ struct SubtitlePickerSheet: View {
                                 Spacer(minLength: 4)
                             }
                             .padding(10)
-                            .editorialInsetSubCard(highlighted: isSelected)
+                            .broInsetSubCard(highlighted: isSelected)
                             .opacity(actionable ? 1.0 : 0.65)
                         }
                         .buttonStyle(.plain)
@@ -745,12 +750,12 @@ struct SubtitlePickerSheet: View {
                     .autocorrectionDisabled()
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier("subtitlePicker.batch.releaseHintField")
 
                 Toggle("Match IMDb ID", isOn: $batchMatchImdb)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
 
                 Button {
                     Task { await runBatchMatch() }
@@ -769,18 +774,18 @@ struct SubtitlePickerSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .disabled(isBatchMatching || isDownloading || batchSelectedTargetKeys.isEmpty)
                 .accessibilityIdentifier("subtitlePicker.batch.matchButton")
             }
         }
 
         if let batchError {
-            InlineStatusBanner(message: batchError, style: .error)
+            BroInlineStatusBanner(message: batchError, style: .error)
         }
 
         if !batchRows.isEmpty {
-            EditorialCardContainer(
+            BroCardContainer(
                 title: "Matched Subtitles",
                 trailing: "\(batchSelectedSubtitleCount) selected"
             ) {
@@ -799,7 +804,7 @@ struct SubtitlePickerSheet: View {
             HStack(spacing: 6) {
                 Text(WatchFormatting.episodeCode(season: row.season, episode: row.episode))
                     .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Color.watchAccent)
+                    .foregroundStyle(BroColor.accent)
                 if let filename = row.videoFilename, !filename.isEmpty {
                     Text(filename)
                         .font(.caption2.monospaced())
@@ -812,7 +817,7 @@ struct SubtitlePickerSheet: View {
             if let error = row.error, !error.isEmpty {
                 Text(error)
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(BroColor.statusWarning)
             }
 
             ForEach(activeBatchLanguages, id: \.self) { lang in
@@ -820,7 +825,7 @@ struct SubtitlePickerSheet: View {
                 let alternatives = SubtitlePickerUtils.alternativesForLanguage(row: row, language: lang)
 
                 HStack(spacing: 8) {
-                    StatusPillBadge(SubtitlePickerUtils.formatLanguageCode(lang), tint: Color.watchAccent)
+                    BroStatusPill(SubtitlePickerUtils.formatLanguageCode(lang), tint: BroColor.accent)
 
                     if let selected {
                         Text(selected.release.isEmpty ? selected.fileName : selected.release)
@@ -867,11 +872,11 @@ struct SubtitlePickerSheet: View {
                         } label: {
                             Label("Swap", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
                                 .frame(minHeight: 32)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                         }
                         .accessibilityIdentifier("subtitlePicker.batchSwap.\(row.season).\(row.episode).\(lang)")
                     }
@@ -879,7 +884,7 @@ struct SubtitlePickerSheet: View {
             }
         }
         .padding(10)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 
     // MARK: - Shared Controls & Footer
@@ -893,7 +898,7 @@ struct SubtitlePickerSheet: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(availableLanguageChoices, id: \.self) { code in
-                        EditorialFilterChip(
+                        BroFilterChip(
                             title: SubtitlePickerUtils.formatLanguageCode(code),
                             isSelected: selectedLanguages.contains(code)
                         ) {
@@ -912,13 +917,13 @@ struct SubtitlePickerSheet: View {
     }
 
     private var quotaBanner: some View {
-        let style: InlineStatusBanner.Style = switch quotaGuard.severity {
+        let style: BroInlineStatusBanner.Style = switch quotaGuard.severity {
         case .danger: .error
         case .warning: .warning
         case .ok: .success
         case .unknown: .info
         }
-        return InlineStatusBanner(
+        return BroInlineStatusBanner(
             title: "Daily Quota Guard",
             message: quotaGuard.summaryText,
             style: style
@@ -933,7 +938,7 @@ struct SubtitlePickerSheet: View {
             ? "\(verb) \(pendingDownloadCount) Subtitle\(pendingDownloadCount == 1 ? "" : "s")"
             : "Select Subtitles to Download"
 
-        return EditorialStickyFooterBar {
+        return BroStickyFooterBar {
             Button {
                 Task { await downloadSelected() }
             } label: {
@@ -948,7 +953,7 @@ struct SubtitlePickerSheet: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.registry)
+            .buttonStyle(.bro)
             .controlSize(.large)
             .disabled(!canDownload)
             .accessibilityIdentifier("subtitlePicker.downloadButton")
@@ -960,20 +965,20 @@ struct SubtitlePickerSheet: View {
         case .downloading:
             switch target.downloadStatus {
             case .queued: .secondary
-            case .paused: .orange
-            default: Color.watchAccent
+            case .paused: BroColor.statusWarning
+            default: BroColor.accent
             }
-        case .jellyfin: .green
-        case .local: .teal
+        case .jellyfin: BroColor.statusPositive
+        case .local: BroColor.accent
         case .unknown: .secondary
         }
     }
 
     private func badgeTint(_ kind: SubtitleExistingBadge.Kind) -> Color {
         switch kind {
-        case .existing: .green
-        case .staged: .orange
-        case .failed: .red
+        case .existing: BroColor.statusPositive
+        case .staged: BroColor.statusWarning
+        case .failed: BroColor.statusNegative
         }
     }
 

@@ -54,7 +54,7 @@ struct OpenListBrowserView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+        VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
             if !isConfigured {
                 unconfiguredCard
             } else {
@@ -78,12 +78,12 @@ struct OpenListBrowserView: View {
     // MARK: - Cards
 
     private var unconfiguredCard: some View {
-        EditorialCardContainer(title: "\(provider.displayName) Not Configured") {
+        BroCardContainer(title: "\(provider.displayName) Not Configured") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "cloud.slash")
                         .font(.title3)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(BroColor.statusWarning)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Enable \(provider.displayName) in Server Settings")
                             .font(.subheadline.weight(.semibold))
@@ -95,14 +95,14 @@ struct OpenListBrowserView: View {
                     }
                 }
                 .padding(10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
             }
         }
         .accessibilityIdentifier("openlistBrowser.unconfiguredCard")
     }
 
     private var navigationControlsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: provider.displayName,
             trailing: selectedCount > 0 ? "\(selectedCount) selected" : "Read-only"
         ) {
@@ -126,7 +126,7 @@ struct OpenListBrowserView: View {
                                         .foregroundStyle(index == breadcrumbs.count - 1 ? .primary : .secondary)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 6)
-                                        .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .background(BroColor.paper, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("openlistBrowser.crumb.\(crumb.path)")
@@ -142,8 +142,8 @@ struct OpenListBrowserView: View {
                             .font(.subheadline.weight(.semibold))
                             .frame(minWidth: 36, minHeight: 36)
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .disabled(isLoading)
                     .accessibilityLabel("Refresh \(provider.displayName) folder")
                     .accessibilityIdentifier("openlistBrowser.refreshButton")
@@ -171,7 +171,7 @@ struct OpenListBrowserView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -179,8 +179,8 @@ struct OpenListBrowserView: View {
                             AppHaptics.selection()
                             selectByRoles([.video])
                         }
-                        .buttonStyle(.registryOutline)
-                        .controlSize(.small)
+                        .buttonStyle(.broOutline)
+                        .controlSize(.regular)
                         .disabled(fileEntries.isEmpty)
                         .accessibilityIdentifier("openlistBrowser.selectVideosButton")
 
@@ -188,8 +188,8 @@ struct OpenListBrowserView: View {
                             AppHaptics.selection()
                             selectByRoles([.video, .subtitle])
                         }
-                        .buttonStyle(.registryOutline)
-                        .controlSize(.small)
+                        .buttonStyle(.broOutline)
+                        .controlSize(.regular)
                         .disabled(fileEntries.isEmpty)
                         .accessibilityIdentifier("openlistBrowser.selectVideosAndSubsButton")
 
@@ -197,8 +197,8 @@ struct OpenListBrowserView: View {
                             AppHaptics.selection()
                             selectAllVisibleFiles()
                         }
-                        .buttonStyle(.registryOutline)
-                        .controlSize(.small)
+                        .buttonStyle(.broOutline)
+                        .controlSize(.regular)
                         .disabled(fileEntries.isEmpty)
                         .accessibilityIdentifier("openlistBrowser.selectAllButton")
 
@@ -207,8 +207,8 @@ struct OpenListBrowserView: View {
                                 AppHaptics.selection()
                                 selectedByPath = [:]
                             }
-                            .buttonStyle(.registryOutline)
-                            .controlSize(.small)
+                            .buttonStyle(.broOutline)
+                            .controlSize(.regular)
                             .accessibilityIdentifier("openlistBrowser.clearSelectionButton")
                         }
                     }
@@ -216,7 +216,7 @@ struct OpenListBrowserView: View {
                 }
 
                 if let errorMessage {
-                    InlineStatusBanner(message: errorMessage, style: .error)
+                    BroInlineStatusBanner(message: errorMessage, style: .error)
                         .accessibilityIdentifier("openlistBrowser.errorBanner")
                 }
             }
@@ -224,7 +224,7 @@ struct OpenListBrowserView: View {
     }
 
     private var directoryListingCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Files & Folders",
             trailing: "\(entries.count) of \(totalEntries)"
         ) {
@@ -232,7 +232,7 @@ struct OpenListBrowserView: View {
                 if isLoading {
                     HStack(spacing: 10) {
                         ProgressView()
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                         Text("Loading \(provider.displayName) directory…")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -255,7 +255,7 @@ struct OpenListBrowserView: View {
                             }
                             .padding(11)
                             .frame(minHeight: 44)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("openlistBrowser.parentButton")
@@ -267,7 +267,7 @@ struct OpenListBrowserView: View {
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                     } else {
                         LazyVStack(spacing: 8) {
                             ForEach(filteredEntries) { entry in
@@ -295,8 +295,8 @@ struct OpenListBrowserView: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
-                        .controlSize(.small)
+                        .buttonStyle(.broOutline)
+                        .controlSize(.regular)
                         .disabled(isLoadingMore || isLoading)
                         .padding(.top, 4)
                         .accessibilityIdentifier("openlistBrowser.loadMoreButton")
@@ -313,7 +313,7 @@ struct OpenListBrowserView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "folder.fill")
-                    .foregroundStyle(Color.watchAccent)
+                    .foregroundStyle(BroColor.accent)
                 Text(entry.name)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
@@ -325,7 +325,7 @@ struct OpenListBrowserView: View {
             }
             .padding(11)
             .frame(minHeight: 44)
-            .editorialInsetSubCard()
+            .broInsetSubCard()
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("openlistBrowser.dir.\(entry.name)")
@@ -344,7 +344,7 @@ struct OpenListBrowserView: View {
         default: "EXTRA"
         }
         let roleTint: Color = switch entry.detectedRole {
-        case .video: Color.watchAccent
+        case .video: BroColor.accent
         case .subtitle: .teal
         default: .secondary
         }
@@ -356,7 +356,7 @@ struct OpenListBrowserView: View {
             HStack(alignment: .center, spacing: 10) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.body)
-                    .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                    .foregroundStyle(isSelected ? BroColor.accent : .secondary)
 
                 Image(systemName: roleIcon)
                     .font(.subheadline)
@@ -385,11 +385,11 @@ struct OpenListBrowserView: View {
 
                 Spacer(minLength: 4)
 
-                StatusPillBadge(roleBadge, tint: roleTint)
+                BroStatusPill(roleBadge, tint: roleTint)
             }
             .padding(11)
             .frame(minHeight: 48)
-            .editorialInsetSubCard(highlighted: isSelected)
+            .broInsetSubCard(highlighted: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -397,7 +397,7 @@ struct OpenListBrowserView: View {
     }
 
     private var selectionFooterCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Episode Mapper",
             footer: "\(provider.displayName) stays strictly read-only. Removing rows in the mapper only drops them from this batch."
         ) {
@@ -426,7 +426,7 @@ struct OpenListBrowserView: View {
                     )
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(selectedCount == 0)
                 .accessibilityIdentifier("openlistBrowser.proceedButton")

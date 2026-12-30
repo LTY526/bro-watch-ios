@@ -2,7 +2,7 @@ import SwiftUI
 
 struct CreditHistorySheet: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.registryTheme) private var theme
+    @Environment(\.broTheme) private var theme
     @Environment(AuthSessionStore.self) private var session
     @Environment(LiveSessionStore.self) private var liveStore
 
@@ -24,9 +24,9 @@ struct CreditHistorySheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: errorMessage,
                             style: .warning,
                             actionTitle: "Retry"
@@ -39,16 +39,16 @@ struct CreditHistorySheet: View {
                         summaryHeroCard(displaySummary)
                     } else if isLoading {
                         ProgressView()
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                             .padding(.vertical, 32)
                     }
 
                     ledgerCard
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .refreshable {
                 await loadPage(1, replace: true)
             }
@@ -63,7 +63,7 @@ struct CreditHistorySheet: View {
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .accessibilityIdentifier("credits.sheet")
         .task {
             summary = liveStore.creditSummary
@@ -96,7 +96,7 @@ struct CreditHistorySheet: View {
                     Text("CURRENT BALANCE")
                         .font(.caption2.weight(.bold))
                         .tracking(0.8)
-                        .foregroundStyle(Color.watchHeroHighlight.opacity(0.85))
+                        .foregroundStyle(BroColor.heroHighlight.opacity(0.85))
 
                     if summary.unlimited {
                         HStack(spacing: 8) {
@@ -105,10 +105,10 @@ struct CreditHistorySheet: View {
                                 .foregroundStyle(.white)
                             Text("ADMIN")
                                 .font(.caption2.weight(.bold))
-                                .foregroundStyle(Color.watchHeroSurface)
+                                .foregroundStyle(BroColor.heroSurface)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(Color.watchHeroHighlight, in: Capsule())
+                                .background(BroColor.heroHighlight, in: Capsule())
                         }
                     } else {
                         let balance = summary.balance ?? 0
@@ -120,14 +120,14 @@ struct CreditHistorySheet: View {
                                 .foregroundStyle(.white)
                             Text("/ \(daily) daily")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.watchHeroHighlight)
+                                .foregroundStyle(BroColor.heroHighlight)
                             if summary.dailyAllowanceOverride != nil {
                                 Text("OVERRIDE")
                                     .font(.caption2.weight(.bold))
-                                    .foregroundStyle(Color.watchHeroSurface)
+                                    .foregroundStyle(BroColor.heroSurface)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
-                                    .background(Color.watchHeroHighlight, in: Capsule())
+                                    .background(BroColor.heroHighlight, in: Capsule())
                                     .accessibilityIdentifier("credits.overrideBadge")
                             }
                         }
@@ -138,16 +138,16 @@ struct CreditHistorySheet: View {
 
                 Image(systemName: summary.unlimited ? "infinity.circle.fill" : "sparkles")
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(Color.watchHeroHighlight)
+                    .foregroundStyle(BroColor.heroHighlight)
                     .frame(width: 48, height: 48)
-                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(Color.white.opacity(0.12), in: Circle())
                     .accessibilityHidden(true)
             }
 
             if summary.unlimited {
                 Text("Admin accounts have unlimited request credits and do not consume daily allowances.")
                     .font(.caption)
-                    .foregroundStyle(Color.watchHeroHighlight.opacity(0.92))
+                    .foregroundStyle(BroColor.heroHighlight.opacity(0.92))
             } else {
                 let daily = summary.dailyAllowance ?? summary.defaultDailyCredits
                 TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -155,77 +155,86 @@ struct CreditHistorySheet: View {
                         HStack(spacing: 8) {
                             Image(systemName: "clock.arrow.circlepath")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.watchHeroHighlight)
+                                .foregroundStyle(BroColor.heroHighlight)
                             Text("Next refill: \(CreditUtils.formatRefillCountdown(nextRefillAt: summary.nextRefillAt, serverTimezone: summary.serverTimezone, now: context.date))")
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(Color.watchHeroHighlight.opacity(0.95))
+                                .foregroundStyle(BroColor.heroHighlight.opacity(0.95))
                         }
                         Text("Tops up to \(daily) if below daily allowance.")
                             .font(.caption2)
-                            .foregroundStyle(Color.watchHeroHighlight.opacity(0.82))
+                            .foregroundStyle(BroColor.heroHighlight.opacity(0.82))
                     }
                 }
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.watchHeroSurface, in: shape)
+        .background(BroColor.heroSurface, in: shape)
         .overlay {
-            shape.stroke(Color.watchHeroHighlight.opacity(0.22), lineWidth: 1)
+            shape.stroke(BroColor.heroHighlight.opacity(0.22), lineWidth: 1)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("credits.summaryCard")
     }
 
+    @ViewBuilder
     private var ledgerCard: some View {
-        EditorialCardContainer(
-            title: "Credit Ledger",
-            trailing: entries.isEmpty ? nil : "\(entries.count) shown"
-        ) {
-            if isLoading && entries.isEmpty {
+        if isLoading && entries.isEmpty {
+            BroCardContainer(title: "Credit Ledger") {
                 HStack {
                     Spacer()
                     ProgressView()
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                     Spacer()
                 }
                 .padding(.vertical, 20)
-            } else if entries.isEmpty {
-                EditorialEmptyStateCard(
+            }
+        } else if entries.isEmpty {
+            BroCardContainer(title: "Credit Ledger") {
+                ContentUnavailableView(
+                    "No Credit Activity Yet",
                     systemImage: "sparkles",
-                    title: "No Credit Activity Yet",
-                    subtitle: "Credit grants, daily refills, and request spends will appear here.",
-                    inSurface: false
+                    description: Text("Credit grants, daily refills, and request spends will appear here.")
                 )
+                .padding(.vertical, BroSpacing.sm)
                 .accessibilityIdentifier("credits.emptyLedger")
-            } else {
-                VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
-                    ForEach(entries) { entry in
+            }
+        } else {
+            VStack(spacing: BroSpacing.md) {
+                BroTableSection("Credit Ledger") {
+                    Text("\(entries.count) shown")
+                        .font(BroTypography.chipLabel)
+                        .foregroundStyle(BroColor.accent)
+                } content: {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         CreditLedgerRow(
                             entry: entry,
                             serverTimezone: displaySummary?.serverTimezone,
                             identifierPrefix: "credits.ledgerRow"
                         )
-                    }
-
-                    if currentPage < totalPages {
-                        Button {
-                            Task { await loadPage(currentPage + 1, replace: false) }
-                        } label: {
-                            HStack(spacing: 8) {
-                                if isLoadingMore {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                }
-                                Text(isLoadingMore ? "Loading…" : "Load More")
-                            }
-                            .frame(maxWidth: .infinity)
+                        if index < entries.count - 1 {
+                            Divider()
+                                .padding(.leading, BroSpacing.lg)
                         }
-                        .buttonStyle(.registryOutline)
-                        .disabled(isLoadingMore || isLoading)
-                        .padding(.top, 4)
-                        .accessibilityIdentifier("credits.loadMoreButton")
                     }
+                }
+
+                if currentPage < totalPages {
+                    Button {
+                        Task { await loadPage(currentPage + 1, replace: false) }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isLoadingMore {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                            Text(isLoadingMore ? "Loading…" : "Load More")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.broOutline)
+                    .disabled(isLoadingMore || isLoading)
+                    .accessibilityIdentifier("credits.loadMoreButton")
                 }
             }
         }

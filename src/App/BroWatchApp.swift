@@ -10,7 +10,7 @@ struct BroWatchApp: App {
 
     init() {
         let env = ProcessInfo.processInfo.environment
-        let appearanceStore = AppearanceStore(environment: env)
+        let appearanceStore = AppearanceStore(environment: env, syncsActivePalette: true)
         let registry = ServerRegistryStore(environment: env)
         let tokenStore = TokenStoreFactory.makeDefault(environment: env)
 
@@ -18,8 +18,13 @@ struct BroWatchApp: App {
         #if DEBUG
         if env["BRO_WATCH_TEST_STORE"] != nil,
            let rawMode = env["BRO_WATCH_APPEARANCE"],
-           let overrideMode = AppearanceMode(rawValue: rawMode) {
+           let overrideMode = BroAppearanceMode(rawValue: rawMode) {
             appearanceStore.mode = overrideMode
+        }
+        if env["BRO_WATCH_TEST_STORE"] != nil,
+           let rawPreset = env["BRO_WATCH_PRESET"],
+           let overridePreset = BroPreset(rawValue: rawPreset) {
+            appearanceStore.preset = overridePreset
         }
         if let mockScenario = env["BRO_WATCH_UI_MOCK_SCENARIO"], !mockScenario.isEmpty {
             DebugMockURLProtocol.configure(scenario: mockScenario)
@@ -57,7 +62,7 @@ struct BroWatchApp: App {
                 .environment(session)
                 .environment(liveStore)
                 .preferredColorScheme(appearance.mode.colorScheme)
-                .registryTheme(.watch)
+                .broTheme(BroTheme.from(palette: appearance.preset.palette))
                 .task {
                     await session.bootstrap()
                 }
@@ -93,13 +98,13 @@ private struct RootRouterView: View {
         case .bootstrapping:
             VStack(spacing: 14) {
                 ProgressView()
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                 Text("Connecting to bro-watch…")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
 
         case .selectServer:
             ServerConnectView()

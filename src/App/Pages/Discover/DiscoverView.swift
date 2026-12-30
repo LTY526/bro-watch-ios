@@ -14,7 +14,7 @@ struct DiscoverShelfRoute: Hashable, Sendable {
 struct DiscoverView: View {
     @Environment(AuthSessionStore.self) private var session
     @Environment(LiveSessionStore.self) private var liveStore
-    @Environment(\.registryTheme) private var theme
+    @Environment(\.broTheme) private var theme
 
     let user: AuthUser
     let server: ServerProfile
@@ -35,7 +35,7 @@ struct DiscoverView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
                 typeFilterHeader
 
                 if let person = store.activePerson {
@@ -48,11 +48,11 @@ struct DiscoverView: View {
                     discoverContent
                 }
             }
-            .padding(.top, EditorialLayoutMetrics.sectionSpacing)
-            .padding(.bottom, EditorialLayoutMetrics.tabBarScrollClearance)
+            .padding(.top, BroLayoutMetrics.sectionSpacing)
+            .padding(.bottom, BroLayoutMetrics.tabBarScrollClearance)
         }
         .scrollDismissesKeyboard(.interactively)
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(
@@ -78,7 +78,7 @@ struct DiscoverView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "film.stack.fill")
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color.watchAccent, Color.watchAccent.opacity(0.45))
+                        .foregroundStyle(BroColor.accent, BroColor.accent.opacity(0.45))
                         .accessibilityHidden(true)
                     Text("bro-watch")
                         .font(.title2.bold())
@@ -158,7 +158,7 @@ struct DiscoverView: View {
             }
         }
         .pickerStyle(.segmented)
-        .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+        .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
         .accessibilityIdentifier("discover.typeFilter")
     }
 
@@ -166,7 +166,7 @@ struct DiscoverView: View {
         HStack(spacing: 8) {
             Image(systemName: "person.fill")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.watchAccent)
+                .foregroundStyle(BroColor.accent)
             Text("Credits for \(person)")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary)
@@ -186,9 +186,9 @@ struct DiscoverView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color.watchCard, in: Capsule())
-        .overlay(Capsule().stroke(Color.watchAccent.opacity(0.35), lineWidth: 1))
-        .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+        .background(BroColor.card, in: Capsule())
+        .overlay(Capsule().stroke(BroColor.accent.opacity(0.35), lineWidth: 1))
+        .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
         .accessibilityIdentifier("discover.personBanner")
     }
 
@@ -202,9 +202,9 @@ struct DiscoverView: View {
                     shelfLoadingSkeleton
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
         } else if let error = store.preferencesError, store.preferences == nil {
-            EditorialCardContainer(title: "Unable to Load Discover") {
+            BroCardContainer(title: "Unable to Load Discover") {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(error)
                         .font(.subheadline)
@@ -212,13 +212,13 @@ struct DiscoverView: View {
                     Button("Try Again") {
                         Task { await store.reloadDiscover(clearAvailabilityCache: false) }
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
             .accessibilityIdentifier("discover.errorCard")
         } else if store.enabledShelves.isEmpty {
-            EditorialCardContainer(title: "No Shelves Enabled") {
+            BroCardContainer(title: "No Shelves Enabled") {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Enable one or more catalog shelves to browse movies and TV series here, or restore the default shelves.")
                         .font(.subheadline)
@@ -230,7 +230,7 @@ struct DiscoverView: View {
                             Label("Customize Shelves", systemImage: "slider.horizontal.3")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registry)
+                        .buttonStyle(.bro)
                         .controlSize(.large)
                         .disabled(store.isLoadingPreferences || store.preferences == nil || store.isResettingPreferences)
 
@@ -248,17 +248,17 @@ struct DiscoverView: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
+                        .buttonStyle(.broOutline)
                         .controlSize(.large)
                         .disabled(store.isResettingPreferences)
                         .accessibilityIdentifier("discover.restoreDefaultsButton")
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
             .accessibilityIdentifier("discover.noShelvesCard")
         } else if store.visibleShelves.isEmpty {
-            EditorialCardContainer(title: "No Matching Shelves") {
+            BroCardContainer(title: "No Matching Shelves") {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("None of your enabled shelves match \"\(store.typeFilter.displayLabel)\". Switch to All or customize your shelves.")
                         .font(.subheadline)
@@ -266,10 +266,10 @@ struct DiscoverView: View {
                     Button("Show All Shelves") {
                         store.setTypeFilter(.all)
                     }
-                    .buttonStyle(.registryOutline)
+                    .buttonStyle(.broOutline)
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
         } else {
             LazyVStack(alignment: .leading, spacing: 22) {
                 ForEach(store.visibleShelves) { shelf in
@@ -284,60 +284,54 @@ struct DiscoverView: View {
         let state = store.shelfStates[shelf.id] ?? ShelfRuntimeState()
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(store.shelfTitle(for: shelf))
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+            BroSectionHeader(store.shelfTitle(for: shelf), horizontalInset: BroLayoutMetrics.screenHorizontalPadding + BroLayoutMetrics.headerHorizontalInset) {
+                HStack(spacing: BroSpacing.sm) {
+                    BroStatusPill(shelf.mediaType.pluralDisplayName.uppercased(), tint: BroColor.accent)
 
-                StatusPillBadge(shelf.mediaType.pluralDisplayName.uppercased(), tint: Color.watchAccent)
-
-                Spacer()
-
-                NavigationLink(value: DiscoverShelfRoute(shelf: shelf)) {
-                    HStack(spacing: 3) {
-                        Text("See all")
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.bold))
+                    NavigationLink(value: DiscoverShelfRoute(shelf: shelf)) {
+                        HStack(spacing: 3) {
+                            Text("See all")
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.bold))
+                        }
+                        .font(BroTypography.chipLabel)
+                        .foregroundStyle(BroColor.accent)
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.watchAccent)
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("discover.seeAll.\(shelf.id)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("discover.seeAll.\(shelf.id)")
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
 
             switch state.status {
             case .idle, .loading:
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(0..<5, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.watchCard)
+                            RoundedRectangle(cornerRadius: BroRadius.tile, style: .continuous)
+                                .fill(BroColor.card)
                                 .frame(width: 126, height: 189)
                                 .redacted(reason: .placeholder)
                         }
                     }
-                    .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                    .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
                 }
             case .error(let message):
-                InlineStatusBanner(
+                BroInlineStatusBanner(
                     message: message,
                     style: .warning,
                     actionTitle: "Retry"
                 ) {
                     Task { await store.retryShelf(shelf) }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
             case .loaded:
                 if state.items.isEmpty {
                     Text("No titles returned for this shelf.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                        .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 12) {
@@ -363,7 +357,7 @@ struct DiscoverView: View {
                                 loadMoreCard(for: shelf, state: state)
                             }
                         }
-                        .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                        .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
                     }
                 }
             }
@@ -379,11 +373,11 @@ struct DiscoverView: View {
             VStack(spacing: 8) {
                 if state.isLoadingMore {
                     ProgressView()
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                 } else if let error = state.loadMoreError {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.title3)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(BroColor.statusWarning)
                     Text("Failed")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.primary)
@@ -394,11 +388,11 @@ struct DiscoverView: View {
                         .multilineTextAlignment(.center)
                     Text("Tap to Retry")
                         .font(.caption2.weight(.bold))
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                 } else {
                     Image(systemName: "plus.circle.fill")
                         .font(.title2)
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                     Text("Load More")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.primary)
@@ -406,12 +400,12 @@ struct DiscoverView: View {
             }
             .padding(8)
             .frame(width: 112, height: 189)
-            .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.tile, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: BroRadius.tile, style: .continuous)
                     .stroke(
-                        state.loadMoreError != nil ? Color.orange.opacity(0.45) : Color.primary.opacity(0.08),
-                        lineWidth: 1
+                        state.loadMoreError != nil ? BroColor.statusWarning.opacity(0.45) : BroColor.border,
+                        lineWidth: BroBorder.standard
                     )
             )
         }
@@ -429,14 +423,14 @@ struct DiscoverView: View {
 
     private var shelfLoadingSkeleton: some View {
         VStack(alignment: .leading, spacing: 10) {
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color.watchCard)
+            RoundedRectangle(cornerRadius: BroRadius.compact)
+                .fill(BroColor.card)
                 .frame(width: 150, height: 20)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(0..<4, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.watchCard)
+                        RoundedRectangle(cornerRadius: BroRadius.tile, style: .continuous)
+                            .fill(BroColor.card)
                             .frame(width: 126, height: 189)
                     }
                 }
@@ -455,7 +449,7 @@ struct DiscoverView: View {
         if store.isSearching && store.searchResults.isEmpty {
             HStack(spacing: 10) {
                 ProgressView()
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                 Text("Searching catalog…")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -464,7 +458,7 @@ struct DiscoverView: View {
             .padding(.vertical, 36)
             .accessibilityIdentifier("discover.searchLoading")
         } else if let error = store.searchError {
-            EditorialCardContainer(title: "Search Error") {
+            BroCardContainer(title: "Search Error") {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(error)
                         .font(.subheadline)
@@ -472,19 +466,19 @@ struct DiscoverView: View {
                     Button("Retry Search") {
                         Task { await store.submitSearchNow() }
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
             .accessibilityIdentifier("discover.searchError")
         } else if store.hasExecutedSearch && store.searchResults.isEmpty {
             let queryText = store.lastExecutedQuery.isEmpty ? store.trimmedSearchQuery : store.lastExecutedQuery
-            EditorialCardContainer(title: "No Results") {
+            BroCardContainer(title: "No Results") {
                 Text("No \(store.typeFilter == .all ? "movies or series" : store.typeFilter.displayLabel.lowercased()) matched \"\(queryText)\".")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
             .accessibilityIdentifier("discover.searchEmpty")
         } else if !store.searchResults.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
@@ -498,7 +492,7 @@ struct DiscoverView: View {
                     }
                     Spacer()
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
 
                 LazyVGrid(columns: columns, spacing: 16) {
                     ForEach(store.searchResults) { card in
@@ -519,14 +513,14 @@ struct DiscoverView: View {
                         .accessibilityIdentifier("discover.searchResult.\(card.imdbId)")
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
             }
             .accessibilityIdentifier("discover.searchResultsGrid")
         } else {
             Text("Type at least 2 characters or press Search to query the catalog.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
         }
     }
 }
@@ -549,9 +543,9 @@ struct DiscoverShelfGridView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
                 HStack(spacing: 8) {
-                    StatusPillBadge(shelf.mediaType.pluralDisplayName.uppercased(), tint: Color.watchAccent)
+                    BroStatusPill(shelf.mediaType.pluralDisplayName.uppercased(), tint: BroColor.accent)
 
                     if !state.items.isEmpty {
                         Text("Showing \(state.items.count) title\(state.items.count == 1 ? "" : "s")")
@@ -566,15 +560,15 @@ struct DiscoverShelfGridView: View {
                 case .idle, .loading:
                     LazyVGrid(columns: columns, spacing: 16) {
                         ForEach(0..<9, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.watchCard)
+                            RoundedRectangle(cornerRadius: BroRadius.tile, style: .continuous)
+                                .fill(BroColor.card)
                                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                                 .redacted(reason: .placeholder)
                         }
                     }
 
                 case .error(let message):
-                    EditorialCardContainer(title: "Unable to Load Catalog") {
+                    BroCardContainer(title: "Unable to Load Catalog") {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(message)
                                 .font(.subheadline)
@@ -582,13 +576,13 @@ struct DiscoverShelfGridView: View {
                             Button("Retry") {
                                 Task { await store.retryShelf(shelf) }
                             }
-                            .buttonStyle(.registry)
+                            .buttonStyle(.bro)
                         }
                     }
 
                 case .loaded:
                     if state.items.isEmpty {
-                        EditorialCardContainer(title: "No Titles Found") {
+                        BroCardContainer(title: "No Titles Found") {
                             Text("No titles returned for this catalog right now.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -615,7 +609,7 @@ struct DiscoverShelfGridView: View {
                         }
 
                         if let loadMoreError = state.loadMoreError {
-                            InlineStatusBanner(
+                            BroInlineStatusBanner(
                                 message: loadMoreError,
                                 style: .warning,
                                 actionTitle: "Retry"
@@ -638,17 +632,17 @@ struct DiscoverShelfGridView: View {
                                 }
                                 .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.registryOutline)
+                            .buttonStyle(.broOutline)
                             .disabled(state.isLoadingMore)
                             .accessibilityIdentifier("discover.seeAll.loadMoreButton")
                         }
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle(store.shelfTitle(for: shelf))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
@@ -691,24 +685,24 @@ struct DiscoverPosterCardView: View {
                 ArtworkImageView(
                     urlString: card.posterUrl,
                     mediaType: card.mediaType,
-                    cornerRadius: 14
+                    cornerRadius: BroRadius.tile
                 )
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: BroRadius.tile, style: .continuous)
+                        .stroke(BroColor.border, lineWidth: BroBorder.standard)
                 )
 
                 if inLibrary {
-                    StatusPillBadge("In Library", tint: .green, filled: true)
+                    BroStatusPill("In Library", tint: BroColor.statusPositive, filled: true)
                         .padding(6)
                         .accessibilityIdentifier("discover.inLibraryBadge.\(card.imdbId)")
                 } else if isRequested {
-                    StatusPillBadge(
+                    BroStatusPill(
                         "Requested",
-                        tint: Color.watchAccent,
+                        tint: BroColor.accent,
                         filled: true,
-                        filledForeground: Color.watchOnAccent
+                        filledForeground: BroColor.onAccent
                     )
                     .padding(6)
                     .accessibilityIdentifier("discover.requestedBadge.\(card.imdbId)")
@@ -730,7 +724,7 @@ struct DiscoverPosterCardView: View {
                 }
                 Text(card.mediaType == .movie ? "Movie" : "Series")
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.watchAccent)
+                    .foregroundStyle(BroColor.accent)
             }
         }
         .frame(width: width, alignment: .leading)

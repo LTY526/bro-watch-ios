@@ -5,7 +5,7 @@ struct TitleDetailView: View {
     @Environment(LiveSessionStore.self) private var liveStore
     @Environment(DownloadsStore.self) private var downloadsStore: DownloadsStore?
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.registryTheme) private var theme
+    @Environment(\.broTheme) private var theme
 
     let user: AuthUser
     let server: ServerProfile
@@ -86,11 +86,11 @@ struct TitleDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
                 if isLoading && meta == nil {
                     loadingCard
                 } else if let errorMessage, meta == nil {
-                    EditorialCardContainer(title: "Unable to Load Title") {
+                    BroCardContainer(title: "Unable to Load Title") {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(errorMessage)
                                 .font(.subheadline)
@@ -98,7 +98,7 @@ struct TitleDetailView: View {
                             Button("Retry") {
                                 Task { await loadTitle() }
                             }
-                            .buttonStyle(.registry)
+                            .buttonStyle(.bro)
                         }
                     }
                     .accessibilityIdentifier("title.errorCard")
@@ -110,7 +110,7 @@ struct TitleDetailView: View {
                     }
 
                     if let feedback = downloadFeedbackBanner {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: feedback,
                             style: .success,
                             onDismiss: { downloadFeedbackBanner = nil }
@@ -119,7 +119,7 @@ struct TitleDetailView: View {
                     }
 
                     if let warning = subtitleWarningBanner {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: warning,
                             style: .warning,
                             onDismiss: { subtitleWarningBanner = nil }
@@ -130,7 +130,7 @@ struct TitleDetailView: View {
                     actionButtons(for: title)
 
                     if let overview = title.overview, !overview.isEmpty {
-                        EditorialCardContainer(title: "Overview") {
+                        BroCardContainer(title: "Overview") {
                             Text(overview)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -147,10 +147,10 @@ struct TitleDetailView: View {
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle(meta?.title ?? previewTitle ?? "Title")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingRequestSheet) {
@@ -240,15 +240,15 @@ struct TitleDetailView: View {
     // MARK: - Sections
 
     private var loadingCard: some View {
-        EditorialCardContainer(title: "Loading Details") {
+        BroCardContainer(title: "Loading Details") {
             HStack(spacing: 14) {
-                ArtworkImageView(urlString: previewPosterUrl, mediaType: mediaType, cornerRadius: 12)
+                ArtworkImageView(urlString: previewPosterUrl, mediaType: mediaType, cornerRadius: BroRadius.inner)
                     .frame(width: 84, height: 126)
                 VStack(alignment: .leading, spacing: 10) {
                     Text(previewTitle ?? "Loading…")
                         .font(.headline)
                     ProgressView()
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                 }
                 Spacer()
             }
@@ -263,7 +263,7 @@ struct TitleDetailView: View {
                 ArtworkImageView(
                     urlString: title.posterUrl,
                     mediaType: title.mediaType,
-                    cornerRadius: 14
+                    cornerRadius: BroRadius.tile
                 )
                 .frame(width: 108, height: 162)
                 .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
@@ -280,7 +280,7 @@ struct TitleDetailView: View {
                             metadataChip(year, icon: "calendar")
                         }
                         if let rating = title.imdbRating {
-                            metadataChip(rating, icon: "star.fill", iconColor: .yellow)
+                            metadataChip(rating, icon: "star.fill", iconColor: BroColor.statusWarning)
                         }
                         if let runtime = title.runtime {
                             metadataChip(runtime, icon: "clock")
@@ -299,11 +299,11 @@ struct TitleDetailView: View {
                             ForEach(title.genres, id: \.self) { genre in
                                 Text(genre)
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Color.watchAccent)
+                                    .foregroundStyle(BroColor.accent)
                                     .lineLimit(1)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(Color.watchAccent.opacity(0.14), in: Capsule())
+                                    .background(BroColor.accent.opacity(0.14), in: Capsule())
                             }
                         }
                     }
@@ -315,7 +315,7 @@ struct TitleDetailView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "rosette")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(BroColor.statusWarning)
                     Text(awards)
                         .font(.caption)
                         .foregroundStyle(.primary)
@@ -323,10 +323,13 @@ struct TitleDetailView: View {
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(
+                    BroColor.statusWarning.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: BroRadius.inner, style: .continuous)
+                )
             }
         }
-        .padding(EditorialLayoutMetrics.outerCardPadding)
+        .padding(BroLayoutMetrics.outerCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
@@ -342,8 +345,8 @@ struct TitleDetailView: View {
 
                 LinearGradient(
                     colors: [
-                        Color.watchHeroSurface.opacity(0.92),
-                        Color.watchCard.opacity(0.96),
+                        BroColor.heroSurface.opacity(0.92),
+                        BroColor.card.opacity(0.96),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -352,7 +355,7 @@ struct TitleDetailView: View {
             .clipped()
         }
         .clipShape(shape)
-        .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 1))
+        .overlay(shape.stroke(BroColor.border, lineWidth: BroBorder.standard))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("title.heroCard")
     }
@@ -364,10 +367,13 @@ struct TitleDetailView: View {
                 HStack(spacing: 4) {
                     Text("IMDb")
                         .font(.caption2.weight(.black))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(BroColor.onAccent)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1.5)
-                        .background(Color(red: 245.0 / 255.0, green: 197.0 / 255.0, blue: 24.0 / 255.0), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                        .background(
+                            BroColor.statusWarning,
+                            in: RoundedRectangle(cornerRadius: BroRadius.chartBar, style: .continuous)
+                        )
                     Text(imdbId)
                         .font(.caption2.weight(.semibold).monospaced())
                         .foregroundStyle(.primary)
@@ -378,8 +384,8 @@ struct TitleDetailView: View {
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3.5)
-                .background(Color.watchPaper.opacity(0.85), in: Capsule())
-                .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                .background(BroColor.paper.opacity(0.85), in: Capsule())
+                .overlay(Capsule().stroke(BroColor.borderStrong, lineWidth: BroBorder.standard))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Open \(imdbId) on IMDb")
@@ -403,8 +409,8 @@ struct TitleDetailView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Color.watchPaper.opacity(0.85), in: Capsule())
-        .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 1))
+        .background(BroColor.paper.opacity(0.85), in: Capsule())
+        .overlay(Capsule().stroke(BroColor.border, lineWidth: BroBorder.standard))
     }
 
     private func availabilityBannerText(for title: CatalogMetaDTO) -> String? {
@@ -424,17 +430,20 @@ struct TitleDetailView: View {
     private func availabilityBanner(_ message: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "checkmark.seal.fill")
-                .foregroundStyle(.green)
+                .foregroundStyle(BroColor.statusPositive)
             Text(message)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.primary)
             Spacer()
         }
-        .padding(12)
-        .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(BroSpacing.md)
+        .background(
+            BroColor.statusPositive.opacity(0.12),
+            in: RoundedRectangle(cornerRadius: BroRadius.summaryTile, style: .continuous)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.green.opacity(0.3), lineWidth: 1)
+            RoundedRectangle(cornerRadius: BroRadius.summaryTile, style: .continuous)
+                .stroke(BroColor.statusPositive.opacity(0.3), lineWidth: BroBorder.standard)
         )
         .accessibilityIdentifier("title.availabilityBanner")
     }
@@ -467,7 +476,7 @@ struct TitleDetailView: View {
                         Label("Find Sources & Download", systemImage: "arrow.down.circle.fill")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .accessibilityIdentifier("title.adminDownloadButton")
 
@@ -478,7 +487,7 @@ struct TitleDetailView: View {
                         Label("Find Subtitles", systemImage: "captions.bubble")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registryOutline)
+                    .buttonStyle(.broOutline)
                     .controlSize(.large)
                     .disabled(!subtitleEligibility.canOpen)
                     .accessibilityIdentifier("title.findSubtitlesButton")
@@ -513,7 +522,7 @@ struct TitleDetailView: View {
                         Label(buttonLabel, systemImage: buttonIcon)
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .disabled(isMovieInLibrary)
                     .accessibilityIdentifier("title.requestButton")
@@ -525,7 +534,7 @@ struct TitleDetailView: View {
                         Label("Request Episodes", systemImage: "plus.circle.fill")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .accessibilityIdentifier("title.requestButton")
                 }
@@ -539,7 +548,7 @@ struct TitleDetailView: View {
                 Label("No Episodes Available", systemImage: "exclamationmark.circle")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.registryOutline)
+            .buttonStyle(.broOutline)
             .controlSize(.large)
             .disabled(true)
             .accessibilityIdentifier("title.noEpisodesButton")
@@ -556,7 +565,7 @@ struct TitleDetailView: View {
             ? title.cast
             : Array(title.cast.prefix(defaultCastLimit))
 
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: "Cast & Crew",
             footer: "Tap any name to search their movies and series."
         ) {
@@ -579,7 +588,7 @@ struct TitleDetailView: View {
                                     showAllCast.toggle()
                                 }
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                             }
                         }
                         FlowChipsLayout(spacing: 6) {
@@ -619,15 +628,15 @@ struct TitleDetailView: View {
                 .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.watchPaper, in: Capsule())
-                .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 1))
+                .background(BroColor.paper, in: Capsule())
+                .overlay(Capsule().stroke(BroColor.border, lineWidth: BroBorder.standard))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("title.credit.\(person)")
     }
 
     private var seasonsSection: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Seasons & Episodes",
             trailing: "\(sortedSeasons.count) season\(sortedSeasons.count == 1 ? "" : "s")"
         ) {
@@ -667,7 +676,7 @@ struct TitleDetailView: View {
                                 if inLibCount > 0 {
                                     Text("\(inLibCount)/\(season.episodes.count) in library")
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.green)
+                                        .foregroundStyle(BroColor.statusPositive)
                                 } else {
                                     Text("\(season.episodes.count) ep\(season.episodes.count == 1 ? "" : "s")")
                                         .font(.caption2)
@@ -675,9 +684,9 @@ struct TitleDetailView: View {
                                 }
                             }
                         }
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .padding(12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("title.season.\(season.season)")
                     }
                 }
@@ -694,7 +703,7 @@ struct TitleDetailView: View {
                 Text(WatchFormatting.episodeCode(season: episode.season, episode: episode.episode))
                     .font(.caption.weight(.bold))
                     .monospacedDigit()
-                    .foregroundStyle(Color.watchAccent)
+                    .foregroundStyle(BroColor.accent)
                     .frame(width: 56, alignment: .leading)
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -709,7 +718,7 @@ struct TitleDetailView: View {
                             .foregroundStyle(.secondary)
 
                         if episode.isUnreleased {
-                            StatusPillBadge("Unreleased", tint: .orange)
+                            BroStatusPill("Unreleased", tint: BroColor.statusWarning)
                         }
                     }
                 }
@@ -721,7 +730,7 @@ struct TitleDetailView: View {
                     if inLib {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.subheadline)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(BroColor.statusPositive)
                             .accessibilityLabel("In Library")
                     }
 
@@ -748,7 +757,7 @@ struct TitleDetailView: View {
                         } label: {
                             Image(systemName: "arrow.down.circle")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
@@ -938,16 +947,16 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
                     if !title.hasEpisodes {
-                        EditorialCardContainer(title: "No Episodes Available") {
+                        BroCardContainer(title: "No Episodes Available") {
                             Text("This series does not have any episodes available to download.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
                     } else {
                         ForEach(seasons) { season in
-                        EditorialCardContainer(
+                        BroCardContainer(
                             title: season.isSpecials ? "Season 00 · Specials" : season.label,
                             trailing: "\(season.episodes.count) eps"
                         ) {
@@ -964,14 +973,14 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                                 } label: {
                                     HStack {
                                         Image(systemName: allSelected ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(allSelected ? Color.watchAccent : .secondary)
+                                            .foregroundStyle(allSelected ? BroColor.accent : .secondary)
                                         Text(allSelected ? "Deselect Entire Season" : "Select Entire Season")
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(.primary)
                                         Spacer()
                                     }
                                     .padding(8)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                 }
                                 .buttonStyle(.plain)
 
@@ -987,21 +996,21 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                                     } label: {
                                         HStack(spacing: 10) {
                                             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                                .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                                                .foregroundStyle(isSelected ? BroColor.accent : .secondary)
                                             Text(WatchFormatting.episodeCode(season: episode.season, episode: episode.episode))
                                                 .font(.caption.weight(.bold).monospacedDigit())
-                                                .foregroundStyle(Color.watchAccent)
+                                                .foregroundStyle(BroColor.accent)
                                             Text(episode.title)
                                                 .font(.caption)
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                             Spacer()
                                             if availableKeys.contains(episode.key) {
-                                                StatusPillBadge("In Library", systemImage: "checkmark.seal.fill", tint: .green)
+                                                BroStatusPill("In Library", systemImage: "checkmark.seal.fill", tint: BroColor.statusPositive)
                                             }
                                         }
                                         .padding(8)
-                                        .editorialInsetSubCard(highlighted: isSelected)
+                                        .broInsetSubCard(highlighted: isSelected)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -1010,10 +1019,10 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Select Episodes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1022,7 +1031,7 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                EditorialStickyFooterBar {
+                BroStickyFooterBar {
                     Button {
                         let selections: [BatchEpisodeSelection] = seasons
                             .flatMap(\.episodes)
@@ -1044,13 +1053,13 @@ private struct AdminSeriesDownloadEpisodeSheet: View {
                         )
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .disabled(selectedKeys.isEmpty)
                     .accessibilityIdentifier("title.episodePicker.confirmButton")
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
     }
 }

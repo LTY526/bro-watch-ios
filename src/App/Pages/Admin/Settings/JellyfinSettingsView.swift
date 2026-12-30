@@ -80,9 +80,9 @@ struct JellyfinSettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: errorMessage,
                             style: .error,
                             onDismiss: { self.errorMessage = nil }
@@ -90,7 +90,7 @@ struct JellyfinSettingsView: View {
                         .accessibilityIdentifier("admin.settings.jellyfin.saveErrorBanner")
                     }
                     if let successMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: successMessage,
                             style: .success,
                             onDismiss: { self.successMessage = nil }
@@ -99,7 +99,7 @@ struct JellyfinSettingsView: View {
 
                     connectionCard
                     if let testError {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: testError,
                             style: .error,
                             onDismiss: { self.testError = nil }
@@ -113,8 +113,8 @@ struct JellyfinSettingsView: View {
                     detectedMountsCard
                     libraryRootsCard
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
                 .id("jellyfin.top")
             }
             .scrollDismissesKeyboard(.interactively)
@@ -129,11 +129,11 @@ struct JellyfinSettingsView: View {
                 }
             }
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Jellyfin & Libraries")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            EditorialStickyFooterBar {
+            BroStickyFooterBar {
                 Button {
                     Task { await save() }
                 } label: {
@@ -148,7 +148,7 @@ struct JellyfinSettingsView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(isSaving)
                 .accessibilityIdentifier("admin.settings.jellyfin.saveButton")
@@ -187,7 +187,7 @@ struct JellyfinSettingsView: View {
     }
 
     private var connectionCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Jellyfin Connection",
             trailing: hasConfiguredApiKey ? "Key Stored" : "No Key",
             footer: "API keys are write-only and never returned by the server. Leave blank to keep your existing key."
@@ -195,7 +195,7 @@ struct JellyfinSettingsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Enable Jellyfin Integration", isOn: $jellyfinEnabled)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .accessibilityIdentifier("admin.settings.jellyfin.enabledToggle")
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -209,7 +209,7 @@ struct JellyfinSettingsView: View {
                         .autocorrectionDisabled()
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.jellyfin.urlField")
                         .onChange(of: jellyfinUrl) { _, _ in
                             testResult = nil
@@ -235,7 +235,7 @@ struct JellyfinSettingsView: View {
                     .disabled(clearApiKey)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier("admin.settings.jellyfin.apiKeyField")
                     .onChange(of: apiKeyInput) { _, newValue in
                         if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -264,9 +264,9 @@ struct JellyfinSettingsView: View {
                     )) {
                         Text("Clear stored API key on save")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(clearApiKey ? .red : .secondary)
+                            .foregroundStyle(clearApiKey ? BroColor.statusNegative : .secondary)
                     }
-                    .tint(.red)
+                    .tint(BroColor.statusNegative)
                     .accessibilityIdentifier("admin.settings.jellyfin.clearKeyToggle")
                 }
 
@@ -277,7 +277,7 @@ struct JellyfinSettingsView: View {
                         Text(isTesting ? "Testing…" : "Test Jellyfin")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registryOutline)
+                    .buttonStyle(.broOutline)
                     .disabled(isTesting || isSaving)
                     .accessibilityIdentifier("admin.settings.jellyfin.testButton")
 
@@ -287,7 +287,7 @@ struct JellyfinSettingsView: View {
                         Text(isLoadingLibraries ? "Loading…" : "Fetch Libraries")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registryOutline)
+                    .buttonStyle(.broOutline)
                     .disabled(isLoadingLibraries || isSaving)
                     .accessibilityIdentifier("admin.settings.jellyfin.fetchLibrariesButton")
                 }
@@ -306,7 +306,7 @@ struct JellyfinSettingsView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .disabled(isRefreshingLibrary || isSaving || !canRefreshLibrary)
                 .accessibilityIdentifier("admin.settings.jellyfin.refreshLibraryButton")
             }
@@ -314,28 +314,28 @@ struct JellyfinSettingsView: View {
     }
 
     private func testResultCard(_ result: JellyfinTestResult) -> some View {
-        EditorialCardContainer(title: result.ok ? "Jellyfin Connected" : "Jellyfin Test Failed") {
+        BroCardContainer(title: result.ok ? "Jellyfin Connected" : "Jellyfin Test Failed") {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                    .foregroundStyle(result.ok ? .green : .red)
+                    .foregroundStyle(result.ok ? BroColor.statusPositive : BroColor.statusNegative)
                 if result.ok {
                     Text("\(result.serverName ?? "Jellyfin") \(result.version.map { "v\($0)" } ?? "")")
                         .font(.subheadline.weight(.semibold))
                 } else {
                     Text(result.error ?? "Unable to connect to Jellyfin.")
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(BroColor.statusNegative)
                 }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .editorialInsetSubCard(highlighted: result.ok)
+            .broInsetSubCard(highlighted: result.ok)
         }
         .accessibilityIdentifier("admin.settings.jellyfin.testResult")
     }
 
     private var availabilityVisibilityCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Availability Visibility",
             footer: "Items in excluded libraries or carrying excluded tags are hidden from \"In Library\" badges."
         ) {
@@ -343,7 +343,7 @@ struct JellyfinSettingsView: View {
                 if let librariesError {
                     Text(librariesError)
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(BroColor.statusNegative)
                 }
 
                 if hasLoadedLibraries && libraries.isEmpty {
@@ -352,7 +352,7 @@ struct JellyfinSettingsView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.jellyfin.emptyLibraries")
                 } else if !libraries.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -372,7 +372,7 @@ struct JellyfinSettingsView: View {
                             } label: {
                                 HStack(alignment: .top, spacing: 10) {
                                     Image(systemName: isExcluded ? "checkmark.square.fill" : "square")
-                                        .foregroundStyle(isExcluded ? Color.watchAccent : .secondary)
+                                        .foregroundStyle(isExcluded ? BroColor.accent : .secondary)
                                         .padding(.top, 2)
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
@@ -385,7 +385,7 @@ struct JellyfinSettingsView: View {
                                                     .foregroundStyle(.secondary)
                                                     .padding(.horizontal, 6)
                                                     .padding(.vertical, 1)
-                                                    .background(Color.primary.opacity(0.08), in: Capsule())
+                                                    .background(BroColor.surfaceSubtle, in: Capsule())
                                             }
                                         }
                                         if !lib.locations.isEmpty {
@@ -404,7 +404,7 @@ struct JellyfinSettingsView: View {
                                     Spacer()
                                 }
                                 .padding(10)
-                                .editorialInsetSubCard(highlighted: isExcluded)
+                                .broInsetSubCard(highlighted: isExcluded)
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("admin.settings.jellyfin.library.\(lib.id)")
@@ -443,7 +443,7 @@ struct JellyfinSettingsView: View {
                             .autocorrectionDisabled()
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                             .accessibilityIdentifier("admin.settings.jellyfin.tagInput")
                             .onSubmit {
                                 flushExcludedTagInput()
@@ -452,7 +452,7 @@ struct JellyfinSettingsView: View {
                         Button("Add") {
                             flushExcludedTagInput()
                         }
-                        .buttonStyle(.registryOutline)
+                        .buttonStyle(.broOutline)
                         .disabled(newTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("admin.settings.jellyfin.addTagButton")
                     }
@@ -474,7 +474,7 @@ struct JellyfinSettingsView: View {
     }
 
     private var detectedMountsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Detected Container Mounts",
             trailing: "\(detectedRoots.count)",
             footer: isDynamicRootsMode
@@ -491,7 +491,7 @@ struct JellyfinSettingsView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
             } else {
                 VStack(spacing: 8) {
                     ForEach(detectedRoots) { root in
@@ -501,7 +501,7 @@ struct JellyfinSettingsView: View {
                         let statusLabel = (root.exists && root.writable)
                             ? "WRITABLE"
                             : (root.exists ? "READ-ONLY" : "MISSING")
-                        let statusTint: Color = (root.exists && root.writable) ? .green : .orange
+                        let statusTint: Color = (root.exists && root.writable) ? BroColor.statusPositive : BroColor.statusWarning
 
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
@@ -511,7 +511,7 @@ struct JellyfinSettingsView: View {
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
 
-                                StatusPillBadge(statusLabel, tint: statusTint)
+                                BroStatusPill(statusLabel, tint: statusTint)
                             }
 
                             Spacer(minLength: 8)
@@ -526,13 +526,13 @@ struct JellyfinSettingsView: View {
                                 libraryRoots.append(draft)
                                 errorMessage = nil
                             }
-                            .buttonStyle(.registryOutline)
-                            .controlSize(.small)
+                            .buttonStyle(.broOutline)
+                            .controlSize(.regular)
                             .disabled(alreadyAdded)
                             .accessibilityIdentifier("admin.settings.jellyfin.useMount.\(root.path)")
                         }
                         .padding(10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                     }
                 }
             }
@@ -542,7 +542,7 @@ struct JellyfinSettingsView: View {
     }
 
     private var libraryRootsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Library Root Presets",
             trailing: "\(libraryRoots.count)",
             footer: "Maps container download paths to Jellyfin server paths for targeted library refreshes."
@@ -554,7 +554,7 @@ struct JellyfinSettingsView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                 } else {
                     ForEach($libraryRoots, id: \.localID) { $root in
                         VStack(alignment: .leading, spacing: 10) {
@@ -567,10 +567,10 @@ struct JellyfinSettingsView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 8)
-                                        .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                                         .overlay {
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                            RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                                                .strokeBorder(BroColor.borderStrong, lineWidth: BroBorder.standard)
                                         }
                                         .onChange(of: root.label) { _, newValue in
                                             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -593,7 +593,7 @@ struct JellyfinSettingsView: View {
                                 } label: {
                                     Image(systemName: "trash")
                                         .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.red)
+                                        .foregroundStyle(BroColor.statusNegative)
                                         .frame(minWidth: 44, minHeight: 44)
                                         .contentShape(Rectangle())
                                 }
@@ -625,10 +625,10 @@ struct JellyfinSettingsView: View {
                                 .autocorrectionDisabled()
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
-                                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                                        .strokeBorder(BroColor.borderStrong, lineWidth: BroBorder.standard)
                                 }
                             }
 
@@ -644,10 +644,10 @@ struct JellyfinSettingsView: View {
                                         .autocorrectionDisabled()
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 8)
-                                        .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                                         .overlay {
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                            RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                                                .strokeBorder(BroColor.borderStrong, lineWidth: BroBorder.standard)
                                         }
                                         .onChange(of: root.containerPath) { _, newPath in
                                             let labelTrimmed = root.label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -671,8 +671,8 @@ struct JellyfinSettingsView: View {
                                         Label("Browse", systemImage: "folder")
                                             .font(.caption.weight(.semibold))
                                     }
-                                    .buttonStyle(.registryOutline)
-                                    .controlSize(.small)
+                                    .buttonStyle(.broOutline)
+                                    .controlSize(.regular)
                                     .fixedSize(horizontal: true, vertical: false)
                                     .disabled(!canBrowseFolders)
                                     .accessibilityIdentifier(
@@ -692,15 +692,15 @@ struct JellyfinSettingsView: View {
                                     .autocorrectionDisabled()
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 8)
-                                    .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                                        RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                                            .strokeBorder(BroColor.borderStrong, lineWidth: BroBorder.standard)
                                     }
                             }
                         }
                         .padding(10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                     }
                 }
 
@@ -712,7 +712,7 @@ struct JellyfinSettingsView: View {
                         Label("Browse Folder", systemImage: "folder.badge.plus")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registryOutline)
+                    .buttonStyle(.broOutline)
                     .disabled(!canBrowseFolders)
                     .accessibilityIdentifier("admin.settings.jellyfin.browseFolderButton")
 
@@ -730,7 +730,7 @@ struct JellyfinSettingsView: View {
                         Label("Add Library Root", systemImage: "plus.circle.fill")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registryOutline)
+                    .buttonStyle(.broOutline)
                     .accessibilityIdentifier("admin.settings.jellyfin.addRootButton")
                 }
             }
@@ -747,10 +747,10 @@ struct JellyfinSettingsView: View {
             }
             .buttonStyle(.plain)
         }
-        .foregroundStyle(Color.watchAccent)
+        .foregroundStyle(BroColor.accent)
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(Color.watchAccent.opacity(0.14), in: Capsule())
+        .background(BroColor.accent.opacity(0.14), in: Capsule())
     }
 
     private func hydrateIfNeeded() {

@@ -148,19 +148,19 @@ struct ExternalEpisodeMapperView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+        VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
             summaryAndControlsCard
 
             if let mapError {
-                InlineStatusBanner(message: mapError, style: .error)
+                BroInlineStatusBanner(message: mapError, style: .error)
                     .accessibilityIdentifier("externalMapper.mapErrorBanner")
             }
 
             if isMapping {
-                EditorialCardContainer(title: "Mapping Files") {
+                BroCardContainer(title: "Mapping Files") {
                     HStack(spacing: 10) {
                         ProgressView()
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                         Text("Analyzing filenames, episodes, subtitle languages, and Jellyfin availability…")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -177,14 +177,14 @@ struct ExternalEpisodeMapperView: View {
             if !submissionPlan.errors.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(submissionPlan.errors, id: \.self) { err in
-                        InlineStatusBanner(message: err, style: .warning)
+                        BroInlineStatusBanner(message: err, style: .warning)
                     }
                 }
                 .accessibilityIdentifier("externalMapper.validationBanner")
             }
 
             if let submitError {
-                InlineStatusBanner(message: submitError, style: .error)
+                BroInlineStatusBanner(message: submitError, style: .error)
                     .accessibilityIdentifier("externalMapper.submitErrorBanner")
             }
 
@@ -236,7 +236,7 @@ struct ExternalEpisodeMapperView: View {
 
     private var summaryAndControlsCard: some View {
         let counts = submissionPlan.counts
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: "Episode Mapper",
             trailing: "\(rows.count) file\(rows.count == 1 ? "" : "s")"
         ) {
@@ -248,8 +248,8 @@ struct ExternalEpisodeMapperView: View {
                     } label: {
                         Label("Change Files", systemImage: "chevron.left")
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .disabled(isSubmitting)
                     .accessibilityIdentifier("externalMapper.backButton")
 
@@ -262,26 +262,26 @@ struct ExternalEpisodeMapperView: View {
                         } label: {
                             Label("Re-map", systemImage: "arrow.clockwise")
                         }
-                        .buttonStyle(.registryOutline)
-                        .controlSize(.small)
+                        .buttonStyle(.broOutline)
+                        .controlSize(.regular)
                         .disabled(isMapping || isSubmitting)
                         .accessibilityIdentifier("externalMapper.remapButton")
                     }
                 }
 
                 FlowChipsLayout(spacing: 6) {
-                    StatusPillBadge("\(counts.keptVideos) VIDEO", tint: Color.watchAccent)
+                    BroStatusPill("\(counts.keptVideos) VIDEO", tint: BroColor.accent)
                     if counts.pairedSubtitles > 0 {
-                        StatusPillBadge("\(counts.pairedSubtitles) PAIRED SUB", tint: .teal)
+                        BroStatusPill("\(counts.pairedSubtitles) PAIRED SUB", tint: BroColor.accent)
                     }
                     if counts.standaloneSubtitles > 0 {
-                        StatusPillBadge("\(counts.standaloneSubtitles) STANDALONE SUB", tint: .green)
+                        BroStatusPill("\(counts.standaloneSubtitles) STANDALONE SUB", tint: BroColor.statusPositive)
                     }
                     if counts.keptUncategorized > 0 {
-                        StatusPillBadge("\(counts.keptUncategorized) EXTRA", tint: .indigo)
+                        BroStatusPill("\(counts.keptUncategorized) EXTRA", tint: BroPreset.indigo.palette.accent)
                     }
                     if counts.removed > 0 {
-                        StatusPillBadge("\(counts.removed) REMOVED", tint: .secondary)
+                        BroStatusPill("\(counts.removed) REMOVED", tint: .secondary)
                     }
                 }
 
@@ -294,7 +294,7 @@ struct ExternalEpisodeMapperView: View {
                                 Spacer()
                                 Text("Season \(String(format: "%02d", seasonHint))")
                                     .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(Color.watchAccent)
+                                    .foregroundStyle(BroColor.accent)
                             }
                         }
                         .padding(.horizontal, 12)
@@ -310,21 +310,21 @@ struct ExternalEpisodeMapperView: View {
                                 Spacer()
                                 Text(episodeOffset == 0 ? "0" : "\(episodeOffset > 0 ? "+" : "")\(episodeOffset)")
                                     .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(episodeOffset == 0 ? .secondary : Color.watchAccent)
+                                    .foregroundStyle(episodeOffset == 0 ? .secondary : BroColor.accent)
                             }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .accessibilityIdentifier("externalMapper.episodeOffsetStepper")
                     }
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                 }
             }
         }
     }
 
     private var mappedRowsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Mapped Files",
             trailing: "\(submissionPlan.counts.actionableTotal) kept"
         ) {
@@ -349,7 +349,7 @@ struct ExternalEpisodeMapperView: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: roleIcon)
                     .font(.subheadline)
-                    .foregroundStyle(row.role == .video ? Color.watchAccent : (row.role == .subtitle ? .teal : .secondary))
+                    .foregroundStyle(row.role == .video ? BroColor.accent : (row.role == .subtitle ? BroColor.accent : .secondary))
                     .padding(.top, 2)
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -360,22 +360,22 @@ struct ExternalEpisodeMapperView: View {
 
                     FlowChipsLayout(spacing: 5) {
                         if let size = row.sizeBytes, size > 0 {
-                            StatusPillBadge(WatchFormatting.byteSize(size), tint: .secondary)
+                            BroStatusPill(WatchFormatting.byteSize(size), tint: .secondary)
                         }
                         if row.inLibrary {
-                            StatusPillBadge("IN LIBRARY", tint: .green)
+                            BroStatusPill("IN LIBRARY", tint: BroColor.statusPositive)
                         }
                         if row.alreadyDownloaded {
-                            StatusPillBadge("ALREADY DOWNLOADED", tint: .orange)
+                            BroStatusPill("ALREADY DOWNLOADED", tint: BroColor.statusWarning)
                         }
                         if row.role == .subtitle && !isRemoved, let pairing {
-                            StatusPillBadge(
+                            BroStatusPill(
                                 pairing == .paired ? "PAIRED WITH VIDEO" : "STANDALONE INSTALL",
-                                tint: pairing == .paired ? .teal : .green
+                                tint: pairing == .paired ? BroColor.accent : BroColor.statusPositive
                             )
                         }
                         if row.role != .uncategorized && row.confidence != .none {
-                            StatusPillBadge(row.confidence.rawValue.uppercased(), tint: .secondary)
+                            BroStatusPill(row.confidence.rawValue.uppercased(), tint: .secondary)
                         }
                     }
                 }
@@ -417,7 +417,7 @@ struct ExternalEpisodeMapperView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .frame(minHeight: 36)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                 }
                 .accessibilityIdentifier("externalMapper.role.\(row.id)")
 
@@ -435,10 +435,10 @@ struct ExternalEpisodeMapperView: View {
                                 .padding(.vertical, 7)
                                 .frame(minHeight: 36)
                                 .background(
-                                    row.action == .download ? Color.watchAccent : Color.watchCard,
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    row.action == .download ? BroColor.accent : BroColor.card,
+                                    in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
                                 )
-                                .foregroundStyle(row.action == .download ? .white : .secondary)
+                                .foregroundStyle(row.action == .download ? BroColor.onAccent : .secondary)
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("externalMapper.uncategorizedDownload.\(row.id)")
@@ -453,10 +453,10 @@ struct ExternalEpisodeMapperView: View {
                                 .padding(.vertical, 7)
                                 .frame(minHeight: 36)
                                 .background(
-                                    row.action == .remove ? Color.red.opacity(0.18) : Color.watchCard,
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    row.action == .remove ? BroColor.statusNegative.opacity(0.18) : BroColor.card,
+                                    in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
                                 )
-                                .foregroundStyle(row.action == .remove ? .red : .secondary)
+                                .foregroundStyle(row.action == .remove ? BroColor.statusNegative : .secondary)
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("externalMapper.uncategorizedRemove.\(row.id)")
@@ -471,8 +471,8 @@ struct ExternalEpisodeMapperView: View {
                             systemImage: isRemoved ? "plus.circle" : "minus.circle"
                         )
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .accessibilityIdentifier("externalMapper.toggleAction.\(row.id)")
                 }
             }
@@ -485,7 +485,7 @@ struct ExternalEpisodeMapperView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "film.stack")
                             .font(.caption)
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                         Text("Mapped to movie: \(context.title)")
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -513,7 +513,7 @@ struct ExternalEpisodeMapperView: View {
             }
         }
         .padding(11)
-        .editorialInsetSubCard(highlighted: !isRemoved)
+        .broInsetSubCard(highlighted: !isRemoved)
         .opacity(isRemoved ? 0.62 : 1.0)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("externalMapper.row.\(row.id)")
@@ -550,7 +550,7 @@ struct ExternalEpisodeMapperView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "tv")
                             .font(.caption)
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                         Text(
                             row.season != nil && row.episode != nil
                                 ? WatchFormatting.episodeCode(season: row.season!, episode: row.episode!)
@@ -566,10 +566,10 @@ struct ExternalEpisodeMapperView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .frame(minHeight: 38)
-                    .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                            .strokeBorder(BroColor.border, lineWidth: BroBorder.standard)
                     }
                 }
                 .accessibilityIdentifier("externalMapper.episodePicker.\(row.id)")
@@ -597,13 +597,13 @@ struct ExternalEpisodeMapperView: View {
 
                 Text("S\(String(format: "%02d", currentSeason))")
                     .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(Color.watchAccent)
+                    .foregroundStyle(BroColor.accent)
 
                 Spacer(minLength: 4)
 
                 Text(row.episode != nil ? "E\(String(format: "%02d", currentEpisode))" : "E??")
                     .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(row.episode != nil ? Color.watchAccent : .orange)
+                    .foregroundStyle(row.episode != nil ? BroColor.accent : BroColor.statusWarning)
 
                 Stepper(
                     value: Binding(
@@ -664,14 +664,14 @@ struct ExternalEpisodeMapperView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                    .foregroundStyle(Color.watchAccent)
+                    .foregroundStyle(BroColor.accent)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .frame(minHeight: 34)
-                    .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                            .strokeBorder(BroColor.border, lineWidth: BroBorder.standard)
                     }
                 }
                 .accessibilityIdentifier("externalMapper.subtitleLang.\(row.id)")
@@ -697,7 +697,7 @@ struct ExternalEpisodeMapperView: View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(BroColor.statusWarning)
             Spacer()
             Menu {
                 ForEach(choices, id: \.self) { choice in
@@ -717,17 +717,17 @@ struct ExternalEpisodeMapperView: View {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption2)
                 }
-                .foregroundStyle(.orange)
+                .foregroundStyle(BroColor.statusWarning)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .frame(minHeight: 34)
-                .background(Color.watchCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(BroColor.card, in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous))
             }
         }
     }
 
     private var destinationCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Destination & Naming",
             trailing: collisionPolicy.shortLabel
         ) {
@@ -736,7 +736,7 @@ struct ExternalEpisodeMapperView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(rootPresets) { preset in
-                                EditorialFilterChip(
+                                BroFilterChip(
                                     title: preset.label,
                                     isSelected: destinationDir == preset.containerPath
                                 ) {
@@ -754,12 +754,12 @@ struct ExternalEpisodeMapperView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(destinationDir.isEmpty ? "No folder selected" : destinationDir)
                             .font(.caption.weight(.semibold).monospaced())
-                            .foregroundStyle(destinationDir.isEmpty ? .orange : .primary)
+                            .foregroundStyle(destinationDir.isEmpty ? BroColor.statusWarning : .primary)
                             .lineLimit(2)
                         if let remembered = rememberedDestinationDir, remembered == destinationDir {
                             Text("Restored from last download")
                                 .font(.caption2)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(BroColor.statusPositive)
                         }
                     }
 
@@ -771,17 +771,17 @@ struct ExternalEpisodeMapperView: View {
                     } label: {
                         Label("Browse", systemImage: "folder.fill")
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .accessibilityIdentifier("externalMapper.browseFolderButton")
                 }
                 .padding(10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
 
                 VStack(spacing: 0) {
                     Toggle("Jellyfin Naming", isOn: $useJellyfinNaming)
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
 
@@ -789,12 +789,12 @@ struct ExternalEpisodeMapperView: View {
                         Divider().padding(.horizontal, 12)
                         Toggle("Smart Naming (Match existing)", isOn: $smartNaming)
                             .font(.subheadline.weight(.medium))
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
                     }
                 }
-                .editorialInsetSubCard()
+                .broInsetSubCard()
 
                 if isLoadingPreview {
                     HStack(spacing: 6) {
@@ -815,18 +815,18 @@ struct ExternalEpisodeMapperView: View {
                             HStack(spacing: 8) {
                                 Text("File exists under No-Clobber.")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(BroColor.statusNegative)
                                 Spacer()
                                 Button("Keep Both") {
                                     collisionPolicy = .suffix
                                 }
-                                .buttonStyle(.registryOutline)
-                                .controlSize(.mini)
+                                .buttonStyle(.broOutline)
+                                .controlSize(.regular)
                                 Button("Overwrite", role: .destructive) {
                                     collisionPolicy = .overwrite
                                 }
-                                .buttonStyle(.registryDestructive)
-                                .controlSize(.mini)
+                                .buttonStyle(.broDestructive)
+                                .controlSize(.regular)
                             }
                         }
                     }
@@ -836,7 +836,7 @@ struct ExternalEpisodeMapperView: View {
     }
 
     private var submitCard: some View {
-        EditorialCardContainer(title: "Submit Fulfillment") {
+        BroCardContainer(title: "Submit Fulfillment") {
             Button {
                 AppHaptics.selection()
                 onSubmit(submissionPlan)
@@ -852,7 +852,7 @@ struct ExternalEpisodeMapperView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.registry)
+            .buttonStyle(.bro)
             .controlSize(.large)
             .disabled(!canSubmitPlan)
             .accessibilityIdentifier("externalMapper.submitButton")

@@ -33,23 +33,23 @@ struct DownloaderSettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 if let errorMessage {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: errorMessage,
                         style: .error,
                         onDismiss: { self.errorMessage = nil }
                     )
                 }
                 if let successMessage {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: successMessage,
                         style: .success,
                         onDismiss: { self.successMessage = nil }
                     )
                 }
 
-                EditorialCardContainer(
+                BroCardContainer(
                     title: "Global Concurrency & Connections",
                     footer: "Hard global ceiling across all fulfillment providers (1–16). Per-provider caps can narrow this further."
                 ) {
@@ -74,7 +74,7 @@ struct DownloaderSettingsView: View {
                     }
                 }
 
-                EditorialCardContainer(
+                BroCardContainer(
                     title: "Global Speed Limits",
                     footer: "Global ceiling applied to aria2 across all providers. Enter 0 for unlimited speed."
                 ) {
@@ -94,7 +94,7 @@ struct DownloaderSettingsView: View {
                         )
 
                         if perFileExceedsTotal {
-                            InlineStatusBanner(
+                            BroInlineStatusBanner(
                                 message: "Per-file speed limit exceeds the global speed limit — active downloads will still be capped at the global speed limit.",
                                 style: .warning
                             )
@@ -103,22 +103,22 @@ struct DownloaderSettingsView: View {
                     }
                 }
 
-                EditorialCardContainer(
+                BroCardContainer(
                     title: "Media Naming",
                     footer: "Defaults new downloads to Jellyfin-friendly Title (Year) / Season XX naming."
                 ) {
                     Toggle("Jellyfin Naming Default", isOn: $jellyfinNamingEnabled)
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .padding(12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.downloader.namingToggle")
                 }
 
                 perProviderOverridesCard
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             .id("downloader.top")
         }
         .scrollDismissesKeyboard(.interactively)
@@ -133,12 +133,12 @@ struct DownloaderSettingsView: View {
             }
         }
         }
-        .keyboardDoneToolbar()
-        .background(Color.watchPaper.ignoresSafeArea())
+        .broKeyboardDoneToolbar()
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Downloader")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            EditorialStickyFooterBar {
+            BroStickyFooterBar {
                 Button {
                     Task { await save() }
                 } label: {
@@ -153,7 +153,7 @@ struct DownloaderSettingsView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(isSaving)
                 .accessibilityIdentifier("admin.settings.downloader.saveButton")
@@ -172,19 +172,19 @@ struct DownloaderSettingsView: View {
     private var perProviderOverridesCard: some View {
         let overridden = store.providers.filter { $0.downloadLimits.hasCustomOverrides }
 
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: "Per-Provider Overrides",
             trailing: overridden.isEmpty ? "None" : "\(overridden.count) Active",
             footer: "Edit individual provider limits inside Fulfillment Providers. Global totals above always act as the hard ceiling."
         ) {
-            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+            VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                 if store.isLegacyFallbackMode {
                     Text("Per-provider download limit overrides require bro-watch v0.5.0 or newer.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                 } else if overridden.isEmpty {
                     NavigationLink {
                         ProvidersSettingsView(server: server, store: store)
@@ -192,7 +192,7 @@ struct DownloaderSettingsView: View {
                         HStack(spacing: 10) {
                             Image(systemName: "square.stack.3d.up.fill")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("All providers inherit global limits")
                                     .font(.subheadline.weight(.medium))
@@ -207,7 +207,7 @@ struct DownloaderSettingsView: View {
                                 .foregroundStyle(.tertiary)
                         }
                         .padding(12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("admin.settings.downloader.manageProvidersLink")
@@ -224,10 +224,10 @@ struct DownloaderSettingsView: View {
                                 Image(systemName: provider.sfSymbolName)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(provider.accentColor)
-                                    .frame(width: 30, height: 30)
+                                    .frame(width: 34, height: 34)
                                     .background(
                                         provider.accentColor.opacity(0.14),
-                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        in: Circle()
                                     )
 
                                 VStack(alignment: .leading, spacing: 2) {
@@ -236,7 +236,7 @@ struct DownloaderSettingsView: View {
                                             .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(.primary)
                                         if !provider.enabled {
-                                            StatusPillBadge("Disabled", tint: .secondary)
+                                            BroStatusPill("Disabled", tint: .secondary)
                                         }
                                     }
                                     Text(provider.downloadLimits.summaryText)
@@ -252,7 +252,7 @@ struct DownloaderSettingsView: View {
                                     .foregroundStyle(.tertiary)
                             }
                             .padding(12)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("admin.settings.downloader.override.\(provider.id)")
@@ -290,7 +290,7 @@ struct DownloaderSettingsView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .editorialInsetSubCard()
+            .broInsetSubCard()
             .accessibilityLabel(title)
             .accessibilityIdentifier(identifier)
         }
@@ -312,7 +312,7 @@ struct DownloaderSettingsView: View {
                     .keyboardType(.numberPad)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier(identifier)
 
                 Picker("Unit", selection: unit) {

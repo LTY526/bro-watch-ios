@@ -48,13 +48,13 @@ struct RequestsView: View {
             } else {
                 VStack(spacing: 12) {
                     ProgressView()
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                     Text("Loading requests…")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.watchPaper.ignoresSafeArea())
+                .background(BroColor.paper.ignoresSafeArea())
             }
         }
         .navigationTitle(user.role == .admin ? "All Requests" : "My Requests")
@@ -116,7 +116,7 @@ struct RequestsView: View {
 
     private func requestsScrollContent(store: RequestsStore) -> some View {
         ScrollView {
-            LazyVStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+            LazyVStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 headerStatusRow
 
                 controlsBar(store: store)
@@ -132,7 +132,7 @@ struct RequestsView: View {
                 }
 
                 if let feedback = store.feedbackBanner {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: feedback,
                         style: .success,
                         actionTitle: store.undoAction != nil ? "Undo" : nil,
@@ -157,7 +157,7 @@ struct RequestsView: View {
                 }
 
                 if let warning = store.warningBanner {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: warning,
                         style: .warning,
                         onDismiss: {
@@ -178,7 +178,7 @@ struct RequestsView: View {
                 if store.isLoading && store.requests.isEmpty {
                     VStack(spacing: 12) {
                         ProgressView()
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                         Text("Loading requests…")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -258,7 +258,7 @@ struct RequestsView: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
+                        .buttonStyle(.broOutline)
                         .disabled(store.isLoadingMore)
                         .accessibilityIdentifier("requests.loadMoreButton")
                     }
@@ -268,11 +268,11 @@ struct RequestsView: View {
                     hiddenToggleButton(store: store)
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
             .padding(.top, 8)
-            .padding(.bottom, EditorialLayoutMetrics.tabBarScrollClearance)
+            .padding(.bottom, BroLayoutMetrics.tabBarScrollClearance)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .refreshable {
             await store.refreshPageOne(replace: true, silent: false)
         }
@@ -290,9 +290,9 @@ struct RequestsView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background(Color.watchCard, in: Capsule())
+            .background(BroColor.card, in: Capsule())
             .overlay {
-                Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+                Capsule().strokeBorder(BroColor.border, lineWidth: BroBorder.standard)
             }
             .accessibilityIdentifier("requests.liveStatusPill")
 
@@ -353,9 +353,9 @@ struct RequestsView: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.watchCard, in: Capsule())
+                .background(BroColor.card, in: Capsule())
                 .overlay {
-                    Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    Capsule().strokeBorder(BroColor.border, lineWidth: BroBorder.standard)
                 }
             }
             .accessibilityIdentifier("requests.sortMenu")
@@ -373,9 +373,9 @@ struct RequestsView: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Color.watchCard, in: Capsule())
+                .background(BroColor.card, in: Capsule())
                 .overlay {
-                    Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    Capsule().strokeBorder(BroColor.border, lineWidth: BroBorder.standard)
                 }
             }
             .buttonStyle(.plain)
@@ -391,17 +391,17 @@ struct RequestsView: View {
                 } label: {
                     Text(store.isSelecting ? "Done" : "Select")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(store.isSelecting ? Color.watchAccent : .primary)
+                        .foregroundStyle(store.isSelecting ? BroColor.accent : .primary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(
-                            store.isSelecting ? Color.watchAccent.opacity(0.12) : Color.watchCard,
+                            store.isSelecting ? BroColor.accent.opacity(0.12) : BroColor.card,
                             in: Capsule()
                         )
                         .overlay {
                             Capsule().strokeBorder(
-                                store.isSelecting ? Color.watchAccent.opacity(0.4) : Color.primary.opacity(0.08),
-                                lineWidth: 1
+                                store.isSelecting ? BroColor.accent.opacity(0.4) : BroColor.border,
+                                lineWidth: BroBorder.standard
                             )
                         }
                 }
@@ -429,8 +429,8 @@ struct RequestsView: View {
                 Text(allSelected ? "Deselect All" : "Select All")
                     .font(.caption.weight(.semibold))
             }
-            .buttonStyle(.registryOutline)
-            .controlSize(.small)
+            .buttonStyle(.broOutline)
+            .controlSize(.regular)
             .disabled(!hasSelectable || store.isMutating)
             .accessibilityIdentifier("requests.bulk.selectAllButton")
 
@@ -459,8 +459,8 @@ struct RequestsView: View {
                     }
                     .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.registry)
-                .controlSize(.small)
+                .buttonStyle(.bro)
+                .controlSize(.regular)
                 .disabled(selectedCount == 0 || store.isMutating)
                 .accessibilityIdentifier("requests.bulk.restoreButton")
             } else {
@@ -481,15 +481,15 @@ struct RequestsView: View {
                     }
                     .font(.caption.weight(.semibold))
                 }
-                .buttonStyle(.registry)
-                .controlSize(.small)
+                .buttonStyle(.bro)
+                .controlSize(.regular)
                 .disabled(selectedCount == 0 || store.isMutating)
                 .accessibilityIdentifier("requests.bulk.hideButton")
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("requests.bulkToolbar")
     }
@@ -498,7 +498,7 @@ struct RequestsView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(RequestFilterTab.allCases) { tab in
-                    EditorialFilterChip(
+                    BroFilterChip(
                         title: tab.title,
                         count: tab.count(in: store.statusCounts),
                         isSelected: store.activeFilter == tab
@@ -514,7 +514,7 @@ struct RequestsView: View {
     }
 
     private func missingRequestBanner(missingID: Int, store: RequestsStore) -> some View {
-        InlineStatusBanner(
+        BroInlineStatusBanner(
             message: "Request #\(missingID) is no longer available.",
             style: .warning,
             actionTitle: "Dismiss",
@@ -528,7 +528,7 @@ struct RequestsView: View {
     }
 
     private func errorBanner(_ message: String, store: RequestsStore) -> some View {
-        InlineStatusBanner(
+        BroInlineStatusBanner(
             message: message,
             style: .error,
             actionTitle: "Retry"
@@ -539,7 +539,7 @@ struct RequestsView: View {
     }
 
     private func hiddenModeBanner(store: RequestsStore) -> some View {
-        InlineStatusBanner(
+        BroInlineStatusBanner(
             title: "Hidden Requests",
             message: "Showing finished requests you hid from your active list.",
             style: .info,
@@ -565,35 +565,41 @@ struct RequestsView: View {
                     .frame(maxWidth: .infinity)
             }
         }
-        .buttonStyle(.registryOutline)
+        .buttonStyle(.broOutline)
         .controlSize(.large)
         .disabled(store.isLoading)
         .accessibilityIdentifier("requests.toggleHiddenButton")
     }
 
+    @ViewBuilder
     private func emptyStateCard(store: RequestsStore) -> some View {
         if store.visibility == .hidden {
-            return EditorialEmptyStateCard(
+            ContentUnavailableView(
+                "No Hidden Requests",
                 systemImage: "eye.slash",
-                title: "No Hidden Requests",
-                subtitle: "Finished requests you hide will appear here and can be restored anytime."
+                description: Text("Finished requests you hide will appear here and can be restored anytime.")
             )
+            .padding(.vertical, BroSpacing.xxl)
+            .accessibilityIdentifier("requests.emptyState")
+        } else {
+            ContentUnavailableView(
+                "No requests in \(store.activeFilter.title)",
+                systemImage: "tray.fill",
+                description: Text(
+                    user.role == .admin
+                        ? "User media requests will appear here automatically via live updates."
+                        : "Media requests you submit will appear here with live episode progress."
+                )
+            )
+            .padding(.vertical, BroSpacing.xxl)
             .accessibilityIdentifier("requests.emptyState")
         }
-        return EditorialEmptyStateCard(
-            systemImage: "tray.fill",
-            title: "No requests in \(store.activeFilter.title)",
-            subtitle: user.role == .admin
-                ? "User media requests will appear here automatically via live updates."
-                : "Media requests you submit will appear here with live episode progress."
-        )
-        .accessibilityIdentifier("requests.emptyState")
     }
 
     private var liveIndicatorColor: Color {
         switch liveStore.connectionState {
-        case .connected: .green
-        case .connecting, .reconnecting: .orange
+        case .connected: BroColor.statusPositive
+        case .connecting, .reconnecting: BroColor.statusWarning
         case .paused, .disconnected: .secondary
         }
     }

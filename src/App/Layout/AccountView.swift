@@ -4,7 +4,7 @@ struct AccountView: View {
     @Environment(AuthSessionStore.self) private var session
     @Environment(AppearanceStore.self) private var appearance
     @Environment(LiveSessionStore.self) private var liveStore
-    @Environment(\.registryTheme) private var theme
+    @Environment(\.broTheme) private var theme
 
     let user: AuthUser
     let server: ServerProfile
@@ -34,23 +34,23 @@ struct AccountView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 sessionCard
                 emailTargetsCard
                 appearanceCard
                 actionsCard
                 versionFooter
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.top, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.top, BroLayoutMetrics.sectionSpacing)
             .padding(
                 .bottom,
                 isRootTab
-                    ? EditorialLayoutMetrics.tabBarScrollClearance
-                    : EditorialLayoutMetrics.sectionSpacing
+                    ? BroLayoutMetrics.tabBarScrollClearance
+                    : BroLayoutMetrics.sectionSpacing
             )
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .refreshable {
             await loadTargets()
         }
@@ -110,7 +110,7 @@ struct AccountView: View {
     // MARK: - Sections
 
     private var sessionCard: some View {
-        EditorialHeroBanner(
+        BroHeroBanner(
             systemImage: isAdmin ? "shield.lefthalf.filled" : "person.crop.circle.fill",
             title: user.username,
             subtitle: "\(server.name) · \(server.baseURL)",
@@ -118,10 +118,10 @@ struct AccountView: View {
         ) {
             Text(user.role.displayName)
                 .font(.caption2.weight(.bold))
-                .foregroundStyle(Color.watchHeroSurface)
+                .foregroundStyle(BroColor.heroSurface)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
-                .background(Color.watchHeroHighlight, in: Capsule())
+                .background(BroColor.heroHighlight, in: Capsule())
             liveStatusPill
         }
         .accessibilityIdentifier("shell.sessionHero")
@@ -129,9 +129,9 @@ struct AccountView: View {
 
     private var liveStatusPill: some View {
         let dotColor: Color = switch liveStore.connectionState {
-        case .connected: .green
-        case .connecting, .reconnecting: .orange
-        case .paused: .yellow
+        case .connected: BroColor.statusPositive
+        case .connecting, .reconnecting: BroColor.statusWarning
+        case .paused: BroColor.statusWarning
         case .disconnected: .secondary
         }
         return HStack(spacing: 4) {
@@ -148,15 +148,15 @@ struct AccountView: View {
     }
 
     private var emailTargetsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Email Notifications",
             trailing: "\(targets.count) / \(maxPerChannel)",
-            trailingColor: canAddMoreTargets ? Color.watchAccent : theme.negative,
+            trailingColor: canAddMoreTargets ? BroColor.accent : theme.negative,
             footer: isAdmin
                 ? "Saved email addresses for request updates and optional admin alerts."
                 : "Saved email addresses you can select when submitting media requests."
         ) {
-            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+            VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                 HStack {
                     Text("Saved addresses")
                         .font(.caption.weight(.semibold))
@@ -177,7 +177,7 @@ struct AccountView: View {
                             Text(isLoadingTargets ? "Refreshing…" : "Refresh")
                                 .font(.caption.weight(.semibold))
                         }
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                     }
                     .buttonStyle(.plain)
                     .disabled(isLoadingTargets)
@@ -185,7 +185,7 @@ struct AccountView: View {
                 }
 
                 if isEmailDisabled {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         title: "Email Notifications Disabled",
                         message: "Outbound email notifications are disabled by your server administrator. Existing addresses are read-only and can still be deleted.",
                         style: .warning
@@ -194,7 +194,7 @@ struct AccountView: View {
                 }
 
                 if let targetError {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: targetError,
                         style: .warning,
                         actionTitle: "Retry",
@@ -211,7 +211,7 @@ struct AccountView: View {
                     HStack {
                         Spacer()
                         ProgressView()
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                         Spacer()
                     }
                     .padding(.vertical, 12)
@@ -221,7 +221,7 @@ struct AccountView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("account.targetsEmptyState")
                 } else {
                     ForEach(targets) { target in
@@ -242,7 +242,7 @@ struct AccountView: View {
                     )
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .controlSize(.large)
                 .disabled(isEmailDisabled || !canAddMoreTargets)
                 .accessibilityIdentifier("account.addTargetButton")
@@ -266,7 +266,7 @@ struct AccountView: View {
                     if let label = target.label, !label.isEmpty {
                         Text(label)
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                     }
                 }
 
@@ -294,7 +294,7 @@ struct AccountView: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(BroColor.statusNegative)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -321,7 +321,7 @@ struct AccountView: View {
                 Text("Default for new requests")
                     .font(.caption.weight(.medium))
             }
-            .tint(Color.watchAccent)
+            .tint(BroColor.accent)
             .disabled(isBusy || isEmailDisabled)
             .accessibilityIdentifier("account.target.default.\(target.id)")
 
@@ -341,40 +341,70 @@ struct AccountView: View {
                     Text("Receive admin alerts")
                         .font(.caption.weight(.medium))
                 }
-                .tint(Color.watchAccent)
+                .tint(BroColor.accent)
                 .disabled(isBusy || isEmailDisabled)
                 .accessibilityIdentifier("account.target.adminAlerts.\(target.id)")
             }
         }
         .padding(12)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("account.target.\(target.id)")
     }
 
     private var appearanceCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Appearance",
-            trailing: appearance.mode.displayName,
-            footer: "Switches between System, Light, and Dark palettes."
+            trailing: "\(appearance.preset.displayName) · \(appearance.mode.displayName)",
+            footer: "Customize System, Light, or Dark mode and choose from 6 color themes."
         ) {
-            HStack(spacing: 10) {
-                ForEach(AppearanceMode.allCases) { mode in
-                    AppearanceModeTile(
-                        mode: mode,
-                        isSelected: appearance.mode == mode
-                    ) {
-                        guard appearance.mode != mode else { return }
-                        AppHaptics.selection()
-                        appearance.mode = mode
+            NavigationLink {
+                AppearanceView()
+            } label: {
+                HStack(spacing: BroSpacing.md) {
+                    BroIconBadge(
+                        systemName: "paintpalette.fill",
+                        active: false,
+                        size: 36,
+                        iconFont: .subheadline.weight(.semibold),
+                        idleBackground: BroColor.card
+                    )
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Theme & Mode")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("\(appearance.preset.displayName) · \(appearance.mode.displayName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
+
+                    Spacer(minLength: BroSpacing.sm)
+
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(appearance.heroSurfaceColor)
+                            .frame(width: 14, height: 14)
+                        Circle()
+                            .fill(appearance.accentColor)
+                            .frame(width: 14, height: 14)
+                    }
+                    .accessibilityHidden(true)
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
+                .padding(BroSpacing.md)
+                .broInsetSubCard()
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("account.appearanceLink")
         }
     }
 
     private var actionsCard: some View {
-        EditorialCardContainer(title: "Server & Session") {
+        BroCardContainer(title: "Server & Session") {
             VStack(spacing: 10) {
                 Button {
                     AppHaptics.selection()
@@ -383,7 +413,7 @@ struct AccountView: View {
                     Text("Switch Server")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("shell.switchServerButton")
@@ -397,7 +427,7 @@ struct AccountView: View {
                     Text(session.isWorking ? "Signing Out…" : "Sign Out")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryDestructive)
+                .buttonStyle(.broDestructive)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("shell.signOutButton")
@@ -503,50 +533,6 @@ struct AccountView: View {
     }
 }
 
-// MARK: - Appearance Tile
-
-private struct AppearanceModeTile: View {
-    let mode: AppearanceMode
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-
-        Button(action: action) {
-            VStack(spacing: 8) {
-                Image(systemName: mode.systemImage)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
-                    .frame(height: 24)
-                Text(mode.displayName)
-                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .padding(.horizontal, 8)
-            .background(
-                isSelected ? Color.watchAccent.opacity(0.12) : Color.watchPaper,
-                in: shape
-            )
-            .overlay {
-                shape.stroke(
-                    isSelected ? Color.watchAccent : Color.primary.opacity(0.08),
-                    lineWidth: isSelected ? 2 : 1
-                )
-            }
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(mode.displayName)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("shell.appearance.\(mode.rawValue)")
-    }
-}
-
 // MARK: - Add & Edit Target Sheets
 
 private struct AddNotificationTargetSheet: View {
@@ -571,13 +557,13 @@ private struct AddNotificationTargetSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(message: errorMessage, style: .error)
+                        BroInlineStatusBanner(message: errorMessage, style: .error)
                             .accessibilityIdentifier("account.newTarget.error")
                     }
 
-                    EditorialCardContainer(title: "Destination") {
+                    BroCardContainer(title: "Destination") {
                         VStack(alignment: .leading, spacing: 14) {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Email Address")
@@ -589,7 +575,7 @@ private struct AddNotificationTargetSheet: View {
                                     .textContentType(.emailAddress)
                                     .autocorrectionDisabled()
                                     .padding(12)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                     .accessibilityIdentifier("account.newTarget.emailField")
                             }
 
@@ -599,33 +585,33 @@ private struct AddNotificationTargetSheet: View {
                                     .foregroundStyle(.secondary)
                                 TextField("e.g. Personal", text: $label)
                                     .padding(12)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                     .accessibilityIdentifier("account.newTarget.labelField")
                             }
 
                             VStack(spacing: 10) {
                                 Toggle("Default for new requests", isOn: $isDefault)
                                     .font(.subheadline.weight(.medium))
-                                    .tint(Color.watchAccent)
+                                    .tint(BroColor.accent)
 
                                 if isAdmin {
                                     Divider()
                                     Toggle("Receive admin alerts", isOn: $receiveAdminAlerts)
                                         .font(.subheadline.weight(.medium))
-                                        .tint(Color.watchAccent)
+                                        .tint(BroColor.accent)
                                         .accessibilityIdentifier("account.newTarget.adminAlertsToggle")
                                 }
                             }
                             .padding(12)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Add Email")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -637,12 +623,13 @@ private struct AddNotificationTargetSheet: View {
                     Button(isSaving ? "Saving…" : "Save") {
                         Task { await save() }
                     }
+                    .broConfirmToolbarStyle(enabled: canSave)
                     .disabled(!canSave)
                     .accessibilityIdentifier("account.newTarget.saveButton")
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isSaving)
     }
 
@@ -710,12 +697,12 @@ private struct EditNotificationTargetLabelSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(message: errorMessage, style: .error)
+                        BroInlineStatusBanner(message: errorMessage, style: .error)
                     }
 
-                    EditorialCardContainer(title: target.target) {
+                    BroCardContainer(title: target.target) {
                         VStack(alignment: .leading, spacing: 12) {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Label (Optional)")
@@ -723,7 +710,7 @@ private struct EditNotificationTargetLabelSheet: View {
                                     .foregroundStyle(.secondary)
                                 TextField("Label (optional)", text: $label)
                                     .padding(12)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                     .accessibilityIdentifier("account.editTarget.labelField")
                             }
 
@@ -734,7 +721,7 @@ private struct EditNotificationTargetLabelSheet: View {
                                     Text("Clear Label")
                                         .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.registryOutline)
+                                .buttonStyle(.broOutline)
                                 .controlSize(.large)
                                 .disabled(isSaving)
                                 .accessibilityIdentifier("account.editTarget.clearButton")
@@ -742,11 +729,11 @@ private struct EditNotificationTargetLabelSheet: View {
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Edit Label")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -758,11 +745,12 @@ private struct EditNotificationTargetLabelSheet: View {
                     Button(isSaving ? "Saving…" : "Save") {
                         Task { await saveLabel() }
                     }
+                    .broConfirmToolbarStyle(enabled: !isSaving && hasLabelChanged)
                     .disabled(isSaving || !hasLabelChanged)
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isSaving)
     }
 

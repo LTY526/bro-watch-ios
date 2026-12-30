@@ -112,7 +112,7 @@ struct CatalogCustomizeSheet: View {
             List {
                 if let saveError {
                     Section {
-                        InlineStatusBanner(message: saveError, style: .error)
+                        BroInlineStatusBanner(message: saveError, style: .error)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
                     }
@@ -137,7 +137,7 @@ struct CatalogCustomizeSheet: View {
                 } footer: {
                     Text("Toggle shelves on or off, drag to reorder, or remove custom shelves (at least 1 shelf required).")
                 }
-                .listRowBackground(Color.watchCard)
+                .listRowBackground(BroColor.card)
 
                 Section {
                     if isLoadingManifest {
@@ -152,7 +152,7 @@ struct CatalogCustomizeSheet: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(manifestError)
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(BroColor.statusNegative)
                             Button("Retry Loading Catalogs") {
                                 Task { await loadManifest() }
                             }
@@ -204,7 +204,7 @@ struct CatalogCustomizeSheet: View {
                         if let addError {
                             Text(addError)
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(BroColor.statusNegative)
                                 .accessibilityIdentifier("customize.add.error")
                         } else if !canAddMoreShelves {
                             Text("You have reached the maximum of \(CatalogShelfUtils.maxShelves) shelves. Remove a shelf to add another.")
@@ -224,7 +224,7 @@ struct CatalogCustomizeSheet: View {
                             Label("Add Shelf", systemImage: "plus.circle.fill")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registry)
+                        .buttonStyle(.bro)
                         .disabled(!canAddSelectedShelf)
                         .accessibilityIdentifier("customize.add.button")
                     }
@@ -239,7 +239,7 @@ struct CatalogCustomizeSheet: View {
                         }
                     }
                 }
-                .listRowBackground(Color.watchCard)
+                .listRowBackground(BroColor.card)
 
                 Section {
                     Button(role: .destructive) {
@@ -259,12 +259,12 @@ struct CatalogCustomizeSheet: View {
                     .disabled(isSaving || isResetting)
                     .accessibilityIdentifier("customize.resetButton")
                 }
-                .listRowBackground(Color.watchCard)
+                .listRowBackground(BroColor.card)
             }
             .environment(\.editMode, .constant(.active))
             .scrollDismissesKeyboard(.interactively)
             .scrollContentBackground(.hidden)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Customize Discover")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -285,6 +285,7 @@ struct CatalogCustomizeSheet: View {
                             Text("Save")
                         }
                     }
+                    .broConfirmToolbarStyle(enabled: isDirty && !shelves.isEmpty && !isBusy)
                     .disabled(!isDirty || shelves.isEmpty || isBusy)
                     .accessibilityIdentifier("customize.saveButton")
                 }
@@ -320,7 +321,7 @@ struct CatalogCustomizeSheet: View {
                 addError = nil
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .accessibilityIdentifier("customize.sheet")
     }
 
@@ -349,7 +350,7 @@ struct CatalogCustomizeSheet: View {
                 }
             ))
             .labelsHidden()
-            .tint(Color.watchAccent)
+            .tint(BroColor.accent)
             .disabled(isBusy)
             .accessibilityLabel("Enable \(title)")
             .accessibilityIdentifier("customize.toggle.\(shelf.id)")
@@ -361,7 +362,7 @@ struct CatalogCustomizeSheet: View {
                 } label: {
                     Image(systemName: "trash")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(isBusy ? Color.secondary : Color.red)
+                        .foregroundStyle(isBusy ? Color.secondary : BroColor.statusNegative)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }

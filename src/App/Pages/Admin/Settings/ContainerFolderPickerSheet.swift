@@ -41,17 +41,17 @@ struct ContainerFolderPickerSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
                     if !quickJumpPaths.isEmpty {
                         quickJumpCard
                     }
 
                     directoryBrowserCard
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Browse Container Folder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -78,17 +78,17 @@ struct ContainerFolderPickerSheet: View {
                 await initialize()
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
     }
 
     // MARK: - Cards
 
     private var quickJumpCard: some View {
-        EditorialCardContainer(title: browseFilesystemAllowed ? "Quick Jump" : "Media Roots") {
+        BroCardContainer(title: browseFilesystemAllowed ? "Quick Jump" : "Media Roots") {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(quickJumpPaths, id: \.path) { choice in
-                        EditorialFilterChip(
+                        BroFilterChip(
                             title: choice.label,
                             systemImage: choice.path == "/" ? "internaldrive.fill" : "externaldrive.fill",
                             isSelected: browseResult?.path == choice.path
@@ -105,7 +105,7 @@ struct ContainerFolderPickerSheet: View {
     }
 
     private var directoryBrowserCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Folders",
             footer: browseFilesystemAllowed
                 ? "Browsing container directories. System directories and / cannot be selected as a library root."
@@ -131,7 +131,7 @@ struct ContainerFolderPickerSheet: View {
                                         .foregroundStyle(index == current.breadcrumbs.count - 1 ? .primary : .secondary)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 3)
-                                        .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .background(BroColor.paper, in: RoundedRectangle(cornerRadius: BroRadius.compact, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("containerFolderPicker.crumb.\(crumb.path)")
@@ -149,22 +149,22 @@ struct ContainerFolderPickerSheet: View {
 
                 if let errorMessage {
                     VStack(alignment: .leading, spacing: 8) {
-                        InlineStatusBanner(message: errorMessage, style: .error)
+                        BroInlineStatusBanner(message: errorMessage, style: .error)
                         Button(browseFilesystemAllowed ? "Return to /" : "Retry") {
                             let fallback = browseFilesystemAllowed
                                 ? "/"
                                 : (detectedRoots.first(where: { $0.exists })?.path ?? detectedRoots.first?.path)
                             Task { await browse(path: fallback) }
                         }
-                        .buttonStyle(.registryOutline)
-                        .controlSize(.small)
+                        .buttonStyle(.broOutline)
+                        .controlSize(.regular)
                     }
                 }
 
                 if isLoading {
                     HStack(spacing: 8) {
                         ProgressView()
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                         Text("Loading folders…")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -187,7 +187,7 @@ struct ContainerFolderPickerSheet: View {
                                     Spacer()
                                 }
                                 .padding(10)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("containerFolderPicker.parentButton")
@@ -203,7 +203,7 @@ struct ContainerFolderPickerSheet: View {
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                         } else {
                             ForEach(current.visibleDirectories) { dir in
                                 Button {
@@ -212,7 +212,7 @@ struct ContainerFolderPickerSheet: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: "folder.fill")
-                                            .foregroundStyle(Color.watchAccent)
+                                            .foregroundStyle(BroColor.accent)
                                         Text(dir.name)
                                             .font(.subheadline.weight(.medium))
                                             .foregroundStyle(.primary)
@@ -223,7 +223,7 @@ struct ContainerFolderPickerSheet: View {
                                             .foregroundStyle(.tertiary)
                                     }
                                     .padding(10)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("containerFolderPicker.dir.\(dir.name)")
