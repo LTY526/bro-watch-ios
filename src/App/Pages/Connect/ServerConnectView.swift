@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ServerConnectView: View {
     @Environment(AuthSessionStore.self) private var session
-    @Environment(\.registryTheme) private var theme
+    @Environment(\.broTheme) private var theme
 
     @State private var urlInput: String = ""
     @State private var displayNameInput: String = ""
@@ -11,18 +11,18 @@ struct ServerConnectView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     heroBanner
                     connectCard
                     if !session.registry.servers.isEmpty {
                         savedServersCard
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("bro-watch")
             .navigationBarTitleDisplayMode(.large)
             .alert(
@@ -48,7 +48,7 @@ struct ServerConnectView: View {
     }
 
     private var heroBanner: some View {
-        EditorialHeroBanner(
+        BroHeroBanner(
             systemImage: "play.tv.fill",
             title: "Connect to Server",
             subtitle: "Enter your self-hosted bro-watch URL over HTTPS, LAN, or Tailscale."
@@ -57,7 +57,7 @@ struct ServerConnectView: View {
     }
 
     private var connectCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Server Address",
             trailing: "API v1",
             footer: "Root origin only (e.g. https://watch.example.com or http://192.168.1.50:8080)."
@@ -79,7 +79,7 @@ struct ServerConnectView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("connect.urlField")
                 }
 
@@ -96,12 +96,12 @@ struct ServerConnectView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("connect.nameField")
                 }
 
                 if let error = session.inlineError {
-                    InlineStatusBanner(message: error, style: .error)
+                    BroInlineStatusBanner(message: error, style: .error)
                         .accessibilityIdentifier("connect.errorBanner")
                 }
 
@@ -116,7 +116,7 @@ struct ServerConnectView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("connect.submitButton")
@@ -125,12 +125,12 @@ struct ServerConnectView: View {
     }
 
     private var savedServersCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Saved Servers",
             trailing: "\(session.registry.servers.count)",
             footer: "Each server keeps its own URL and Keychain session token."
         ) {
-            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+            VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                 ForEach(session.registry.servers) { server in
                     HStack(spacing: 12) {
                         Button {
@@ -148,10 +148,10 @@ struct ServerConnectView: View {
                                     if session.registry.activeServerID == server.id {
                                         Text("Active")
                                             .font(.caption2.weight(.bold))
-                                            .foregroundStyle(Color.watchAccent)
+                                            .foregroundStyle(BroColor.accent)
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
-                                            .background(Color.watchAccent.opacity(0.14), in: Capsule())
+                                            .background(BroColor.accent.opacity(0.14), in: Capsule())
                                     }
                                 }
                                 Text(server.baseURL)
@@ -187,7 +187,7 @@ struct ServerConnectView: View {
                         .accessibilityIdentifier("connect.removeServer.\(server.baseURL)")
                     }
                     .padding(12)
-                    .editorialInsetSubCard(highlighted: session.registry.activeServerID == server.id)
+                    .broInsetSubCard(highlighted: session.registry.activeServerID == server.id)
                 }
             }
         }

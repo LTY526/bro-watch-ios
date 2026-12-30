@@ -76,9 +76,9 @@ struct AppShell: View {
                             )
                         } else {
                             ProgressView()
-                                .tint(Color.watchAccent)
+                                .tint(BroColor.accent)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(Color.watchPaper.ignoresSafeArea())
+                                .background(BroColor.paper.ignoresSafeArea())
                         }
                     }
                 }
@@ -110,7 +110,7 @@ struct AppShell: View {
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .environment(downloadsStore)
         .accessibilityIdentifier("shell.tabView")
         .task(id: shellSessionKey) {
@@ -208,7 +208,7 @@ struct CreditPillButton: View {
                     .monospacedDigit()
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(isDepleted ? .red : Color.watchAccent)
+            .foregroundStyle(isDepleted ? BroColor.statusNegative : BroColor.accent)
         }
         .accessibilityLabel(summary.unlimited ? "Unlimited request credits" : "Request credits \(CreditUtils.formatBalancePill(summary))")
         .accessibilityIdentifier("toolbar.creditsButton")
@@ -228,16 +228,16 @@ struct NotificationBellButton: View {
             HStack(spacing: 4) {
                 Image(systemName: unreadCount > 0 ? "bell.fill" : "bell")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(unreadCount > 0 ? Color.watchAccent : Color.primary)
+                    .foregroundStyle(unreadCount > 0 ? BroColor.accent : Color.primary)
 
                 if !badgeText.isEmpty {
                     Text(badgeText)
                         .font(.caption2.weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(Color.watchOnAccent)
+                        .foregroundStyle(BroColor.onAccent)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
-                        .background(Color.watchAccent, in: Capsule())
+                        .background(BroColor.accent, in: Capsule())
                         .accessibilityIdentifier("toolbar.notificationsBadge")
                 }
             }

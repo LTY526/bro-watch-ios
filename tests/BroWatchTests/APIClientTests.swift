@@ -712,6 +712,7 @@ final class APIClientTests: XCTestCase {
         ])
     }
 
+    #if DEBUG
     func testDebugMockSupportsDynamicRootsAndFilesystemScopeBrowse() async throws {
         DebugMockURLProtocol.configure(scenario: "admin")
         let client = BroWatchAPIClient(protocolClasses: [DebugMockURLProtocol.self])
@@ -751,6 +752,7 @@ final class APIClientTests: XCTestCase {
         XCTAssertTrue(mediaBrowse.directories.contains { $0.path == "/media/movies" })
         XCTAssertTrue(mediaBrowse.directories.contains { $0.path == "/media/tv" })
     }
+    #endif
 
     func testRequestsSortQueryBulkVisibilityAndDownloadPosterUrlEncoding() async throws {
         let seenRequests = LockedBox<[(method: String, path: String, query: [String: String], body: String)]>([])

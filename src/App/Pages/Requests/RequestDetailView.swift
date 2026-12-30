@@ -44,9 +44,9 @@ struct RequestDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 if let conflictBanner = store.conflictBanner {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: conflictBanner,
                         style: .warning,
                         onDismiss: { store.clearBanners() }
@@ -55,7 +55,7 @@ struct RequestDetailView: View {
                 }
 
                 if let feedbackBanner = store.feedbackBanner {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: feedbackBanner,
                         style: .success,
                         actionTitle: store.undoAction != nil ? "Undo" : nil,
@@ -74,7 +74,7 @@ struct RequestDetailView: View {
                 }
 
                 if let warningBanner = store.warningBanner {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: warningBanner,
                         style: .warning,
                         onDismiss: { store.clearBanners() }
@@ -83,7 +83,7 @@ struct RequestDetailView: View {
                 }
 
                 if let detailError = store.detailError {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: detailError,
                         style: .error,
                         onDismiss: { store.clearBanners() }
@@ -107,7 +107,7 @@ struct RequestDetailView: View {
                 } else if store.isLoadingDetail {
                     VStack(spacing: 12) {
                         ProgressView()
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                         Text("Loading request…")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -115,20 +115,20 @@ struct RequestDetailView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 48)
                 } else {
-                    EditorialCardContainer(title: "Request Unavailable") {
+                    BroCardContainer(title: "Request Unavailable") {
                         Text("Request #\(requestID) could not be loaded.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .refreshable {
             await store.openDetail(id: requestID, initial: request, forceRefresh: true)
         }
@@ -207,7 +207,7 @@ struct RequestDetailView: View {
         let timeline = RequestUtils.buildTimeline(for: req)
         let inlineNotes = RequestUtils.inlineNotes(for: req)
 
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: "Request #\(req.id)",
             trailing: "v\(req.version)"
         ) {
@@ -236,7 +236,7 @@ struct RequestDetailView: View {
                             ) {
                                 Label("View Title Details", systemImage: "film")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color.watchAccent)
+                                    .foregroundStyle(BroColor.accent)
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("requests.detail.viewTitleLink")
@@ -244,12 +244,12 @@ struct RequestDetailView: View {
 
                         FlowChipsLayout(spacing: 6) {
                             if let year = req.year, !year.isEmpty {
-                                StatusPillBadge(year, tint: .secondary)
+                                BroStatusPill(year, tint: .secondary)
                             }
 
-                            StatusPillBadge(
+                            BroStatusPill(
                                 req.mediaType.displayBadge,
-                                tint: req.mediaType == .series ? Color.watchAccent : .secondary
+                                tint: req.mediaType == .series ? BroColor.accent : .secondary
                             )
 
                             RequestStatusPill(
@@ -260,16 +260,16 @@ struct RequestDetailView: View {
                             )
 
                             if req.origin == .direct {
-                                StatusPillBadge(
+                                BroStatusPill(
                                     "DIRECT",
                                     systemImage: "arrow.down.circle.fill",
-                                    tint: .indigo
+                                    tint: BroPreset.indigo.palette.accent
                                 )
                                 .accessibilityIdentifier("requests.detail.directBadge")
                             }
 
                             if req.hidden {
-                                StatusPillBadge(
+                                BroStatusPill(
                                     "HIDDEN",
                                     systemImage: "eye.slash.fill",
                                     tint: .secondary
@@ -300,14 +300,14 @@ struct RequestDetailView: View {
                     let queuingOnly = RequestUtils.isQueuingOnly(req)
                     VStack(alignment: .leading, spacing: 4) {
                         ProgressView(value: min(max(req.progress, 0), 100), total: 100)
-                            .tint(queuingOnly ? .secondary : Color.watchAccent)
+                            .tint(queuingOnly ? .secondary : BroColor.accent)
                         Text(queuingOnly ? "Queuing…" : "Overall download progress: \(Int(req.progress.rounded()))%")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(queuingOnly ? .secondary : Color.watchAccent)
+                            .foregroundStyle(queuingOnly ? .secondary : BroColor.accent)
                             .monospacedDigit()
                     }
                     .padding(10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                 }
 
                 if !timeline.isEmpty {
@@ -328,7 +328,7 @@ struct RequestDetailView: View {
                         }
                     }
                     .padding(10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                 }
 
                 if let note = req.note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -343,37 +343,37 @@ struct RequestDetailView: View {
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                 }
 
                 if let decline = inlineNotes.declineReason {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Decline Reason")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(.red)
+                            .foregroundStyle(BroColor.statusNegative)
                             .textCase(.uppercase)
                         Text(decline)
                             .font(.subheadline)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(BroColor.statusNegative)
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                 }
 
                 if let fulfillNote = inlineNotes.fulfillmentNote {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Fulfillment Note")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(BroColor.statusPositive)
                             .textCase(.uppercase)
                         Text(fulfillNote)
                             .font(.subheadline)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(BroColor.statusPositive)
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                 }
             }
         }
@@ -381,23 +381,23 @@ struct RequestDetailView: View {
     }
 
     private func overlapsCard(_ overlaps: [RequestOverlapInfo]) -> some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Overlapping Requests",
             trailing: "\(overlaps.count)"
         ) {
-            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+            VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                 ForEach(overlaps) { overlap in
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.subheadline)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(BroColor.statusWarning)
                         Text(RequestUtils.formatOverlapSummary(overlap))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                 }
             }
         }
@@ -415,7 +415,7 @@ struct RequestDetailView: View {
         let canRestore = req.hidden
 
         if canDownload || canExternal || canDecline || canReopen || canCancel || canHide || canRestore {
-            EditorialCardContainer(title: isAdmin ? "Admin Actions" : "Actions") {
+            BroCardContainer(title: isAdmin ? "Admin Actions" : "Actions") {
                 VStack(spacing: 10) {
                     if canDownload {
                         Button {
@@ -429,7 +429,7 @@ struct RequestDetailView: View {
                             Label("Fulfill with Download", systemImage: "arrow.down.circle.fill")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registry)
+                        .buttonStyle(.bro)
                         .controlSize(.large)
                         .disabled(store.isMutating)
                         .accessibilityIdentifier("requests.detail.fulfillDownloadButton")
@@ -445,7 +445,7 @@ struct RequestDetailView: View {
                                     Label("Fulfill Externally", systemImage: "checkmark.seal.fill")
                                         .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.registryOutline)
+                                .buttonStyle(.broOutline)
                                 .controlSize(.large)
                                 .disabled(store.isMutating)
                                 .accessibilityIdentifier("requests.detail.fulfillExternalButton")
@@ -459,7 +459,7 @@ struct RequestDetailView: View {
                                     Label("Decline", systemImage: "xmark.circle.fill")
                                         .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.registryOutline)
+                                .buttonStyle(.broOutline)
                                 .controlSize(.large)
                                 .disabled(store.isMutating)
                                 .accessibilityIdentifier("requests.detail.declineButton")
@@ -482,7 +482,7 @@ struct RequestDetailView: View {
                             Label("Reopen Declined Items", systemImage: "arrow.uturn.backward.circle")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
+                        .buttonStyle(.broOutline)
                         .controlSize(.large)
                         .disabled(store.isMutating)
                         .accessibilityIdentifier("requests.detail.reopenButton")
@@ -503,7 +503,7 @@ struct RequestDetailView: View {
                             Label("Restore Request", systemImage: "eye")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
+                        .buttonStyle(.broOutline)
                         .controlSize(.large)
                         .disabled(store.isMutating)
                         .accessibilityIdentifier("requests.detail.restoreButton")
@@ -522,7 +522,7 @@ struct RequestDetailView: View {
                             Label("Hide Request", systemImage: "eye.slash")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
+                        .buttonStyle(.broOutline)
                         .controlSize(.large)
                         .disabled(store.isMutating)
                         .accessibilityIdentifier("requests.detail.hideButton")
@@ -536,7 +536,7 @@ struct RequestDetailView: View {
                             Label("Cancel Request", systemImage: "trash")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryDestructive)
+                        .buttonStyle(.broDestructive)
                         .controlSize(.large)
                         .disabled(store.isMutating)
                         .accessibilityIdentifier("requests.detail.cancelButton")
@@ -549,11 +549,11 @@ struct RequestDetailView: View {
     }
 
     private func itemsTimelineCard(_ req: RequestDTO) -> some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: req.mediaType == .series ? "Episode Timeline" : "Item Timeline",
             trailing: "\(req.items.count) item(s)"
         ) {
-            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+            VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                 ForEach(req.items) { item in
                     itemRow(item, parent: req)
                 }
@@ -591,7 +591,7 @@ struct RequestDetailView: View {
 
             if item.status == .downloading || item.status == .queued {
                 ProgressView(value: min(max(item.progress, 0), 100), total: 100)
-                    .tint(item.status == .queued ? .secondary : Color.watchAccent)
+                    .tint(item.status == .queued ? .secondary : BroColor.accent)
             }
 
             if isAdmin, let method = item.fulfillmentMethod {
@@ -604,13 +604,13 @@ struct RequestDetailView: View {
             if let note = item.fulfillmentNote, !note.isEmpty {
                 Text("Note: \(note)")
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(BroColor.statusPositive)
             }
 
             if let reason = item.declineReason, !reason.isEmpty {
                 Text("Reason: \(reason)")
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(BroColor.statusNegative)
             }
 
             HStack {
@@ -634,15 +634,15 @@ struct RequestDetailView: View {
                     } label: {
                         Label("Reopen", systemImage: "arrow.uturn.backward")
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .disabled(store.isMutating)
                     .accessibilityIdentifier("requests.detail.reopenItem.\(item.id)")
                 }
             }
         }
         .padding(12)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("requests.detail.item.\(item.id)")
     }
@@ -650,8 +650,8 @@ struct RequestDetailView: View {
     private func timelineColor(_ tone: RequestTimelineEventTone) -> Color {
         switch tone {
         case .neutral: .secondary
-        case .success: .green
-        case .destructive: .red
+        case .success: BroColor.statusPositive
+        case .destructive: BroColor.statusNegative
         case .muted: .secondary
         }
     }

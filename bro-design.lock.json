@@ -1,0 +1,19 @@
+{
+  "source": "https://github.com/LTY526/bro-design",
+  "tag": "v0.1.1",
+  "commit": "ce6eb39a9cf5de10fb90a81f7877dea346ae5212",
+  "preset": "ocean",
+  "into": "src/App/Shared/BroDesign",
+  "colorsetPath": "src/App/Resources/Assets.xcassets/AccentColor.colorset/Contents.json",
+  "syncedAt": "2026-12-30T03:19:37.226Z",
+  "files": {
+    "src/App/Resources/Assets.xcassets/AccentColor.colorset/Contents.json": "172995a1aaddf843e57b2b2700cee8f71759d784a4d6a1a20274a604aab15abb",
+    "src/App/Shared/BroDesign/BroAppearance.swift": "c5157cc7738b0769b15859caa2fe13779d14ddbe9b2aa719eddf26d756b5be56",
+    "src/App/Shared/BroDesign/BroButtonStyle.swift": "4ee20c99ea1a3bc0849123ed155847cc680c7f2acd4f4b40b0f23a3e99578191",
+    "src/App/Shared/BroDesign/BroComponents.swift": "fc453aa46b37e2bfc154d8af9150c89367c31629aef9a7c6d1b1ab0768b6801e",
+    "src/App/Shared/BroDesign/BroDesignDefaults.swift": "5ac245b9b43b3ae6408dd384e5572b79e0f3ed562499d1f12534e36010e7187c",
+    "src/App/Shared/BroDesign/BroTheme.swift": "f9337e3312a3eac3b6521eade7b6759b0b02f627013a3a141e6730cbbafbb661",
+    "src/App/Shared/BroDesign/BroTokens.swift": "01a21dd3350364019eaf39a5b31c4f2e323cd46cb76de08bb4236dca87b2e5ea",
+    "src/App/Shared/BroDesign/THIRD_PARTY_NOTICES.md": "a09234c5da6c0bb5125c60307d1d6cb53e438d98891827eba6817807458fc09d"
+  }
+}

@@ -90,7 +90,7 @@ struct FolderBrowserSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
                     if let lastDestination {
                         lastDestinationCard(lastDestination)
                     }
@@ -109,11 +109,11 @@ struct FolderBrowserSheet: View {
 
                     pathPreviewCard
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Destination Folder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -146,14 +146,14 @@ struct FolderBrowserSheet: View {
                 await initialize()
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isCreatingFolder)
     }
 
     // MARK: - Cards
 
     private func lastDestinationCard(_ remembered: LastDestinationInfo) -> some View {
-        EditorialCardContainer(title: "Last Used Destination") {
+        BroCardContainer(title: "Last Used Destination") {
             Button {
                 AppHaptics.selection()
                 useJellyfinNaming = remembered.useJellyfinNaming
@@ -165,7 +165,7 @@ struct FolderBrowserSheet: View {
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "clock.arrow.circlepath")
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(remembered.destinationBaseDir)
                             .font(.caption.weight(.semibold).monospaced())
@@ -178,10 +178,10 @@ struct FolderBrowserSheet: View {
                     Spacer()
                     Text("Use")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                 }
                 .padding(10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("folderBrowser.lastDestinationButton")
@@ -189,11 +189,11 @@ struct FolderBrowserSheet: View {
     }
 
     private var mediaRootsCard: some View {
-        EditorialCardContainer(title: "Media Roots") {
+        BroCardContainer(title: "Media Roots") {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(rootChoices, id: \.path) { choice in
-                        EditorialFilterChip(
+                        BroFilterChip(
                             title: choice.label,
                             systemImage: "externaldrive.fill",
                             isSelected: browseResult?.mountRoot == choice.path
@@ -210,7 +210,7 @@ struct FolderBrowserSheet: View {
     }
 
     private var directoryBrowserCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Folders",
             footer: "Confined to mounted media roots · .incomplete staging directories are hidden."
         ) {
@@ -234,7 +234,7 @@ struct FolderBrowserSheet: View {
                                         .foregroundStyle(index == current.breadcrumbs.count - 1 ? .primary : .secondary)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 3)
-                                        .background(Color.watchPaper, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .background(BroColor.paper, in: RoundedRectangle(cornerRadius: BroRadius.compact, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -243,13 +243,13 @@ struct FolderBrowserSheet: View {
                 }
 
                 if let errorMessage {
-                    InlineStatusBanner(message: errorMessage, style: .error)
+                    BroInlineStatusBanner(message: errorMessage, style: .error)
                 }
 
                 if isLoading {
                     HStack(spacing: 8) {
                         ProgressView()
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                         Text("Loading folders…")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -272,7 +272,7 @@ struct FolderBrowserSheet: View {
                                     Spacer()
                                 }
                                 .padding(10)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("folderBrowser.parentButton")
@@ -284,7 +284,7 @@ struct FolderBrowserSheet: View {
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                         } else {
                             ForEach(current.visibleDirectories) { dir in
                                 Button {
@@ -293,7 +293,7 @@ struct FolderBrowserSheet: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: "folder.fill")
-                                            .foregroundStyle(Color.watchAccent)
+                                            .foregroundStyle(BroColor.accent)
                                         Text(dir.name)
                                             .font(.subheadline.weight(.medium))
                                             .foregroundStyle(.primary)
@@ -304,7 +304,7 @@ struct FolderBrowserSheet: View {
                                             .foregroundStyle(.tertiary)
                                     }
                                     .padding(10)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("folderBrowser.dir.\(dir.name)")
@@ -317,7 +317,7 @@ struct FolderBrowserSheet: View {
     }
 
     private func createSubfolderCard(currentPath: String) -> some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "New Subfolder",
             footer: "Creates a folder inside \(currentPath)"
         ) {
@@ -328,7 +328,7 @@ struct FolderBrowserSheet: View {
                     .autocorrectionDisabled()
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier("folderBrowser.newFolderField")
 
                 Button {
@@ -341,7 +341,7 @@ struct FolderBrowserSheet: View {
                         Label("Create", systemImage: "folder.badge.plus")
                     }
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .disabled(isCreatingFolder || newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("folderBrowser.createFolderButton")
             }
@@ -349,11 +349,11 @@ struct FolderBrowserSheet: View {
     }
 
     private var namingAndCollisionCard: some View {
-        EditorialCardContainer(title: "Naming & Collision Policy") {
+        BroCardContainer(title: "Naming & Collision Policy") {
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Jellyfin Naming", isOn: $useJellyfinNaming)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .accessibilityIdentifier("folderBrowser.jellyfinToggle")
                     .onChange(of: useJellyfinNaming) { _, _ in
                         collisionPolicy = .error
@@ -363,7 +363,7 @@ struct FolderBrowserSheet: View {
                 if mediaType == .series {
                     Toggle("Smart Naming (Match Existing Series Style)", isOn: $smartNaming)
                         .font(.subheadline.weight(.medium))
-                        .tint(Color.watchAccent)
+                        .tint(BroColor.accent)
                         .accessibilityIdentifier("folderBrowser.smartNamingToggle")
                         .onChange(of: smartNaming) { _, _ in
                             collisionPolicy = .error
@@ -392,7 +392,7 @@ struct FolderBrowserSheet: View {
     }
 
     private var pathPreviewCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Destination Path Preview",
             trailing: isLoadingPreview ? "Updating…" : nil
         ) {
@@ -404,24 +404,24 @@ struct FolderBrowserSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("folderBrowser.previewPath")
 
                     if let detected = preview.detectedNaming {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "sparkles")
                                 .font(.caption)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(BroColor.statusPositive)
                             Text("Matched existing naming from \(detected.sampleCount) file\(detected.sampleCount == 1 ? "" : "s") (\(detected.sampleFilename)) · \(detected.summary)")
                                 .font(.caption)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(BroColor.statusPositive)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .accessibilityIdentifier("folderBrowser.detectedNaming")
                     }
 
                     if preview.collision && collisionPolicy == .error {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: "Destination file already exists. Switch Collision Policy to Suffix or Overwrite, or pick another folder.",
                             style: .warning
                         )
@@ -433,7 +433,7 @@ struct FolderBrowserSheet: View {
                         .foregroundStyle(.secondary)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                 }
             }
         }

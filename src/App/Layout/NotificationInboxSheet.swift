@@ -2,6 +2,7 @@ import SwiftUI
 
 struct NotificationInboxSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.broListDensity) private var density
     @Environment(AuthSessionStore.self) private var session
     @Environment(LiveSessionStore.self) private var liveStore
 
@@ -43,9 +44,9 @@ struct NotificationInboxSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: errorMessage,
                             style: .warning,
                             actionTitle: "Retry"
@@ -57,7 +58,7 @@ struct NotificationInboxSheet: View {
                     if isLoading && items.isEmpty {
                         VStack(spacing: 12) {
                             ProgressView()
-                                .tint(Color.watchAccent)
+                                .tint(BroColor.accent)
                             Text("Loading notifications…")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -70,10 +71,10 @@ struct NotificationInboxSheet: View {
                         notificationsListCard
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .safeAreaInset(edge: .bottom) {
                 inboxFooterBar
             }
@@ -108,7 +109,7 @@ struct NotificationInboxSheet: View {
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .accessibilityIdentifier("notifications.sheet")
         .task {
             items = liveStore.notifications
@@ -122,16 +123,16 @@ struct NotificationInboxSheet: View {
 
     private var inboxFooterBar: some View {
         let dotColor: Color = switch liveStore.connectionState {
-        case .connected: .green
-        case .connecting, .reconnecting: .orange
-        case .paused: .yellow
+        case .connected: BroColor.statusPositive
+        case .connecting, .reconnecting: BroColor.statusWarning
+        case .paused: BroColor.statusWarning
         case .disconnected: .secondary
         }
         let statusText = liveStore.connectionState == .connected
             ? "Live updates active"
             : liveStore.connectionState.statusLabel
 
-        return EditorialStickyFooterBar {
+        return BroStickyFooterBar {
             HStack(spacing: 12) {
                 HStack(spacing: 6) {
                     Circle()
@@ -153,7 +154,7 @@ struct NotificationInboxSheet: View {
                     } label: {
                         Text("View Requests")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                             .padding(.horizontal, 10)
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
@@ -166,44 +167,50 @@ struct NotificationInboxSheet: View {
     }
 
     private var emptyStateCard: some View {
-        EditorialEmptyStateCard(
+        ContentUnavailableView(
+            "You're all caught up",
             systemImage: "bell.slash.fill",
-            title: "You're all caught up",
-            subtitle: "Request updates and alerts will appear here in real time."
+            description: Text("Request updates and alerts will appear here in real time.")
         )
+        .padding(.vertical, BroSpacing.xxl)
         .accessibilityIdentifier("notifications.emptyState")
     }
 
     private var notificationsListCard: some View {
-        EditorialCardContainer(
-            title: "Recent Activity",
-            trailing: liveStore.unreadNotificationCount > 0
-                ? "\(liveStore.unreadNotificationCount) unread"
-                : "All read"
-        ) {
-            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
-                ForEach(items) { notification in
+        VStack(spacing: BroSpacing.md) {
+            BroTableSection("Recent Activity") {
+                Text(
+                    liveStore.unreadNotificationCount > 0
+                        ? "\(liveStore.unreadNotificationCount) unread"
+                        : "All read"
+                )
+                .font(BroTypography.chipLabel)
+                .foregroundStyle(BroColor.accent)
+            } content: {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, notification in
                     notificationRow(notification)
-                }
-
-                if currentPage < totalPages {
-                    Button {
-                        Task { await loadPage(currentPage + 1, replace: false) }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if isLoadingMore {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                            Text(isLoadingMore ? "Loading…" : "Load More")
-                        }
-                        .frame(maxWidth: .infinity)
+                    if index < items.count - 1 {
+                        BroTableRowDivider()
                     }
-                    .buttonStyle(.registryOutline)
-                    .disabled(isLoadingMore)
-                    .padding(.top, 4)
-                    .accessibilityIdentifier("notifications.loadMoreButton")
                 }
+            }
+
+            if currentPage < totalPages {
+                Button {
+                    Task { await loadPage(currentPage + 1, replace: false) }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isLoadingMore {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text(isLoadingMore ? "Loading…" : "Load More")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.broOutline)
+                .disabled(isLoadingMore)
+                .accessibilityIdentifier("notifications.loadMoreButton")
             }
         }
     }
@@ -214,25 +221,25 @@ struct NotificationInboxSheet: View {
         let date = Date(timeIntervalSince1970: TimeInterval(notification.createdAt) / 1000.0)
         let fullTimestamp = NotificationUtils.formatFullTimestamp(epochMs: notification.createdAt)
 
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: BroSpacing.sm) {
             Button {
                 handleTap(notification)
             } label: {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: density.iconToTextGap) {
                     Image(systemName: notification.category.systemImage)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(iconColor(for: notification.category))
-                        .frame(width: 34, height: 34)
+                        .frame(width: density.iconSize, height: density.iconSize)
                         .background(
                             iconColor(for: notification.category).opacity(0.14),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            in: Circle()
                         )
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             if isUnread {
                                 Circle()
-                                    .fill(Color.watchAccent)
+                                    .fill(BroColor.accent)
                                     .frame(width: 7, height: 7)
                                     .accessibilityLabel("Unread")
                             }
@@ -272,7 +279,7 @@ struct NotificationInboxSheet: View {
                     } label: {
                         Text(isBusy ? "Marking…" : "Mark Read")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                             .padding(.horizontal, 10)
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
@@ -283,16 +290,16 @@ struct NotificationInboxSheet: View {
                 }
             }
         }
-        .padding(12)
-        .editorialInsetSubCard(highlighted: isUnread)
+        .padding(.vertical, density.verticalPadding)
+        .padding(.horizontal, density.horizontalPadding)
     }
 
     private func iconColor(for category: NotificationCategory) -> Color {
         switch category {
-        case .requestCreated: Color.watchAccent
-        case .requestResolved: .green
-        case .downloadFailed: .red
-        case .unknown: Color.watchAccent
+        case .requestCreated: BroColor.accent
+        case .requestResolved: BroColor.statusPositive
+        case .downloadFailed: BroColor.statusNegative
+        case .unknown: BroColor.accent
         }
     }
 

@@ -47,9 +47,9 @@ struct SubtitlesSettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: errorMessage,
                             style: .error,
                             onDismiss: { self.errorMessage = nil }
@@ -57,7 +57,7 @@ struct SubtitlesSettingsView: View {
                         .accessibilityIdentifier("admin.settings.subtitles.errorBanner")
                     }
                     if let successMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: successMessage,
                             style: .success,
                             onDismiss: { self.successMessage = nil }
@@ -72,8 +72,8 @@ struct SubtitlesSettingsView: View {
                         testResultCard(testResult)
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
                 .id("subtitles.top")
             }
             .scrollDismissesKeyboard(.interactively)
@@ -88,11 +88,11 @@ struct SubtitlesSettingsView: View {
                 }
             }
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Subtitles (OpenSubtitles)")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            EditorialStickyFooterBar {
+            BroStickyFooterBar {
                 Button {
                     Task { await save() }
                 } label: {
@@ -107,7 +107,7 @@ struct SubtitlesSettingsView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(isSaving || isTesting)
                 .accessibilityIdentifier("admin.settings.subtitles.saveButton")
@@ -147,7 +147,7 @@ struct SubtitlesSettingsView: View {
     // MARK: - Cards
 
     private var credentialsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "OpenSubtitles API",
             trailing: hasConfiguredApiKey ? "Configured" : "Not Set",
             footer: "Saved subtitles strictly use <videoStem>.<lang>.<ext> naming. Existing collisions automatically suffix as <videoStem>.2.<lang>.<ext> for Jellyfin compatibility."
@@ -156,15 +156,15 @@ struct SubtitlesSettingsView: View {
                 if hasConfiguredApiKey {
                     HStack(spacing: 8) {
                         Image(systemName: "lock.shield.fill")
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                         Text("API key saved on server")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.primary)
                         Spacer()
-                        StatusPillBadge("WRITE-ONLY", tint: Color.watchAccent)
+                        BroStatusPill("WRITE-ONLY", tint: BroColor.accent)
                     }
                     .padding(10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier("admin.settings.subtitles.apiKeySavedBadge")
                 }
 
@@ -184,7 +184,7 @@ struct SubtitlesSettingsView: View {
                     .disabled(clearApiKey)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier("admin.settings.subtitles.apiKeyField")
                     .onChange(of: apiKeyInput) { _, newValue in
                         if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -209,9 +209,9 @@ struct SubtitlesSettingsView: View {
                     )) {
                         Text("Clear stored API key on save")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(clearApiKey ? .red : .secondary)
+                            .foregroundStyle(clearApiKey ? BroColor.statusNegative : .secondary)
                     }
-                    .tint(.red)
+                    .tint(BroColor.statusNegative)
                     .accessibilityIdentifier("admin.settings.subtitles.clearApiKeyToggle")
                 }
 
@@ -237,7 +237,7 @@ struct SubtitlesSettingsView: View {
                         .autocorrectionDisabled()
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.subtitles.usernameField")
                         .onChange(of: usernameInput) { _, _ in
                             testResult = nil
@@ -252,7 +252,7 @@ struct SubtitlesSettingsView: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         if hasConfiguredPassword {
-                            StatusPillBadge("SAVED", tint: Color.watchAccent)
+                            BroStatusPill("SAVED", tint: BroColor.accent)
                         }
                     }
                     SecureField(
@@ -267,7 +267,7 @@ struct SubtitlesSettingsView: View {
                     .disabled(clearPassword)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
                     .accessibilityIdentifier("admin.settings.subtitles.passwordField")
                     .onChange(of: passwordInput) { _, newValue in
                         if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -292,9 +292,9 @@ struct SubtitlesSettingsView: View {
                     )) {
                         Text("Clear stored password on save")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(clearPassword ? .red : .secondary)
+                            .foregroundStyle(clearPassword ? BroColor.statusNegative : .secondary)
                     }
-                    .tint(.red)
+                    .tint(BroColor.statusNegative)
                     .accessibilityIdentifier("admin.settings.subtitles.clearPasswordToggle")
                 }
 
@@ -312,7 +312,7 @@ struct SubtitlesSettingsView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .disabled(isTesting || isSaving || !canTestConnection)
                 .accessibilityIdentifier("admin.settings.subtitles.testButton")
             }
@@ -320,7 +320,7 @@ struct SubtitlesSettingsView: View {
     }
 
     private var preferredLanguagesCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Preferred Languages",
             trailing: "\(preferredLanguages.count) selected",
             footer: "Default languages pre-selected in Source Picker and Find Subtitles (up to \(SettingsPayloadBuilder.maxSubtitlePreferredLanguages) ISO codes, e.g. en, zh-cn, zh-tw)."
@@ -329,7 +329,7 @@ struct SubtitlesSettingsView: View {
                 FlowChipsLayout(spacing: 8) {
                     ForEach(availableLanguageChoices, id: \.self) { code in
                         let isSelected = preferredLanguages.contains(code)
-                        EditorialFilterChip(
+                        BroFilterChip(
                             title: "\(SubtitlePickerUtils.formatLanguageCode(code)) · \(SubtitlePickerUtils.languageName(code))",
                             isSelected: isSelected
                         ) {
@@ -349,14 +349,14 @@ struct SubtitlesSettingsView: View {
                         .onSubmit { addCustomLanguages() }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.settings.subtitles.customLangField")
 
                     Button("Add") {
                         AppHaptics.selection()
                         addCustomLanguages()
                     }
-                    .buttonStyle(.registryOutline)
+                    .buttonStyle(.broOutline)
                     .controlSize(.regular)
                     .disabled(customLanguageInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("admin.settings.subtitles.addLangButton")
@@ -365,23 +365,23 @@ struct SubtitlesSettingsView: View {
                 if let languageInputError {
                     Text(languageInputError)
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(BroColor.statusNegative)
                 }
             }
         }
     }
 
     private func testResultCard(_ result: OpenSubtitlesTestResult) -> some View {
-        EditorialCardContainer(title: result.ok ? "OpenSubtitles Verified" : "Connection Test Failed") {
+        BroCardContainer(title: result.ok ? "OpenSubtitles Verified" : "Connection Test Failed") {
             VStack(alignment: .leading, spacing: 6) {
                 if result.ok {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(BroColor.statusPositive)
                         Text(result.authenticated == true ? "Authenticated Account" : "API Key Valid (Anonymous)")
                             .font(.subheadline.weight(.semibold))
                         if let level = result.userLevel, !level.isEmpty {
-                            StatusPillBadge(level.uppercased(), tint: Color.watchAccent)
+                            BroStatusPill(level.uppercased(), tint: BroColor.accent)
                         }
                     }
 
@@ -395,16 +395,16 @@ struct SubtitlesSettingsView: View {
                 } else {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "xmark.octagon.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(BroColor.statusNegative)
                         Text(result.error ?? "Unable to verify OpenSubtitles credentials.")
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(BroColor.statusNegative)
                     }
                 }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .editorialInsetSubCard(highlighted: result.ok)
+            .broInsetSubCard(highlighted: result.ok)
         }
         .accessibilityIdentifier("admin.settings.subtitles.testResult")
     }

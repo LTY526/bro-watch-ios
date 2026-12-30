@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SetupView: View {
     @Environment(AuthSessionStore.self) private var session
-    @Environment(\.registryTheme) private var theme
+    @Environment(\.broTheme) private var theme
 
     let server: ServerProfile
 
@@ -14,22 +14,22 @@ struct SetupView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     serverHero
                     setupCard
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Initial Setup")
             .navigationBarTitleDisplayMode(.large)
         }
     }
 
     private var serverHero: some View {
-        EditorialHeroBanner(
+        BroHeroBanner(
             systemImage: "person.badge.shield.checkmark.fill",
             title: server.name,
             subtitle: server.baseURL,
@@ -39,7 +39,7 @@ struct SetupView: View {
     }
 
     private var setupCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Create Admin Account",
             footer: "Username: 2–64 characters (letters, numbers, ., _, -). Password: at least 8 characters."
         ) {
@@ -58,7 +58,7 @@ struct SetupView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("setup.usernameField")
                 }
 
@@ -74,7 +74,7 @@ struct SetupView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("setup.passwordField")
                 }
 
@@ -92,12 +92,12 @@ struct SetupView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 12)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("setup.confirmPasswordField")
                 }
 
                 if let error = localValidationError ?? session.inlineError {
-                    InlineStatusBanner(message: error, style: .error)
+                    BroInlineStatusBanner(message: error, style: .error)
                         .accessibilityIdentifier("setup.errorBanner")
                 }
 
@@ -112,7 +112,7 @@ struct SetupView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("setup.submitButton")
@@ -124,7 +124,7 @@ struct SetupView: View {
                     Text("Switch Server")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .controlSize(.large)
                 .disabled(session.isWorking)
                 .accessibilityIdentifier("setup.changeServerButton")

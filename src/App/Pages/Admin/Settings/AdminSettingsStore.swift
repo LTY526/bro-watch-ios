@@ -175,25 +175,25 @@ struct ServerSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 if let loadError = store.loadError {
-                    InlineStatusBanner(message: loadError, style: .error)
+                    BroInlineStatusBanner(message: loadError, style: .error)
                         .accessibilityIdentifier("admin.settings.errorBanner")
                 }
 
                 if store.isLoading && store.settings == nil {
-                    EditorialCardContainer(title: "Configuration") {
+                    BroCardContainer(title: "Configuration") {
                         ProgressView("Loading settings…")
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
                     }
                 } else if let settings = store.settings {
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Server Configuration",
                         footer: "Each section saves independently and preserves untouched write-only secrets."
                     ) {
-                        VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                        VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                             NavigationLink {
                                 ProvidersSettingsView(server: server, store: store)
                             } label: {
@@ -299,10 +299,10 @@ struct ServerSettingsView: View {
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Server Settings")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
@@ -322,9 +322,9 @@ struct ServerSettingsView: View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.watchAccent)
-                .frame(width: 32, height: 32)
-                .background(Color.watchAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .foregroundStyle(BroColor.accent)
+                .frame(width: 36, height: 36)
+                .background(BroColor.accent.opacity(0.12), in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -332,7 +332,7 @@ struct ServerSettingsView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                     if let badge {
-                        StatusPillBadge(badge, tint: Color.watchAccent)
+                        BroStatusPill(badge, tint: BroColor.accent)
                     }
                 }
                 Text(subtitle)
@@ -348,6 +348,6 @@ struct ServerSettingsView: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(12)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 }

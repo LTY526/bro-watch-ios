@@ -30,18 +30,18 @@ struct FulfillExternalSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(message: errorMessage, style: .error)
+                        BroInlineStatusBanner(message: errorMessage, style: .error)
                             .accessibilityIdentifier("requests.externalSheet.errorBanner")
                     }
 
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Items to Mark Fulfilled",
                         trailing: "\(selectedItemIDs.count)/\(eligibleItems.count) selected",
                         footer: "Select items already added to your library outside the built-in downloader."
                     ) {
-                        VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                        VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                             if eligibleItems.count > 1 {
                                 HStack {
                                     Button(selectedItemIDs.count == eligibleItems.count ? "Deselect All" : "Select All") {
@@ -53,7 +53,7 @@ struct FulfillExternalSheet: View {
                                         }
                                     }
                                     .font(.caption.weight(.bold))
-                                    .foregroundStyle(Color.watchAccent)
+                                    .foregroundStyle(BroColor.accent)
                                     Spacer()
                                 }
                             }
@@ -64,7 +64,7 @@ struct FulfillExternalSheet: View {
                         }
                     }
 
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Fulfillment Details",
                         footer: "Optional note is shown to the requester."
                     ) {
@@ -78,7 +78,7 @@ struct FulfillExternalSheet: View {
                                     .lineLimit(2...4)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                     .accessibilityIdentifier("requests.externalSheet.noteField")
                             }
 
@@ -91,18 +91,18 @@ struct FulfillExternalSheet: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                             .padding(12)
-                            .editorialInsetSubCard()
+                            .broInsetSubCard()
                             .accessibilityIdentifier("requests.externalSheet.jellyfinToggle")
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Fulfill Externally")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -116,7 +116,7 @@ struct FulfillExternalSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                EditorialStickyFooterBar {
+                BroStickyFooterBar {
                     Button {
                         Task { await submit() }
                     } label: {
@@ -131,14 +131,14 @@ struct FulfillExternalSheet: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .disabled(!canSubmit)
                     .accessibilityIdentifier("requests.externalSheet.submitButton")
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isSubmitting)
         .onDisappear {
             store.clearIdempotencyConflictBanner()
@@ -160,7 +160,7 @@ struct FulfillExternalSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                    .foregroundStyle(isSelected ? BroColor.accent : .secondary)
 
                 Text(WatchFormatting.episodeCode(season: item.season, episode: item.episode))
                     .font(.caption.weight(.bold).monospaced())
@@ -181,7 +181,7 @@ struct FulfillExternalSheet: View {
                 )
             }
             .padding(12)
-            .editorialInsetSubCard(highlighted: isSelected)
+            .broInsetSubCard(highlighted: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("requests.externalSheet.item.\(item.id)")

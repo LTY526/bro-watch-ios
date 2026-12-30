@@ -1,0 +1,5 @@
+{
+  "allowlist": [
+    "src/App/Core/Networking/DebugMockTransport.swift"
+  ]
+}

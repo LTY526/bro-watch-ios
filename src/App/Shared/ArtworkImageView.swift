@@ -252,7 +252,7 @@ struct ArtworkImageView: View {
     init(
         urlString: String?,
         mediaType: CatalogMediaType = .movie,
-        cornerRadius: CGFloat = 14,
+        cornerRadius: CGFloat = BroRadius.tile,
         contentMode: ContentMode = .fill,
         cache: ArtworkImageCache = .shared
     ) {
@@ -296,11 +296,17 @@ struct ArtworkImageView: View {
     }
 
     private var placeholderView: some View {
-        ZStack {
+        let darkPaperEnd = Color(
+            uiColor: BroActivePalette.shared.palette.paperUIColor.resolvedColor(
+                with: UITraitCollection(userInterfaceStyle: .dark)
+            )
+        )
+
+        return ZStack {
             LinearGradient(
                 colors: [
-                    Color.watchHeroSurface,
-                    Color.watchArtworkPlaceholderEnd,
+                    BroColor.heroSurface,
+                    darkPaperEnd,
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -308,7 +314,7 @@ struct ArtworkImageView: View {
 
             Image(systemName: mediaType.systemImage)
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(Color.watchHeroHighlight.opacity(0.65))
+                .foregroundStyle(BroColor.heroHighlight.opacity(0.65))
                 .accessibilityHidden(true)
         }
     }

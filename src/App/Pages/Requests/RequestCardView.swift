@@ -11,12 +11,12 @@ struct RequestPosterThumbnail: View {
         ArtworkImageView(
             urlString: posterURL,
             mediaType: mediaType == .series ? .series : .movie,
-            cornerRadius: 10
+            cornerRadius: BroRadius.subTile
         )
         .frame(width: width, height: height)
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: BroRadius.subTile, style: .continuous)
+                .strokeBorder(BroColor.border, lineWidth: BroBorder.standard)
         }
     }
 }
@@ -26,14 +26,6 @@ struct RequestStatusPill: View {
     let fulfillmentMode: FulfillmentMode?
     let isAdmin: Bool
     var isQueuingOnly: Bool = false
-
-    private static var partialAmber: Color {
-        Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(red: 250.0 / 255.0, green: 204.0 / 255.0, blue: 21.0 / 255.0, alpha: 1)
-                : UIColor(red: 180.0 / 255.0, green: 83.0 / 255.0, blue: 9.0 / 255.0, alpha: 1)
-        })
-    }
 
     private var baseLabel: String {
         isQueuingOnly ? "QUEUING" : status.displayLabel.uppercased()
@@ -51,17 +43,17 @@ struct RequestStatusPill: View {
             return .secondary
         }
         return switch status {
-        case .available: .green
-        case .downloading: Color.watchAccent
-        case .pending: .orange
-        case .partial: Self.partialAmber
-        case .failed, .declined: .red
+        case .available: BroColor.statusPositive
+        case .downloading: BroColor.accent
+        case .pending: BroColor.statusWarning
+        case .partial: BroColor.statusWarning
+        case .failed, .declined: BroColor.statusNegative
         case .cancelled, .unknown: .secondary
         }
     }
 
     var body: some View {
-        StatusPillBadge(text, tint: tint)
+        BroStatusPill(text, tint: tint)
     }
 }
 
@@ -84,16 +76,16 @@ struct RequestItemStatusPill: View {
 
     private var tint: Color {
         switch status {
-        case .available: .green
-        case .downloading: Color.watchAccent
-        case .pending: .orange
-        case .failed, .declined: .red
+        case .available: BroColor.statusPositive
+        case .downloading: BroColor.accent
+        case .pending: BroColor.statusWarning
+        case .failed, .declined: BroColor.statusNegative
         case .queued, .cancelled, .unknown: .secondary
         }
     }
 
     var body: some View {
-        StatusPillBadge(label, tint: tint)
+        BroStatusPill(label, tint: tint)
     }
 }
 
@@ -122,8 +114,8 @@ struct RequestCardView: View {
     private func timelineToneColor(_ tone: RequestTimelineEventTone) -> Color {
         switch tone {
         case .neutral, .muted: .secondary
-        case .success: .green
-        case .destructive: .red
+        case .success: BroColor.statusPositive
+        case .destructive: BroColor.statusNegative
         }
     }
 
@@ -139,7 +131,7 @@ struct RequestCardView: View {
                     .font(.title3)
                     .foregroundStyle(
                         isSelected
-                            ? Color.watchAccent
+                            ? BroColor.accent
                             : (isSelectable ? Color.secondary : Color.secondary.opacity(0.45))
                     )
                     .padding(.top, 2)
@@ -178,9 +170,9 @@ struct RequestCardView: View {
 
                     // Badges row
                     FlowChipsLayout(spacing: 6) {
-                        StatusPillBadge(
+                        BroStatusPill(
                             request.mediaType.displayBadge,
-                            tint: request.mediaType == .series ? Color.watchAccent : .secondary
+                            tint: request.mediaType == .series ? BroColor.accent : .secondary
                         )
 
                         RequestStatusPill(
@@ -191,25 +183,25 @@ struct RequestCardView: View {
                         )
 
                         if request.origin == .direct {
-                            StatusPillBadge(
+                            BroStatusPill(
                                 "DIRECT",
                                 systemImage: "arrow.down.circle.fill",
-                                tint: .indigo
+                                tint: BroPreset.indigo.palette.accent
                             )
                             .accessibilityIdentifier("requests.card.direct.\(request.id)")
                         }
 
                         if isAdmin, request.hasOverlap == true {
-                            StatusPillBadge(
+                            BroStatusPill(
                                 "OVERLAP",
                                 systemImage: "exclamationmark.triangle.fill",
-                                tint: .orange
+                                tint: BroColor.statusWarning
                             )
                             .accessibilityIdentifier("requests.card.overlap.\(request.id)")
                         }
 
                         if request.hidden {
-                            StatusPillBadge(
+                            BroStatusPill(
                                 "HIDDEN",
                                 systemImage: "eye.slash.fill",
                                 tint: .secondary
@@ -265,10 +257,10 @@ struct RequestCardView: View {
                         let queuingOnly = RequestUtils.isQueuingOnly(request)
                         VStack(alignment: .leading, spacing: 4) {
                             ProgressView(value: min(max(request.progress, 0), 100), total: 100)
-                                .tint(queuingOnly ? .secondary : Color.watchAccent)
+                                .tint(queuingOnly ? .secondary : BroColor.accent)
                             Text(queuingOnly ? "Queuing…" : "Downloading \(Int(request.progress.rounded()))%")
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(queuingOnly ? .secondary : Color.watchAccent)
+                                .foregroundStyle(queuingOnly ? .secondary : BroColor.accent)
                                 .monospacedDigit()
                         }
                         .padding(.top, 2)
@@ -277,26 +269,26 @@ struct RequestCardView: View {
                     if let decline = inlineNotes.declineReason {
                         Text("Reason: \(decline)")
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(BroColor.statusNegative)
                             .lineLimit(2)
                     }
 
                     if let fulfillNote = inlineNotes.fulfillmentNote {
                         Text("Fulfillment note: \(fulfillNote)")
                             .font(.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(BroColor.statusPositive)
                             .lineLimit(2)
                     }
                 }
             }
         }
-        .padding(EditorialLayoutMetrics.outerCardPadding)
+        .padding(BroLayoutMetrics.outerCardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .registrySurface()
+        .broSurface()
         .overlay {
             if isSelecting && isSelected {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.watchAccent, lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: BroRadius.card, style: .continuous)
+                    .strokeBorder(BroColor.accent, lineWidth: BroBorder.highlighted)
             }
         }
         .opacity(isSelecting && !isSelectable ? 0.55 : 1)

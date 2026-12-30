@@ -15,11 +15,11 @@ struct OutboxView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 filterBar
 
                 if let feedbackMessage {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: feedbackMessage,
                         style: .success,
                         onDismiss: { self.feedbackMessage = nil }
@@ -28,31 +28,32 @@ struct OutboxView: View {
                 }
 
                 if let loadError {
-                    InlineStatusBanner(message: loadError, style: .error)
+                    BroInlineStatusBanner(message: loadError, style: .error)
                         .accessibilityIdentifier("admin.outbox.errorBanner")
                 }
 
                 if isLoading && jobs.isEmpty {
-                    EditorialCardContainer(title: "Outbox Jobs") {
+                    BroCardContainer(title: "Outbox Jobs") {
                         ProgressView("Loading jobs…")
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 24)
                     }
                 } else if jobs.isEmpty {
-                    EditorialEmptyStateCard(
+                    ContentUnavailableView(
+                        "No \(selectedFilter.title) Jobs",
                         systemImage: "paperplane.fill",
-                        title: "No \(selectedFilter.title) Jobs",
-                        subtitle: "No background jobs match the \(selectedFilter.title.lowercased()) filter."
+                        description: Text("No background jobs match the \(selectedFilter.title.lowercased()) filter.")
                     )
+                    .padding(.vertical, BroSpacing.xxl)
                     .accessibilityIdentifier("admin.outbox.emptyState")
                 } else {
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Outbox Jobs",
                         trailing: "\(jobs.count) shown",
                         footer: "Failed and dead jobs can be manually requeued."
                     ) {
-                        VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                        VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                             ForEach(jobs) { job in
                                 jobRow(job)
                             }
@@ -60,10 +61,10 @@ struct OutboxView: View {
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Outbox Jobs")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable {
@@ -78,7 +79,7 @@ struct OutboxView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(OutboxFilterTab.allCases) { tab in
-                    EditorialFilterChip(
+                    BroFilterChip(
                         title: tab.title,
                         isSelected: selectedFilter == tab
                     ) {
@@ -106,7 +107,7 @@ struct OutboxView: View {
 
                 Spacer(minLength: 4)
 
-                StatusPillBadge(job.status.displayLabel.uppercased(), tint: statusTint(job.status))
+                BroStatusPill(job.status.displayLabel.uppercased(), tint: statusTint(job.status))
             }
 
             HStack(spacing: 10) {
@@ -133,10 +134,13 @@ struct OutboxView: View {
                 Text(lastError)
                     .font(.caption2)
                     .monospaced()
-                    .foregroundStyle(.red)
+                    .foregroundStyle(BroColor.statusNegative)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                    .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(BroSpacing.sm)
+                    .background(
+                        BroColor.statusNegative.opacity(BroOpacity.border),
+                        in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                    )
                     .accessibilityIdentifier("admin.outbox.error.\(job.id)")
             }
 
@@ -147,23 +151,23 @@ struct OutboxView: View {
                     Label(isRetrying ? "Retrying…" : "Retry Job", systemImage: "arrow.counterclockwise")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.small)
+                .buttonStyle(.broOutline)
+                .controlSize(.regular)
                 .disabled(isRetrying)
                 .accessibilityIdentifier("admin.outbox.retry.\(job.id)")
             }
         }
         .padding(12)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("admin.outbox.job.\(job.id)")
     }
 
     private func statusTint(_ status: OutboxJobStatus) -> Color {
         switch status {
-        case .dead, .failed: .red
-        case .completed: .green
-        case .running: Color.watchAccent
+        case .dead, .failed: BroColor.statusNegative
+        case .completed: BroColor.statusPositive
+        case .running: BroColor.accent
         case .pending, .unknown: .secondary
         }
     }

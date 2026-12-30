@@ -106,13 +106,28 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["alerts@example.com"].waitForExistence(timeout: 5))
 
         // Scroll to Appearance & Sign Out
-        let lightButton = app.buttons["shell.appearance.light"]
-        if !lightButton.waitForExistence(timeout: 3) || !lightButton.isHittable {
+        let appearanceLink = app.buttons["account.appearanceLink"]
+        if !appearanceLink.waitForExistence(timeout: 3) || !appearanceLink.isHittable {
             app.swipeUp()
         }
+        XCTAssertTrue(appearanceLink.waitForExistence(timeout: 5))
+        appearanceLink.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["appearance.preview"].waitForExistence(timeout: 5))
+        let lightButton = app.buttons["appearance.mode.light"]
         XCTAssertTrue(lightButton.waitForExistence(timeout: 5))
         lightButton.tap()
         XCTAssertTrue(lightButton.isSelected)
+
+        let evergreenPreset = app.buttons["appearance.preset.evergreen"]
+        if !evergreenPreset.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(evergreenPreset.waitForExistence(timeout: 5))
+        evergreenPreset.tap()
+        XCTAssertTrue(evergreenPreset.isSelected)
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let signOutButton = app.buttons["shell.signOutButton"]
         if !signOutButton.isHittable {
@@ -199,13 +214,28 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["user-alerts@example.com"].waitForExistence(timeout: 2))
 
         // Switch Appearance and Sign Out
-        let darkButton = app.buttons["shell.appearance.dark"]
-        if !darkButton.waitForExistence(timeout: 3) || !darkButton.isHittable {
+        let appearanceLink = app.buttons["account.appearanceLink"]
+        if !appearanceLink.waitForExistence(timeout: 3) || !appearanceLink.isHittable {
             app.swipeUp()
         }
+        XCTAssertTrue(appearanceLink.waitForExistence(timeout: 5))
+        appearanceLink.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["appearance.preview"].waitForExistence(timeout: 5))
+        let darkButton = app.buttons["appearance.mode.dark"]
         XCTAssertTrue(darkButton.waitForExistence(timeout: 5))
         darkButton.tap()
         XCTAssertTrue(darkButton.isSelected)
+
+        let indigoPreset = app.buttons["appearance.preset.indigo"]
+        if !indigoPreset.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(indigoPreset.waitForExistence(timeout: 5))
+        indigoPreset.tap()
+        XCTAssertTrue(indigoPreset.isSelected)
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
 
         let signOutButton = app.buttons["shell.signOutButton"]
         if !signOutButton.isHittable {
@@ -1338,6 +1368,37 @@ final class BroWatchUITests: XCTestCase {
             settingsLink.tap()
             XCTAssertTrue(app.buttons["admin.settings.providersLink"].waitForExistence(timeout: 5))
             try saveScreenshot("\(mode)-settings.png")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+
+            // 7. Account & Appearance (BroAppearancePicker)
+            let accountLink = app.buttons["shell.admin.accountLink"]
+            XCTAssertTrue(accountLink.waitForExistence(timeout: 5))
+            accountLink.tap()
+            let appearanceLink = app.buttons["account.appearanceLink"]
+            if !appearanceLink.waitForExistence(timeout: 3) || !appearanceLink.isHittable {
+                app.swipeUp()
+            }
+            XCTAssertTrue(appearanceLink.waitForExistence(timeout: 5))
+            appearanceLink.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["appearance.preview"].waitForExistence(timeout: 5))
+            try saveScreenshot("\(mode)-appearance.png")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+
+            // 8. Credits & Notifications (BroTableSection)
+            let creditsButton = app.buttons["toolbar.creditsButton"]
+            if creditsButton.waitForExistence(timeout: 3) {
+                creditsButton.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["credits.summaryCard"].waitForExistence(timeout: 5))
+                try saveScreenshot("\(mode)-credits.png")
+                app.buttons["credits.doneButton"].tap()
+            }
+            let bellButton = app.buttons["toolbar.notificationsButton"]
+            if bellButton.waitForExistence(timeout: 3) {
+                bellButton.tap()
+                XCTAssertTrue(app.descendants(matching: .any)["notifications.sheet"].waitForExistence(timeout: 5))
+                try saveScreenshot("\(mode)-notifications.png")
+                app.buttons["notifications.doneButton"].tap()
+            }
 
             app.terminate()
         }
@@ -1400,8 +1461,14 @@ final class BroWatchUITests: XCTestCase {
         cancelClear.tap()
 
         // Test connection renders discovered drives
+        let saveFooterBtn = app.buttons["admin.settings.provider.saveButton"]
         let testBtn = app.buttons["admin.settings.provider.testButton"]
-        for _ in 0..<4 where !testBtn.exists || !testBtn.isHittable { app.swipeUp() }
+        for _ in 0..<5 {
+            if testBtn.exists && testBtn.isHittable && (!saveFooterBtn.exists || testBtn.frame.maxY < saveFooterBtn.frame.minY - 12) {
+                break
+            }
+            app.swipeUp()
+        }
         XCTAssertTrue(testBtn.waitForExistence(timeout: 5))
         testBtn.tap()
 

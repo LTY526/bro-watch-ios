@@ -109,7 +109,7 @@ struct CreateRequestSheet: View {
                     formContent
                 }
             }
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle(submittedResponse == nil ? "Request \(meta.title)" : "Request Submitted")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -138,14 +138,14 @@ struct CreateRequestSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if submittedResponse != nil {
-                    EditorialStickyFooterBar {
+                    BroStickyFooterBar {
                         Button {
                             dismiss()
                         } label: {
                             Label("Done", systemImage: "checkmark.circle.fill")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registry)
+                        .buttonStyle(.bro)
                         .controlSize(.large)
                         .accessibilityIdentifier("requestSheet.doneButton")
                     }
@@ -182,7 +182,7 @@ struct CreateRequestSheet: View {
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .accessibilityIdentifier("requestSheet.root")
     }
 
@@ -190,7 +190,7 @@ struct CreateRequestSheet: View {
 
     private var formContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
                 summarySection
 
                 if meta.mediaType == .series {
@@ -212,16 +212,16 @@ struct CreateRequestSheet: View {
                     errorBanner(title: "Request Failed", message: submitError)
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
         }
         .scrollDismissesKeyboard(.interactively)
     }
 
     private var summarySection: some View {
-        EditorialCardContainer(title: meta.mediaType == .movie ? "Movie Request" : "Series Request") {
+        BroCardContainer(title: meta.mediaType == .movie ? "Movie Request" : "Series Request") {
             HStack(spacing: 12) {
-                ArtworkImageView(urlString: meta.posterUrl, mediaType: meta.mediaType, cornerRadius: 10)
+                ArtworkImageView(urlString: meta.posterUrl, mediaType: meta.mediaType, cornerRadius: BroRadius.subTile)
                     .frame(width: 48, height: 72)
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -237,7 +237,7 @@ struct CreateRequestSheet: View {
                     if meta.mediaType == .series {
                         Text("\(selectedEpisodes.count) episode\(selectedEpisodes.count == 1 ? "" : "s") selected")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(seriesScopeValidationError == nil ? Color.watchAccent : .red)
+                            .foregroundStyle(seriesScopeValidationError == nil ? BroColor.accent : BroColor.statusNegative)
                             .accessibilityIdentifier("requestSheet.selectedEpisodesCount")
                     }
                 }
@@ -247,7 +247,7 @@ struct CreateRequestSheet: View {
     }
 
     private var seriesScopeSection: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Episodes to Request",
             footer: "Episodes already in Jellyfin are automatically excluded."
         ) {
@@ -282,13 +282,13 @@ struct CreateRequestSheet: View {
                             if summary.skippedInLibraryCount > 0 {
                                 Text("\(summary.skippedInLibraryCount) episode\(summary.skippedInLibraryCount == 1 ? "" : "s") already in library will be skipped.")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.green)
+                                    .foregroundStyle(BroColor.statusPositive)
                             }
                         }
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .editorialInsetSubCard()
+                    .broInsetSubCard()
 
                 case .wholeSeasons:
                     VStack(spacing: 8) {
@@ -306,17 +306,17 @@ struct CreateRequestSheet: View {
                             } label: {
                                 HStack {
                                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                                        .foregroundStyle(isSelected ? BroColor.accent : .secondary)
                                     Text(season.isSpecials ? "Season 00 · Specials" : season.label)
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.primary)
                                     Spacer()
                                     Text(eligibleCount == 0 ? "In Library" : "\(eligibleCount) missing")
                                         .font(.caption)
-                                        .foregroundStyle(eligibleCount == 0 ? .green : .secondary)
+                                        .foregroundStyle(eligibleCount == 0 ? BroColor.statusPositive : .secondary)
                                 }
                                 .padding(10)
-                                .editorialInsetSubCard(highlighted: isSelected)
+                                .broInsetSubCard(highlighted: isSelected)
                             }
                             .buttonStyle(.plain)
                             .disabled(eligibleCount == 0)
@@ -345,11 +345,11 @@ struct CreateRequestSheet: View {
                                     } label: {
                                         HStack(spacing: 8) {
                                             Image(systemName: inLib ? "checkmark.seal.fill" : (isSelected ? "checkmark.circle.fill" : "circle"))
-                                                .foregroundStyle(inLib ? .green : (isSelected ? Color.watchAccent : .secondary))
+                                                .foregroundStyle(inLib ? BroColor.statusPositive : (isSelected ? BroColor.accent : .secondary))
                                             Text(WatchFormatting.episodeCode(season: ep.season, episode: ep.episode))
                                                 .font(.caption.weight(.bold))
                                                 .monospacedDigit()
-                                                .foregroundStyle(Color.watchAccent)
+                                                .foregroundStyle(BroColor.accent)
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(ep.title)
                                                     .font(.caption)
@@ -360,7 +360,7 @@ struct CreateRequestSheet: View {
                                                         .font(.caption2)
                                                         .foregroundStyle(.secondary)
                                                     if ep.isUnreleased {
-                                                        StatusPillBadge("Unreleased", tint: .orange)
+                                                        BroStatusPill("Unreleased", tint: BroColor.statusWarning)
                                                     }
                                                 }
                                             }
@@ -368,11 +368,11 @@ struct CreateRequestSheet: View {
                                             if inLib {
                                                 Text("In Library")
                                                     .font(.caption2.weight(.semibold))
-                                                    .foregroundStyle(.green)
+                                                    .foregroundStyle(BroColor.statusPositive)
                                             }
                                         }
                                         .padding(8)
-                                        .editorialInsetSubCard(highlighted: isSelected)
+                                        .broInsetSubCard(highlighted: isSelected)
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(inLib)
@@ -386,7 +386,7 @@ struct CreateRequestSheet: View {
                 if let error = seriesScopeValidationError {
                     Text(error)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(BroColor.statusNegative)
                         .accessibilityIdentifier("requestSheet.scopeError")
                 }
             }
@@ -394,12 +394,12 @@ struct CreateRequestSheet: View {
     }
 
     private func creditsSection(_ summary: CreditSummaryDTO) -> some View {
-        EditorialCardContainer(title: "Request Credits") {
+        BroCardContainer(title: "Request Credits") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: summary.unlimited ? "infinity" : "sparkles")
                         .font(.headline)
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                         .frame(width: 24)
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -416,11 +416,11 @@ struct CreateRequestSheet: View {
                     Text(CreditUtils.formatBalancePill(summary))
                         .font(.caption.weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(blockedByCredits ? .red : Color.watchAccent)
+                        .foregroundStyle(blockedByCredits ? BroColor.statusNegative : BroColor.accent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(
-                            (blockedByCredits ? Color.red : Color.watchAccent).opacity(0.14),
+                            (blockedByCredits ? BroColor.statusNegative : BroColor.accent).opacity(0.14),
                             in: Capsule()
                         )
                 }
@@ -431,7 +431,7 @@ struct CreateRequestSheet: View {
                         nextRefillAt: summary.nextRefillAt,
                         serverTimezone: summary.serverTimezone
                     )
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: "You have 0 of \(daily) daily credits remaining. Credits refill: \(refill).",
                         style: .error
                     )
@@ -443,7 +443,7 @@ struct CreateRequestSheet: View {
     }
 
     private var noteSection: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Note for Admin",
             trailing: "\(note.count)/1000"
         ) {
@@ -456,7 +456,7 @@ struct CreateRequestSheet: View {
             .lineLimit(3...6)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .editorialInsetSubCard()
+            .broInsetSubCard()
             .onChange(of: note) { _, next in
                 if next.count > 1000 {
                     note = String(next.prefix(1000))
@@ -467,7 +467,7 @@ struct CreateRequestSheet: View {
     }
 
     private var emailNotificationSection: some View {
-        EditorialCardContainer(title: "Email Notifications") {
+        BroCardContainer(title: "Email Notifications") {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Notify me by email when ready", isOn: Binding(
                     get: { notifyByEmail },
@@ -484,7 +484,7 @@ struct CreateRequestSheet: View {
                     }
                 ))
                 .font(.subheadline.weight(.medium))
-                .tint(Color.watchAccent)
+                .tint(BroColor.accent)
                 .disabled(isSubmitting)
                 .accessibilityIdentifier("requestSheet.notifyToggle")
 
@@ -500,7 +500,7 @@ struct CreateRequestSheet: View {
                         if let targetsError {
                             Text(targetsError)
                                 .font(.caption)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(BroColor.statusNegative)
                         }
 
                         if !savedTargets.isEmpty {
@@ -523,7 +523,7 @@ struct CreateRequestSheet: View {
                                     } label: {
                                         HStack(spacing: 8) {
                                             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                                .foregroundStyle(selected ? Color.watchAccent : .secondary)
+                                                .foregroundStyle(selected ? BroColor.accent : .secondary)
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(target.target)
                                                     .font(.caption.weight(.semibold))
@@ -538,11 +538,11 @@ struct CreateRequestSheet: View {
                                             if target.isDefault {
                                                 Text("Default")
                                                     .font(.caption2.weight(.semibold))
-                                                    .foregroundStyle(Color.watchAccent)
+                                                    .foregroundStyle(BroColor.accent)
                                             }
                                         }
                                         .padding(10)
-                                        .editorialInsetSubCard(highlighted: selected)
+                                        .broInsetSubCard(highlighted: selected)
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(isSubmitting)
@@ -566,7 +566,7 @@ struct CreateRequestSheet: View {
                                             .font(.subheadline)
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 10)
-                                            .editorialInsetSubCard()
+                                            .broInsetSubCard()
                                             .disabled(isAddingInlineTarget || isSubmitting)
                                             .onChange(of: inlineEmailInput) { _, _ in
                                                 inlineAddError = nil
@@ -586,8 +586,8 @@ struct CreateRequestSheet: View {
                                                 Text("Save")
                                             }
                                         }
-                                        .buttonStyle(.registry)
-                                        .controlSize(.small)
+                                        .buttonStyle(.bro)
+                                        .controlSize(.regular)
                                         .disabled(
                                             isAddingInlineTarget
                                                 || isSubmitting
@@ -617,7 +617,7 @@ struct CreateRequestSheet: View {
                                     if let inlineAddError {
                                         Text(inlineAddError)
                                             .font(.caption2)
-                                            .foregroundStyle(.red)
+                                            .foregroundStyle(BroColor.statusNegative)
                                             .accessibilityIdentifier("requestSheet.inlineEmailError")
                                     }
                                 }
@@ -628,7 +628,7 @@ struct CreateRequestSheet: View {
                                 } label: {
                                     Label("Add Email", systemImage: "plus.circle")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(Color.watchAccent)
+                                        .foregroundStyle(BroColor.accent)
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(isSubmitting)
@@ -650,7 +650,7 @@ struct CreateRequestSheet: View {
                         if notifyNeedsSelection {
                             Text("Select at least one saved email above, or turn off email notifications.")
                                 .font(.caption)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(BroColor.statusWarning)
                         }
                     }
                 }
@@ -660,7 +660,7 @@ struct CreateRequestSheet: View {
     }
 
     private func errorBanner(title: String, message: String) -> some View {
-        InlineStatusBanner(title: title, message: message, style: .error)
+        BroInlineStatusBanner(title: title, message: message, style: .error)
             .accessibilityIdentifier("requestSheet.errorBanner")
     }
 
@@ -668,13 +668,13 @@ struct CreateRequestSheet: View {
 
     private func postSubmitSummaryView(_ response: CreateRequestResponse) -> some View {
         ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
-                EditorialCardContainer(title: "Submission Summary") {
+            VStack(spacing: BroLayoutMetrics.sectionSpacing) {
+                BroCardContainer(title: "Submission Summary") {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 10) {
                             Image(systemName: response.addedCount > 0 ? "checkmark.circle.fill" : "info.circle.fill")
                                 .font(.title2)
-                                .foregroundStyle(response.addedCount > 0 ? .green : Color.watchAccent)
+                                .foregroundStyle(response.addedCount > 0 ? BroColor.statusPositive : BroColor.accent)
                             Text(RequestCostCalculator.formatDedupeSummary(response))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
@@ -682,16 +682,16 @@ struct CreateRequestSheet: View {
                         }
 
                         HStack(spacing: 10) {
-                            summaryCountTile(label: "Added", count: response.addedCount, tint: .green)
-                            summaryCountTile(label: "Duplicates", count: response.skippedDuplicateCount, tint: .orange)
-                            summaryCountTile(label: "In Library", count: response.skippedLibraryCount, tint: Color.watchAccent)
+                            summaryCountTile(label: "Added", count: response.addedCount, tint: BroColor.statusPositive)
+                            summaryCountTile(label: "Duplicates", count: response.skippedDuplicateCount, tint: BroColor.statusWarning)
+                            summaryCountTile(label: "In Library", count: response.skippedLibraryCount, tint: BroColor.accent)
                         }
                     }
                 }
                 .accessibilityIdentifier("requestSheet.summaryCard")
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
         }
     }
 
@@ -707,7 +707,7 @@ struct CreateRequestSheet: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
     }
 
     // MARK: - Networking

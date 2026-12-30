@@ -24,7 +24,7 @@ struct DownloadsView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+            LazyVStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 headerStatusRow
 
                 Picker("Downloads View", selection: $segment) {
@@ -39,7 +39,7 @@ struct DownloadsView: View {
                 providerFilterSection
 
                 if let feedback = store.feedbackMessage {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: feedback,
                         style: .success,
                         onDismiss: { store.clearBanners() }
@@ -48,7 +48,7 @@ struct DownloadsView: View {
                 }
 
                 if let actionError = store.actionError {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: actionError,
                         style: .error,
                         onDismiss: { store.clearBanners() }
@@ -57,7 +57,7 @@ struct DownloadsView: View {
                 }
 
                 if segment == .active, let activeError = store.activeError {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: activeError,
                         style: .error,
                         onDismiss: { store.clearBanners() }
@@ -66,7 +66,7 @@ struct DownloadsView: View {
                 }
 
                 if segment == .history, let historyError = store.historyError {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: historyError,
                         style: .error,
                         onDismiss: { store.clearBanners() }
@@ -84,7 +84,7 @@ struct DownloadsView: View {
                 if isInitialLoading {
                     VStack(spacing: 12) {
                         ProgressView()
-                            .tint(Color.watchAccent)
+                            .tint(BroColor.accent)
                         Text(segment == .active ? "Loading active transfers…" : "Loading download history…")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -118,17 +118,17 @@ struct DownloadsView: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
+                        .buttonStyle(.broOutline)
                         .disabled(store.isLoadingMoreHistory)
                         .accessibilityIdentifier("downloads.loadMoreButton")
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.top, EditorialLayoutMetrics.sectionSpacing)
-            .padding(.bottom, EditorialLayoutMetrics.tabBarScrollClearance)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.top, BroLayoutMetrics.sectionSpacing)
+            .padding(.bottom, BroLayoutMetrics.tabBarScrollClearance)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.large)
         .navigationDestination(for: TitleRouteTarget.self) { target in
@@ -186,7 +186,7 @@ struct DownloadsView: View {
     @ViewBuilder
     private var providerFilterSection: some View {
         if segment == .history && store.isLegacyFallbackMode {
-            InlineStatusBanner(
+            BroInlineStatusBanner(
                 message: "Filtering download history by provider requires bro-watch v0.5.0 or newer.",
                 style: .info
             )
@@ -194,7 +194,7 @@ struct DownloadsView: View {
         } else if !store.activeProviderFilterOptions.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    EditorialFilterChip(
+                    BroFilterChip(
                         title: "All",
                         count: segment == .active ? store.activeDownloads.count : nil,
                         isSelected: store.selectedProviderFilter == nil
@@ -205,7 +205,7 @@ struct DownloadsView: View {
                     .accessibilityIdentifier("downloads.providerFilter.all")
 
                     ForEach(store.activeProviderFilterOptions) { option in
-                        EditorialFilterChip(
+                        BroFilterChip(
                             title: option.label,
                             systemImage: option.sfSymbolName,
                             count: segment == .active ? option.activeCount : nil,
@@ -236,9 +236,9 @@ struct DownloadsView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background(Color.watchCard, in: Capsule())
+            .background(BroColor.card, in: Capsule())
             .overlay {
-                Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+                Capsule().strokeBorder(BroColor.border, lineWidth: BroBorder.standard)
             }
             .accessibilityIdentifier("downloads.liveStatusPill")
 
@@ -251,7 +251,7 @@ struct DownloadsView: View {
         let isBusy = store.busyDownloadID == dl.id
         let denominator = dl.totalBytes > 0 ? dl.totalBytes : dl.expectedBytes
 
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: dl.mediaType == .series ? "Series Download" : "Movie Download",
             trailing: "#\(dl.id)"
         ) {
@@ -282,9 +282,9 @@ struct DownloadsView: View {
                             .accessibilityIdentifier("downloads.titleLink.\(dl.id)")
 
                             if dl.mediaType == .series && dl.seasonKey >= 0 && dl.episodeKey >= 0 {
-                                StatusPillBadge(
+                                BroStatusPill(
                                     WatchFormatting.episodeCode(season: dl.seasonKey, episode: dl.episodeKey),
-                                    tint: Color.watchAccent
+                                    tint: BroColor.accent
                                 )
                             }
                         }
@@ -296,14 +296,14 @@ struct DownloadsView: View {
                         if providerBadge != nil || ExternalFulfillmentUtils.isUncategorizedDownload(dl) {
                             FlowChipsLayout(spacing: 5) {
                                 if let providerBadge {
-                                    StatusPillBadge(
+                                    BroStatusPill(
                                         providerBadge.label.uppercased(),
                                         tint: FulfillmentProviderDTO.color(forAccentToken: providerBadge.accentToken)
                                     )
                                     .accessibilityIdentifier("downloads.providerBadge.\(dl.id)")
                                 }
                                 if ExternalFulfillmentUtils.isUncategorizedDownload(dl) {
-                                    StatusPillBadge("EXTRA", tint: .orange)
+                                    BroStatusPill("EXTRA", tint: BroColor.statusWarning)
                                         .accessibilityIdentifier("downloads.extraBadge.\(dl.id)")
                                 }
                             }
@@ -323,7 +323,7 @@ struct DownloadsView: View {
                 }
 
                 if let errorMessage = dl.errorMessage, !errorMessage.isEmpty {
-                    InlineStatusBanner(message: errorMessage, style: .error)
+                    BroInlineStatusBanner(message: errorMessage, style: .error)
                         .accessibilityIdentifier("downloads.error.\(dl.id)")
                 }
 
@@ -340,11 +340,11 @@ struct DownloadsView: View {
 
                         Text(DownloadUtils.statusTelemetry(for: dl))
                             .font(.caption2.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(dl.status == .downloading ? Color.watchAccent : .secondary)
+                            .foregroundStyle(dl.status == .downloading ? BroColor.accent : .secondary)
                     }
                 }
                 .padding(10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
 
                 controlsRow(for: dl, isBusy: isBusy)
             }
@@ -366,8 +366,8 @@ struct DownloadsView: View {
                 } label: {
                     Label("Pause", systemImage: "pause.fill")
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.small)
+                .buttonStyle(.broOutline)
+                .controlSize(.regular)
                 .disabled(isBusy || store.busyDownloadID != nil)
                 .accessibilityIdentifier("downloads.pause.\(dl.id)")
             }
@@ -382,8 +382,8 @@ struct DownloadsView: View {
                 } label: {
                     Label("Resume", systemImage: "play.fill")
                 }
-                .buttonStyle(.registry)
-                .controlSize(.small)
+                .buttonStyle(.bro)
+                .controlSize(.regular)
                 .disabled(isBusy || store.busyDownloadID != nil)
                 .accessibilityIdentifier("downloads.resume.\(dl.id)")
             }
@@ -398,8 +398,8 @@ struct DownloadsView: View {
                 } label: {
                     Label("Cancel", systemImage: "xmark.circle.fill")
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.small)
+                .buttonStyle(.broOutline)
+                .controlSize(.regular)
                 .disabled(isBusy || store.busyDownloadID != nil)
                 .accessibilityIdentifier("downloads.cancel.\(dl.id)")
             }
@@ -430,8 +430,8 @@ struct DownloadsView: View {
                         systemImage: "arrow.clockwise"
                     )
                 }
-                .buttonStyle(.registry)
-                .controlSize(.small)
+                .buttonStyle(.bro)
+                .controlSize(.regular)
                 .disabled(isBusy || store.busyDownloadID != nil)
                 .accessibilityIdentifier("downloads.retry.\(dl.id)")
             }
@@ -446,8 +446,8 @@ struct DownloadsView: View {
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.small)
+                .buttonStyle(.broOutline)
+                .controlSize(.regular)
                 .disabled(isBusy || store.busyDownloadID != nil)
                 .accessibilityIdentifier("downloads.delete.\(dl.id)")
             }
@@ -457,72 +457,76 @@ struct DownloadsView: View {
             if isBusy {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
             }
         }
     }
 
     private func statusPill(_ status: DownloadStatus) -> some View {
         let tint: Color = switch status {
-        case .completed: .green
-        case .failed: .red
-        case .downloading, .validating, .moving: Color.watchAccent
-        case .paused: .orange
+        case .completed: BroColor.statusPositive
+        case .failed: BroColor.statusNegative
+        case .downloading, .validating, .moving: BroColor.accent
+        case .paused: BroColor.statusWarning
         case .queued, .cancelled, .unknown: .secondary
         }
 
-        return StatusPillBadge(status.displayLabel.uppercased(), tint: tint)
+        return BroStatusPill(status.displayLabel.uppercased(), tint: tint)
     }
 
     private func progressTint(for status: DownloadStatus) -> Color {
         switch status {
-        case .completed: .green
-        case .failed: .red
-        case .paused: .orange
+        case .completed: BroColor.statusPositive
+        case .failed: BroColor.statusNegative
+        case .paused: BroColor.statusWarning
         case .queued: .secondary
-        default: Color.watchAccent
+        default: BroColor.accent
         }
     }
 
     private var emptyStateCard: some View {
         let isFiltered = store.selectedProviderFilter != nil
             && (segment == .active || !store.isLegacyFallbackMode)
-        return VStack(spacing: 10) {
-            EditorialEmptyStateCard(
-                systemImage: segment == .active ? "arrow.down.circle" : "clock.arrow.circlepath",
-                title: isFiltered
+        let descriptionText: String = {
+            if isFiltered, let label = selectedProviderFilterLabel {
+                return segment == .active
+                    ? "No active transfers for \(label)."
+                    : "No download history entries for \(label)."
+            }
+            return segment == .active
+                ? "Queue a title from Discover or fulfill a pending request to monitor live aria2 transfers here."
+                : "Completed, failed, and cancelled transfers will appear here."
+        }()
+
+        return ContentUnavailableView {
+            Label(
+                isFiltered
                     ? "No Matching Downloads"
                     : (segment == .active ? "No Active Downloads" : "No Download History"),
-                subtitle: {
-                    if isFiltered, let label = selectedProviderFilterLabel {
-                        return segment == .active
-                            ? "No active transfers for \(label)."
-                            : "No download history entries for \(label)."
-                    }
-                    return segment == .active
-                        ? "Queue a title from Discover or fulfill a pending request to monitor live aria2 transfers here."
-                        : "Completed, failed, and cancelled transfers will appear here."
-                }()
+                systemImage: segment == .active ? "arrow.down.circle" : "clock.arrow.circlepath"
             )
-
+        } description: {
+            Text(descriptionText)
+        } actions: {
             if isFiltered {
                 Button("Show All Providers") {
                     AppHaptics.selection()
                     Task { await store.setProviderFilter(nil) }
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.small)
+                .buttonStyle(.broOutline)
+                .controlSize(.regular)
                 .accessibilityIdentifier("downloads.clearProviderFilterButton")
             }
         }
+        .padding(.vertical, BroSpacing.xxl)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("downloads.emptyState")
     }
 
     private var liveIndicatorColor: Color {
         switch liveStore.connectionState {
-        case .connected: .green
-        case .connecting, .reconnecting: .orange
+        case .connected: BroColor.statusPositive
+        case .connecting, .reconnecting: BroColor.statusWarning
         case .paused, .disconnected: .secondary
         }
     }
@@ -547,8 +551,8 @@ private struct DirectURLRetrySheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
-                    EditorialCardContainer(
+                VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
+                    BroCardContainer(
                         title: "Download #\(download.id)",
                         trailing: providerLabel
                     ) {
@@ -562,12 +566,12 @@ private struct DirectURLRetrySheet: View {
                                     .lineLimit(2)
                             }
                             if let err = download.errorMessage, !err.isEmpty {
-                                InlineStatusBanner(message: err, style: .error)
+                                BroInlineStatusBanner(message: err, style: .error)
                             }
                         }
                     }
 
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Fresh Replacement URL",
                         footer: "Enter a new http:// or https:// link. Existing destination path, role, and provenance are preserved."
                     ) {
@@ -579,17 +583,17 @@ private struct DirectURLRetrySheet: View {
                                 .autocorrectionDisabled()
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 10)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                                 .accessibilityIdentifier("downloads.retrySheet.urlField")
 
                             Toggle("Skip redirect pre-probe (recommended)", isOn: $draft.skipRedirectResolve)
                                 .font(.subheadline.weight(.medium))
-                                .tint(Color.watchAccent)
+                                .tint(BroColor.accent)
                                 .accessibilityIdentifier("downloads.retrySheet.skipRedirectToggle")
                         }
                     }
 
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Optional Request Headers",
                         trailing: headersExpanded ? "Hide" : "Optional"
                     ) {
@@ -602,7 +606,7 @@ private struct DirectURLRetrySheet: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "lock.doc")
-                                        .foregroundStyle(Color.watchAccent)
+                                        .foregroundStyle(BroColor.accent)
                                     Text("Add User-Agent, Cookie, Referer, or custom headers")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.primary)
@@ -613,7 +617,7 @@ private struct DirectURLRetrySheet: View {
                                 }
                                 .padding(10)
                                 .frame(minHeight: 44)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("downloads.retrySheet.headersToggle")
@@ -626,7 +630,7 @@ private struct DirectURLRetrySheet: View {
                                         .autocorrectionDisabled()
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 10)
-                                        .editorialInsetSubCard()
+                                        .broInsetSubCard()
                                         .accessibilityIdentifier("downloads.retrySheet.userAgentField")
 
                                     SecureField("Cookie", text: $draft.cookie)
@@ -635,7 +639,7 @@ private struct DirectURLRetrySheet: View {
                                         .autocorrectionDisabled()
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 10)
-                                        .editorialInsetSubCard()
+                                        .broInsetSubCard()
                                         .accessibilityIdentifier("downloads.retrySheet.cookieField")
 
                                     TextField("Referer", text: $draft.referer)
@@ -644,7 +648,7 @@ private struct DirectURLRetrySheet: View {
                                         .autocorrectionDisabled()
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 10)
-                                        .editorialInsetSubCard()
+                                        .broInsetSubCard()
                                         .accessibilityIdentifier("downloads.retrySheet.refererField")
 
                                     TextEditor(text: $draft.customHeaders)
@@ -654,7 +658,7 @@ private struct DirectURLRetrySheet: View {
                                         .scrollContentBackground(.hidden)
                                         .frame(minHeight: 60)
                                         .padding(6)
-                                        .editorialInsetSubCard()
+                                        .broInsetSubCard()
                                         .accessibilityIdentifier("downloads.retrySheet.customHeadersEditor")
                                 }
                             }
@@ -664,22 +668,22 @@ private struct DirectURLRetrySheet: View {
                     if !validationErrors.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(validationErrors, id: \.self) { err in
-                                InlineStatusBanner(message: err, style: .error)
+                                BroInlineStatusBanner(message: err, style: .error)
                             }
                         }
                         .accessibilityIdentifier("downloads.retrySheet.errorBanner")
                     }
 
                     if let submitError {
-                        InlineStatusBanner(message: submitError, style: .error)
+                        BroInlineStatusBanner(message: submitError, style: .error)
                             .accessibilityIdentifier("downloads.retrySheet.errorBanner")
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Retry with Fresh URL")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -691,7 +695,7 @@ private struct DirectURLRetrySheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                EditorialStickyFooterBar {
+                BroStickyFooterBar {
                     Button {
                         Task { await submitRetry() }
                     } label: {
@@ -706,7 +710,7 @@ private struct DirectURLRetrySheet: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .disabled(isSubmitting || draft.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("downloads.retrySheet.submitButton")
@@ -715,7 +719,7 @@ private struct DirectURLRetrySheet: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("downloads.retrySheet.root")
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isSubmitting)
     }
 

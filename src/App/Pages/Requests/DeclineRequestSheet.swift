@@ -33,17 +33,17 @@ struct DeclineRequestSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(message: errorMessage, style: .error)
+                        BroInlineStatusBanner(message: errorMessage, style: .error)
                             .accessibilityIdentifier("requests.declineSheet.errorBanner")
                     }
 
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Items to Decline",
                         trailing: "\(selectedItemIDs.count)/\(eligibleItems.count) selected"
                     ) {
-                        VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                        VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                             if eligibleItems.count > 1 {
                                 HStack {
                                     Button(selectedItemIDs.count == eligibleItems.count ? "Deselect All" : "Select All") {
@@ -55,7 +55,7 @@ struct DeclineRequestSheet: View {
                                         }
                                     }
                                     .font(.caption.weight(.bold))
-                                    .foregroundStyle(Color.watchAccent)
+                                    .foregroundStyle(BroColor.accent)
                                     Spacer()
                                 }
                             }
@@ -66,7 +66,7 @@ struct DeclineRequestSheet: View {
                         }
                     }
 
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Reason (Required)",
                         footer: "Shown directly to the requester."
                     ) {
@@ -78,7 +78,7 @@ struct DeclineRequestSheet: View {
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(spacing: 8) {
                                         ForEach(RequestUtils.declinePresets, id: \.self) { preset in
-                                            EditorialFilterChip(
+                                            BroFilterChip(
                                                 title: preset,
                                                 isSelected: trimmedReason == preset
                                             ) {
@@ -100,17 +100,17 @@ struct DeclineRequestSheet: View {
                                     .lineLimit(2...4)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                     .accessibilityIdentifier("requests.declineSheet.reasonField")
                             }
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Decline Request")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -124,7 +124,7 @@ struct DeclineRequestSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                EditorialStickyFooterBar {
+                BroStickyFooterBar {
                     Button(role: .destructive) {
                         Task { await submit() }
                     } label: {
@@ -139,14 +139,14 @@ struct DeclineRequestSheet: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registryDestructive)
+                    .buttonStyle(.broDestructive)
                     .controlSize(.large)
                     .disabled(!canSubmit)
                     .accessibilityIdentifier("requests.declineSheet.submitButton")
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isSubmitting)
         .onDisappear {
             store.clearIdempotencyConflictBanner()
@@ -168,7 +168,7 @@ struct DeclineRequestSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(isSelected ? Color.watchAccent : .secondary)
+                    .foregroundStyle(isSelected ? BroColor.accent : .secondary)
 
                 Text(WatchFormatting.episodeCode(season: item.season, episode: item.episode))
                     .font(.caption.weight(.bold).monospaced())
@@ -189,7 +189,7 @@ struct DeclineRequestSheet: View {
                 )
             }
             .padding(12)
-            .editorialInsetSubCard(highlighted: isSelected)
+            .broInsetSubCard(highlighted: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("requests.declineSheet.item.\(item.id)")

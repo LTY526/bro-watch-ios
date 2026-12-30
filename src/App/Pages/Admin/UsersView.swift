@@ -28,9 +28,9 @@ struct UsersView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+            VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                 if let feedbackMessage {
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         message: feedbackMessage,
                         style: .success,
                         onDismiss: { self.feedbackMessage = nil }
@@ -39,33 +39,34 @@ struct UsersView: View {
                 }
 
                 if let loadError {
-                    InlineStatusBanner(message: loadError, style: .error)
+                    BroInlineStatusBanner(message: loadError, style: .error)
                         .accessibilityIdentifier("admin.users.errorBanner")
                 }
 
                 if isLoading && users.isEmpty {
-                    EditorialCardContainer(title: "Accounts") {
+                    BroCardContainer(title: "Accounts") {
                         HStack {
                             Spacer()
                             ProgressView("Loading users…")
-                                .tint(Color.watchAccent)
+                                .tint(BroColor.accent)
                             Spacer()
                         }
                         .padding(.vertical, 24)
                     }
                 } else if users.isEmpty {
-                    EditorialEmptyStateCard(
+                    ContentUnavailableView(
+                        "No User Accounts",
                         systemImage: "person.2.fill",
-                        title: "No User Accounts",
-                        subtitle: "Tap the + button in the toolbar to create a user account."
+                        description: Text("Tap the + button in the toolbar to create a user account.")
                     )
+                    .padding(.vertical, BroSpacing.xxl)
                 } else {
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Accounts",
                         trailing: "\(users.count) total",
                         footer: "Password resets and role changes immediately revoke the user's active sessions."
                     ) {
-                        VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                        VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                             ForEach(users) { account in
                                 userRow(account)
                             }
@@ -73,10 +74,10 @@ struct UsersView: View {
                     }
                 }
             }
-            .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-            .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+            .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+            .padding(.vertical, BroLayoutMetrics.sectionSpacing)
         }
-        .background(Color.watchPaper.ignoresSafeArea())
+        .background(BroColor.paper.ignoresSafeArea())
         .navigationTitle("Users")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -166,9 +167,9 @@ struct UsersView: View {
             HStack(alignment: .center, spacing: 12) {
                 Text(String(account.username.prefix(1)).uppercased())
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color.watchAccent)
+                    .foregroundStyle(BroColor.accent)
                     .frame(width: 36, height: 36)
-                    .background(Color.watchAccent.opacity(0.14), in: Circle())
+                    .background(BroColor.accent.opacity(0.14), in: Circle())
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -178,16 +179,16 @@ struct UsersView: View {
                             .lineLimit(1)
 
                         if isSelf {
-                            StatusPillBadge("YOU", tint: Color.watchAccent)
+                            BroStatusPill("YOU", tint: BroColor.accent)
                         }
                     }
 
                     HStack(spacing: 6) {
-                        StatusPillBadge(
+                        BroStatusPill(
                             account.role.displayName.uppercased(),
-                            tint: account.role == .admin ? Color.watchAccent : .secondary,
+                            tint: account.role == .admin ? BroColor.accent : .secondary,
                             filled: account.role == .admin,
-                            filledForeground: Color.watchOnAccent
+                            filledForeground: BroColor.onAccent
                         )
 
                         if creditsEnabled, let credits = account.credits {
@@ -220,8 +221,8 @@ struct UsersView: View {
                         )
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registryOutline)
-                    .controlSize(.small)
+                    .buttonStyle(.broOutline)
+                    .controlSize(.regular)
                     .accessibilityIdentifier("admin.users.credits.\(account.id)")
                 }
 
@@ -232,8 +233,8 @@ struct UsersView: View {
                     Label("Edit", systemImage: "pencil")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.small)
+                .buttonStyle(.broOutline)
+                .controlSize(.regular)
                 .accessibilityIdentifier("admin.users.edit.\(account.id)")
 
                 Button(role: .destructive) {
@@ -242,15 +243,15 @@ struct UsersView: View {
                 } label: {
                     Image(systemName: "trash")
                 }
-                .buttonStyle(.registryOutline)
-                .controlSize(.small)
+                .buttonStyle(.broOutline)
+                .controlSize(.regular)
                 .disabled(!canDelete || isDeleting)
                 .accessibilityLabel(disabledReason ?? "Delete \(account.username)")
                 .accessibilityIdentifier("admin.users.delete.\(account.id)")
             }
         }
         .padding(12)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("admin.users.row.\(account.id)")
     }
@@ -266,7 +267,7 @@ struct UsersView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "envelope.fill")
                         .font(.caption)
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
 
                     Text(primaryEmail)
                         .font(.caption.monospaced())
@@ -275,7 +276,7 @@ struct UsersView: View {
                         .truncationMode(.middle)
 
                     if emailSummary.extraCount > 0 {
-                        StatusPillBadge("+\(emailSummary.extraCount)", tint: Color.watchAccent)
+                        BroStatusPill("+\(emailSummary.extraCount)", tint: BroColor.accent)
                     }
 
                     Spacer(minLength: 4)
@@ -288,12 +289,12 @@ struct UsersView: View {
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    Color.watchPaper.opacity(0.6),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    BroColor.paper.opacity(0.6),
+                    in: RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: BroRadius.sm, style: .continuous)
+                        .stroke(BroColor.border, lineWidth: BroBorder.standard)
                 )
             }
             .buttonStyle(.plain)
@@ -320,7 +321,7 @@ struct UsersView: View {
     @ViewBuilder
     private func creditBadge(for account: UserDTO, credits: CreditSummaryDTO) -> some View {
         if account.role == .admin || credits.unlimited {
-            StatusPillBadge("∞", tint: Color.watchAccent)
+            BroStatusPill("∞", tint: BroColor.accent)
         } else {
             let balance = credits.balance ?? 0
             let daily = credits.dailyAllowance ?? credits.defaultDailyCredits
@@ -328,10 +329,10 @@ struct UsersView: View {
                 Text("\(balance) / \(daily)")
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(balance == 0 ? Color.red : Color.secondary)
+                    .foregroundStyle(balance == 0 ? BroColor.statusNegative : Color.secondary)
 
                 if credits.dailyAllowanceOverride != nil {
-                    StatusPillBadge("OVERRIDE", tint: Color.watchAccent)
+                    BroStatusPill("OVERRIDE", tint: BroColor.accent)
                 }
             }
         }
@@ -405,13 +406,13 @@ private struct CreateUserSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(message: errorMessage, style: .error)
+                        BroInlineStatusBanner(message: errorMessage, style: .error)
                             .accessibilityIdentifier("admin.users.create.error")
                     }
 
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Account Details",
                         footer: "Usernames must be 2–64 characters (letters, numbers, ., -, _). Passwords require at least 8 characters."
                     ) {
@@ -426,7 +427,7 @@ private struct CreateUserSheet: View {
                                     .autocorrectionDisabled()
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                     .accessibilityIdentifier("admin.users.create.usernameField")
                             }
 
@@ -438,7 +439,7 @@ private struct CreateUserSheet: View {
                                     .font(.subheadline)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                     .accessibilityIdentifier("admin.users.create.passwordField")
                             }
 
@@ -456,11 +457,11 @@ private struct CreateUserSheet: View {
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Create User")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -478,12 +479,13 @@ private struct CreateUserSheet: View {
                             Text("Create")
                         }
                     }
+                    .broConfirmToolbarStyle(enabled: canCreate)
                     .disabled(!canCreate)
                     .accessibilityIdentifier("admin.users.create.submitButton")
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isSaving)
     }
 
@@ -557,13 +559,13 @@ private struct EditUserSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let errorMessage {
-                        InlineStatusBanner(message: errorMessage, style: .error)
+                        BroInlineStatusBanner(message: errorMessage, style: .error)
                             .accessibilityIdentifier("admin.users.edit.error")
                     }
 
-                    InlineStatusBanner(
+                    BroInlineStatusBanner(
                         title: "Active sessions will be revoked",
                         message: isSelf
                             ? "Changing your own password or role revokes all your active sessions immediately and prompts you to sign in again."
@@ -571,7 +573,7 @@ private struct EditUserSheet: View {
                         style: .warning
                     )
 
-                    EditorialCardContainer(
+                    BroCardContainer(
                         title: "Role & Password",
                         footer: isSoleAdmin
                             ? "You are the sole remaining admin and cannot demote yourself."
@@ -599,17 +601,17 @@ private struct EditUserSheet: View {
                                     .font(.subheadline)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
-                                    .editorialInsetSubCard()
+                                    .broInsetSubCard()
                                     .accessibilityIdentifier("admin.users.edit.passwordField")
                             }
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Edit \(target.username)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -627,12 +629,13 @@ private struct EditUserSheet: View {
                             Text("Save")
                         }
                     }
+                    .broConfirmToolbarStyle(enabled: canSave)
                     .disabled(!canSave)
                     .accessibilityIdentifier("admin.users.edit.submitButton")
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
         .interactiveDismissDisabled(isSaving)
     }
 
@@ -702,9 +705,9 @@ private struct UserEmailsSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if !emailEnabled {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: "Outbound email notifications are currently disabled in Settings. Saved addresses remain visible here.",
                             style: .warning
                         )
@@ -712,18 +715,19 @@ private struct UserEmailsSheet: View {
                     }
 
                     if account.emails.isEmpty {
-                        EditorialEmptyStateCard(
+                        ContentUnavailableView(
+                            "No Registered Emails",
                             systemImage: "envelope.badge.shield.half.filled",
-                            title: "No Registered Emails",
-                            subtitle: "\(account.username) has not saved any notification emails yet."
+                            description: Text("\(account.username) has not saved any notification emails yet.")
                         )
+                        .padding(.vertical, BroSpacing.xxl)
                     } else {
-                        EditorialCardContainer(
+                        BroCardContainer(
                             title: account.username,
                             trailing: "\(account.emails.count) saved",
                             footer: "Notification emails are managed by each user in their Account settings."
                         ) {
-                            VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
+                            VStack(spacing: BroLayoutMetrics.insetRowSpacing) {
                                 ForEach(account.emails) { item in
                                     emailRow(item)
                                 }
@@ -741,18 +745,18 @@ private struct UserEmailsSheet: View {
                                         )
                                         .frame(maxWidth: .infinity)
                                     }
-                                    .buttonStyle(.registryOutline)
-                                    .controlSize(.small)
+                                    .buttonStyle(.broOutline)
+                                    .controlSize(.regular)
                                     .accessibilityIdentifier("admin.userEmails.copyAllButton")
                                 }
                             }
                         }
                     }
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .navigationTitle("Registered Emails")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -762,7 +766,7 @@ private struct UserEmailsSheet: View {
                 }
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
     }
 
     private func emailRow(_ item: UserEmailDTO) -> some View {
@@ -780,13 +784,13 @@ private struct UserEmailsSheet: View {
                         if let label = item.label, !label.isEmpty {
                             Text(label)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(Color.watchAccent)
+                                .foregroundStyle(BroColor.accent)
                         }
                         if item.isDefault {
-                            StatusPillBadge("DEFAULT", tint: Color.watchAccent)
+                            BroStatusPill("DEFAULT", tint: BroColor.accent)
                         }
                         if account.role == .admin && item.receiveAdminAlerts {
-                            StatusPillBadge("ADMIN ALERTS", tint: .secondary)
+                            BroStatusPill("ADMIN ALERTS", tint: .secondary)
                         }
                     }
                 }
@@ -805,7 +809,7 @@ private struct UserEmailsSheet: View {
             } label: {
                 Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isCopied ? Color.watchAccent : .secondary)
+                    .foregroundStyle(isCopied ? BroColor.accent : .secondary)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -815,7 +819,7 @@ private struct UserEmailsSheet: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .editorialInsetSubCard()
+        .broInsetSubCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("admin.userEmails.row.\(item.id)")
     }

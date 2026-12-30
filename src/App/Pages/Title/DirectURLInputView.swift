@@ -49,7 +49,7 @@ struct DirectURLInputView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: EditorialLayoutMetrics.sectionSpacing) {
+        VStack(alignment: .leading, spacing: BroLayoutMetrics.sectionSpacing) {
             urlInputCard
             headersCard
             probeControlsCard
@@ -75,7 +75,7 @@ struct DirectURLInputView: View {
     // MARK: - Cards
 
     private var urlInputCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: provider.displayName,
             trailing: entries.isEmpty ? nil : "\(entries.count) parsed",
             footer: "One per line: https://... or filename.mp4 | https://..."
@@ -102,13 +102,13 @@ struct DirectURLInputView: View {
                         reparseURLs(next)
                     }
             }
-            .editorialInsetSubCard()
+            .broInsetSubCard()
         }
     }
 
     private var headersCard: some View {
         let count = parsedHeaders.headers?.count ?? 0
-        return EditorialCardContainer(
+        return BroCardContainer(
             title: "Optional Request Headers",
             trailing: count > 0 ? "\(count) set" : (headersExpanded ? "Hide" : "Optional")
         ) {
@@ -121,7 +121,7 @@ struct DirectURLInputView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "lock.doc")
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
                         Text(count > 0 ? "\(count) header\(count == 1 ? "" : "s") attached to requests" : "Add User-Agent, Cookie, Referer, or custom headers")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.primary)
@@ -133,7 +133,7 @@ struct DirectURLInputView: View {
                     }
                     .padding(10)
                     .frame(minHeight: 44)
-                    .editorialInsetSubCard(highlighted: count > 0)
+                    .broInsetSubCard(highlighted: count > 0)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("directUrls.headersToggleButton")
@@ -151,7 +151,7 @@ struct DirectURLInputView: View {
                                 .autocorrectionDisabled()
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 10)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                                 .accessibilityIdentifier("directUrls.cookieField")
                         }
                         headerField(label: "Referer", placeholder: "https://…", text: $referer, id: "directUrls.refererField")
@@ -167,7 +167,7 @@ struct DirectURLInputView: View {
                                 .scrollContentBackground(.hidden)
                                 .frame(minHeight: 64)
                                 .padding(6)
-                                .editorialInsetSubCard()
+                                .broInsetSubCard()
                                 .accessibilityIdentifier("directUrls.customHeadersEditor")
                         }
                     }
@@ -177,14 +177,14 @@ struct DirectURLInputView: View {
     }
 
     private var probeControlsCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Link Handling",
             footer: "URLs are only probed when you tap Probe URLs so single-use or rate-limited links are never burned automatically."
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Skip redirect pre-probe (recommended)", isOn: $skipRedirectResolve)
                     .font(.subheadline.weight(.medium))
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .accessibilityIdentifier("directUrls.skipRedirectToggle")
 
                 Button {
@@ -201,7 +201,7 @@ struct DirectURLInputView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registryOutline)
+                .buttonStyle(.broOutline)
                 .disabled(!canProbe)
                 .accessibilityIdentifier("directUrls.probeButton")
             }
@@ -211,20 +211,20 @@ struct DirectURLInputView: View {
     private var errorsCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(parseErrors, id: \.self) { err in
-                InlineStatusBanner(message: err, style: .error)
+                BroInlineStatusBanner(message: err, style: .error)
             }
             ForEach(parsedHeaders.errors, id: \.self) { err in
-                InlineStatusBanner(message: err, style: .error)
+                BroInlineStatusBanner(message: err, style: .error)
             }
             if let probeError {
-                InlineStatusBanner(message: probeError, style: .error)
+                BroInlineStatusBanner(message: probeError, style: .error)
             }
         }
         .accessibilityIdentifier("directUrls.errorBanner")
     }
 
     private var missingExtensionWarningCard: some View {
-        InlineStatusBanner(
+        BroInlineStatusBanner(
             title: "\(missingExtensionCount) URL\(missingExtensionCount == 1 ? "" : "s") missing a file extension",
             message: "Extensionless video URLs can fail media validation. Tap Probe URLs to detect metadata, or choose a container extension (.mp4 / .mkv) below.",
             style: .warning
@@ -233,7 +233,7 @@ struct DirectURLInputView: View {
     }
 
     private var parsedEntriesCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Parsed Links",
             trailing: "\(entries.count)"
         ) {
@@ -259,17 +259,17 @@ struct DirectURLInputView: View {
 
                     FlowChipsLayout(spacing: 5) {
                         if let effectiveExt {
-                            StatusPillBadge(effectiveExt, tint: Color.watchAccent)
+                            BroStatusPill(effectiveExt, tint: BroColor.accent)
                         } else {
-                            StatusPillBadge("NO EXT", tint: .orange)
+                            BroStatusPill("NO EXT", tint: BroColor.statusWarning)
                         }
                         if let sizeBytes = entry.sizeBytes, sizeBytes > 0 {
-                            StatusPillBadge(WatchFormatting.byteSize(sizeBytes), tint: .secondary)
+                            BroStatusPill(WatchFormatting.byteSize(sizeBytes), tint: .secondary)
                         }
                         if entry.probeStatus == .ok {
-                            StatusPillBadge("PROBED", tint: .green)
+                            BroStatusPill("PROBED", tint: BroColor.statusPositive)
                         } else if entry.probeStatus == .error {
-                            StatusPillBadge("PROBE FAILED", tint: .red)
+                            BroStatusPill("PROBE FAILED", tint: BroColor.statusNegative)
                         }
                     }
                 }
@@ -279,7 +279,7 @@ struct DirectURLInputView: View {
             if let probeErr = entry.probeError {
                 Text(probeErr)
                     .font(.caption2)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(BroColor.statusNegative)
             }
 
             if needsExt || entry.extensionOverride != nil {
@@ -312,24 +312,24 @@ struct DirectURLInputView: View {
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.caption2)
                         }
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .frame(minHeight: 34)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                     }
                     .accessibilityIdentifier("directUrls.extPicker.\(entry.lineNumber)")
                 }
             }
         }
         .padding(11)
-        .editorialInsetSubCard(highlighted: entry.probeStatus == .ok)
+        .broInsetSubCard(highlighted: entry.probeStatus == .ok)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("directUrls.entry.\(entry.lineNumber)")
     }
 
     private var proceedCard: some View {
-        EditorialCardContainer(title: "Continue to Episode Mapper") {
+        BroCardContainer(title: "Continue to Episode Mapper") {
             Button {
                 AppHaptics.selection()
                 let candidates = ExternalFulfillmentUtils.buildDirectURLCandidates(
@@ -347,7 +347,7 @@ struct DirectURLInputView: View {
                 )
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.registry)
+            .buttonStyle(.bro)
             .controlSize(.large)
             .disabled(!canProceed)
             .accessibilityIdentifier("directUrls.proceedButton")
@@ -365,7 +365,7 @@ struct DirectURLInputView: View {
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
                 .accessibilityIdentifier(id)
         }
     }

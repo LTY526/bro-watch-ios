@@ -41,9 +41,9 @@ struct UserCreditsSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: EditorialLayoutMetrics.sectionSpacing) {
+                VStack(spacing: BroLayoutMetrics.sectionSpacing) {
                     if let feedbackMessage {
-                        InlineStatusBanner(
+                        BroInlineStatusBanner(
                             message: feedbackMessage,
                             style: .success,
                             onDismiss: { self.feedbackMessage = nil }
@@ -52,7 +52,7 @@ struct UserCreditsSheet: View {
                     }
 
                     if let loadError {
-                        InlineStatusBanner(message: loadError, style: .error)
+                        BroInlineStatusBanner(message: loadError, style: .error)
                     }
 
                     summaryCard
@@ -64,11 +64,11 @@ struct UserCreditsSheet: View {
 
                     ledgerCard
                 }
-                .padding(.horizontal, EditorialLayoutMetrics.screenHorizontalPadding)
-                .padding(.vertical, EditorialLayoutMetrics.sectionSpacing)
+                .padding(.horizontal, BroLayoutMetrics.screenHorizontalPadding)
+                .padding(.vertical, BroLayoutMetrics.sectionSpacing)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Color.watchPaper.ignoresSafeArea())
+            .background(BroColor.paper.ignoresSafeArea())
             .refreshable {
                 await loadPage(1, replace: true)
             }
@@ -80,7 +80,7 @@ struct UserCreditsSheet: View {
                         .accessibilityIdentifier("admin.userCredits.doneButton")
                 }
             }
-            .keyboardDoneToolbar()
+            .broKeyboardDoneToolbar()
             .task {
                 if let initial = targetUser.credits {
                     summary = initial
@@ -91,23 +91,23 @@ struct UserCreditsSheet: View {
                 await loadPage(1, replace: true)
             }
         }
-        .tint(Color.watchAccent)
+        .tint(BroColor.accent)
     }
 
     private var summaryCard: some View {
-        EditorialCardContainer(title: "Current Balance") {
+        BroCardContainer(title: "Current Balance") {
             if let summary {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(summary.unlimited ? "∞ Unlimited" : "\(summary.balance ?? 0) / \(summary.dailyAllowance ?? summary.defaultDailyCredits)")
                             .font(.title2.weight(.bold))
                             .monospacedDigit()
-                            .foregroundStyle(Color.watchAccent)
+                            .foregroundStyle(BroColor.accent)
 
                         Spacer()
 
                         if let override = summary.dailyAllowanceOverride {
-                            StatusPillBadge("Override: \(override)/day", tint: Color.watchAccent)
+                            BroStatusPill("Override: \(override)/day", tint: BroColor.accent)
                         }
                     }
 
@@ -129,10 +129,10 @@ struct UserCreditsSheet: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .editorialInsetSubCard()
+                .broInsetSubCard()
             } else {
                 ProgressView()
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             }
@@ -141,13 +141,13 @@ struct UserCreditsSheet: View {
     }
 
     private var adjustCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Manual Adjustment",
             footer: "Use positive values to grant credits or negative values to deduct (balance cannot drop below 0)."
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 if let adjustError {
-                    InlineStatusBanner(message: adjustError, style: .error)
+                    BroInlineStatusBanner(message: adjustError, style: .error)
                 }
 
                 HStack(spacing: 8) {
@@ -162,7 +162,7 @@ struct UserCreditsSheet: View {
                                 .monospacedDigit()
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 7)
-                                .editorialInsetSubCard(highlighted: adjustDeltaInput == (preset > 0 ? "+\(preset)" : "\(preset)"))
+                                .broInsetSubCard(highlighted: adjustDeltaInput == (preset > 0 ? "+\(preset)" : "\(preset)"))
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("admin.userCredits.preset.\(preset)")
@@ -178,14 +178,14 @@ struct UserCreditsSheet: View {
                         .keyboardType(.numbersAndPunctuation)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.userCredits.deltaField")
                 }
 
                 if let preview = adjustPreview {
                     Text("Resulting balance: \(currentBalance) → \(preview.nextBalance)")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.watchAccent)
+                        .foregroundStyle(BroColor.accent)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -196,7 +196,7 @@ struct UserCreditsSheet: View {
                         .font(.subheadline)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.userCredits.noteField")
                 }
 
@@ -206,7 +206,7 @@ struct UserCreditsSheet: View {
                     Text(isSavingAdjust ? "Applying…" : "Apply Adjustment")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.registry)
+                .buttonStyle(.bro)
                 .controlSize(.large)
                 .disabled(isSavingAdjust || adjustDeltaInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("admin.userCredits.applyAdjustButton")
@@ -215,13 +215,13 @@ struct UserCreditsSheet: View {
     }
 
     private var overrideCard: some View {
-        EditorialCardContainer(
+        BroCardContainer(
             title: "Daily Allowance Override",
             footer: "Leave blank to inherit the server default (\(summary?.defaultDailyCredits ?? 5))."
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 if let overrideError {
-                    InlineStatusBanner(message: overrideError, style: .error)
+                    BroInlineStatusBanner(message: overrideError, style: .error)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -233,7 +233,7 @@ struct UserCreditsSheet: View {
                         .keyboardType(.numberPad)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .editorialInsetSubCard()
+                        .broInsetSubCard()
                         .accessibilityIdentifier("admin.userCredits.overrideField")
                 }
 
@@ -246,7 +246,7 @@ struct UserCreditsSheet: View {
                             Text("Reset to Default")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.registryOutline)
+                        .buttonStyle(.broOutline)
                         .controlSize(.large)
                         .disabled(isSavingOverride)
                         .accessibilityIdentifier("admin.userCredits.clearOverrideButton")
@@ -258,7 +258,7 @@ struct UserCreditsSheet: View {
                         Text(isSavingOverride ? "Saving…" : "Save Override")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.registry)
+                    .buttonStyle(.bro)
                     .controlSize(.large)
                     .disabled(isSavingOverride)
                     .accessibilityIdentifier("admin.userCredits.saveOverrideButton")
@@ -267,42 +267,54 @@ struct UserCreditsSheet: View {
         }
     }
 
+    @ViewBuilder
     private var ledgerCard: some View {
-        EditorialCardContainer(
-            title: "Credit Ledger",
-            trailing: pagination.map { "\($0.total) entries" }
-        ) {
-            if isLoading && entries.isEmpty {
+        if isLoading && entries.isEmpty {
+            BroCardContainer(title: "Credit Ledger") {
                 ProgressView()
-                    .tint(Color.watchAccent)
+                    .tint(BroColor.accent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
-            } else if entries.isEmpty {
-                EditorialEmptyStateCard(
+            }
+        } else if entries.isEmpty {
+            BroCardContainer(title: "Credit Ledger") {
+                ContentUnavailableView(
+                    "No Credit Activity Yet",
                     systemImage: "sparkles",
-                    title: "No Credit Activity Yet",
-                    subtitle: "Credit grants, daily refills, and request spends will appear here.",
-                    inSurface: false
+                    description: Text("Credit grants, daily refills, and request spends will appear here.")
                 )
-            } else {
-                VStack(spacing: EditorialLayoutMetrics.insetRowSpacing) {
-                    ForEach(entries) { entry in
+                .padding(.vertical, BroSpacing.sm)
+            }
+        } else {
+            VStack(spacing: BroSpacing.md) {
+                BroTableSection("Credit Ledger") {
+                    if let pagination {
+                        Text("\(pagination.total) entries")
+                            .font(BroTypography.chipLabel)
+                            .foregroundStyle(BroColor.accent)
+                    }
+                } content: {
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         CreditLedgerRow(
                             entry: entry,
                             serverTimezone: summary?.serverTimezone
                         )
-                    }
-
-                    if let pagination, pagination.page < pagination.totalPages {
-                        Button {
-                            Task { await loadPage(pagination.page + 1, replace: false) }
-                        } label: {
-                            Text(isLoadingMore ? "Loading…" : "Load More")
-                                .frame(maxWidth: .infinity)
+                        if index < entries.count - 1 {
+                            Divider()
+                                .padding(.leading, BroSpacing.lg)
                         }
-                        .buttonStyle(.registryOutline)
-                        .disabled(isLoadingMore)
                     }
+                }
+
+                if let pagination, pagination.page < pagination.totalPages {
+                    Button {
+                        Task { await loadPage(pagination.page + 1, replace: false) }
+                    } label: {
+                        Text(isLoadingMore ? "Loading…" : "Load More")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.broOutline)
+                    .disabled(isLoadingMore)
                 }
             }
         }
