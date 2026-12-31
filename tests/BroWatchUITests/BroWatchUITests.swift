@@ -15,22 +15,6 @@ final class BroWatchUITests: XCTestCase {
         return app
     }
 
-    /// Taps a tab bar item, first expanding the iOS 26 scroll-minimized tab bar pill when collapsed.
-    @MainActor
-    private func tapTab(_ title: String, in app: XCUIApplication) {
-        let target = app.tabBars.buttons[title]
-        if !target.exists {
-            let collapsedPill = app.tabBars.buttons.matching(
-                NSPredicate(format: "value == %@", "Collapsed")
-            ).firstMatch
-            if collapsedPill.waitForExistence(timeout: 2) {
-                collapsedPill.tap()
-            }
-        }
-        XCTAssertTrue(target.waitForExistence(timeout: 5), "Expected tab '\(title)' to exist")
-        target.tap()
-    }
-
     @MainActor
     func testConnectValidationAdminChromeInboxCreditsAccountAndSignOut() {
         let app = launchApp(appearance: "dark", scenario: "admin")
@@ -439,7 +423,7 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["discover.searchResult.tt15239678"].waitForExistence(timeout: 5))
 
         // Switch to Requests tab ("My Requests" for standard user, L9), open pending request #42, and cancel it
-        tapTab("Requests", in: app)
+        app.tabBars.buttons["Requests"].tap()
         XCTAssertTrue(app.navigationBars["My Requests"].waitForExistence(timeout: 5))
         let pendingCard = app.buttons["requests.card.42"]
         XCTAssertTrue(pendingCard.waitForExistence(timeout: 5))
@@ -726,7 +710,7 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["downloads.cancel.602"].waitForExistence(timeout: 5))
 
         // Direct Download from Discover -> Title Detail -> SourcePickerSheet -> FolderBrowserSheet
-        tapTab("Discover", in: app)
+        app.tabBars.buttons["Discover"].tap()
         let duneCard = app.buttons["discover.card.tt15239678"]
         XCTAssertTrue(duneCard.waitForExistence(timeout: 5))
         duneCard.tap()
@@ -1197,7 +1181,7 @@ final class BroWatchUITests: XCTestCase {
             try saveScreenshot("\(mode)-subtitles-settings.png")
 
             // 2. Title Detail (The Matrix - in Jellyfin so Find Subtitles enabled) + Standalone SubtitlePickerSheet
-            tapTab("Discover", in: app)
+            app.tabBars.buttons["Discover"].tap()
             let matrixCard = app.buttons["discover.card.tt0133093"]
             XCTAssertTrue(matrixCard.waitForExistence(timeout: 5))
             matrixCard.tap()
@@ -1603,7 +1587,7 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["downloads.card.604"].waitForExistence(timeout: 5))
 
         // 2. Discover -> Dune: Part Two -> SourcePickerSheet -> OpenList browse + Episode Mapper submit
-        tapTab("Discover", in: app)
+        app.tabBars.buttons["Discover"].tap()
         let duneCard = app.buttons["discover.card.tt15239678"]
         XCTAssertTrue(duneCard.waitForExistence(timeout: 5))
         duneCard.tap()
@@ -1690,143 +1674,5 @@ final class BroWatchUITests: XCTestCase {
         XCTAssertTrue(mapperSubmitBtn.isEnabled)
         mapperSubmitBtn.tap()
         XCTAssertTrue(app.descendants(matching: .any)["title.downloadFeedbackBanner"].waitForExistence(timeout: 5))
-    }
-
-    @MainActor
-    func testTabBarMinimizesOnScrollDownAndExpandsForAdminAndStandardUser() {
-        let collapsedPredicate = NSPredicate(format: "value == %@", "Collapsed")
-
-        // 1. Standard user (3 tabs: Discover, Requests, Account) in Light mode
-        let userApp = launchApp(appearance: "light", scenario: "user")
-        let userUrlField = userApp.textFields["connect.urlField"]
-        XCTAssertTrue(userUrlField.waitForExistence(timeout: 5))
-        userUrlField.tap()
-        userUrlField.typeText("https://watch.example.com")
-        userApp.buttons["connect.submitButton"].tap()
-
-        let userUsernameField = userApp.textFields["login.usernameField"]
-        XCTAssertTrue(userUsernameField.waitForExistence(timeout: 5))
-        userUsernameField.tap()
-        userUsernameField.typeText("alex")
-        let userPasswordField = userApp.secureTextFields["login.passwordField"]
-        userPasswordField.tap()
-        userPasswordField.typeText("password123")
-        userApp.buttons["login.submitButton"].tap()
-
-        XCTAssertTrue(userApp.tabBars.buttons["Discover"].waitForExistence(timeout: 5))
-        XCTAssertTrue(userApp.tabBars.buttons["Requests"].exists)
-        XCTAssertTrue(userApp.tabBars.buttons["Account"].exists)
-        XCTAssertFalse(userApp.tabBars.buttons["Downloads"].exists)
-        XCTAssertFalse(userApp.tabBars.buttons["Admin"].exists)
-
-        // Wait for Requests pending badge to load before collapsing
-        let userRequestsTab = userApp.tabBars.buttons["Requests"]
-        let userBadgePredicate = NSPredicate(format: "value CONTAINS %@", "item")
-        expectation(for: userBadgePredicate, evaluatedWith: userRequestsTab)
-        waitForExpectations(timeout: 5)
-        let userInitialRequestsBadge = userRequestsTab.value as? String
-
-        // Switch to Account tab (tall scrollable view in standard-user shell) and scroll down to collapse tab bar
-        userApp.tabBars.buttons["Account"].tap()
-        XCTAssertTrue(userApp.descendants(matching: .any)["account.emailTargetsCard"].waitForExistence(timeout: 5))
-        for _ in 0..<4 where !userApp.tabBars.buttons.matching(collapsedPredicate).firstMatch.exists {
-            userApp.swipeUp()
-        }
-        let userCollapsedPill = userApp.tabBars.buttons.matching(collapsedPredicate).firstMatch
-        XCTAssertTrue(
-            userCollapsedPill.waitForExistence(timeout: 3),
-            "Expected standard-user tab bar to minimize on scroll down"
-        )
-        XCTAssertEqual(userCollapsedPill.label, "Account")
-
-        // Tapping collapsed pill re-expands tab bar with Requests badge intact
-        userCollapsedPill.tap()
-        XCTAssertTrue(userApp.tabBars.buttons["Discover"].waitForExistence(timeout: 5))
-        XCTAssertTrue(userApp.tabBars.buttons["Requests"].exists)
-        XCTAssertTrue(userApp.tabBars.buttons["Account"].exists)
-        XCTAssertEqual(userApp.tabBars.buttons["Requests"].value as? String, userInitialRequestsBadge)
-
-        // Scrolling down collapses again, and scrolling up re-expands
-        for _ in 0..<4 where !userApp.tabBars.buttons.matching(collapsedPredicate).firstMatch.exists {
-            userApp.swipeUp()
-        }
-        XCTAssertTrue(userApp.tabBars.buttons.matching(collapsedPredicate).firstMatch.waitForExistence(timeout: 3))
-        for _ in 0..<4 where !userApp.tabBars.buttons["Discover"].exists {
-            userApp.swipeDown()
-        }
-        XCTAssertTrue(userApp.tabBars.buttons["Discover"].waitForExistence(timeout: 5))
-        XCTAssertTrue(userApp.tabBars.buttons["Requests"].exists)
-        XCTAssertEqual(userApp.tabBars.buttons["Requests"].value as? String, userInitialRequestsBadge)
-        userApp.terminate()
-
-        // 2. Admin (4 tabs: Discover, Requests, Downloads, Admin) in Dark mode
-        let adminApp = launchApp(appearance: "dark", scenario: "admin")
-        let adminUrlField = adminApp.textFields["connect.urlField"]
-        XCTAssertTrue(adminUrlField.waitForExistence(timeout: 5))
-        adminUrlField.tap()
-        adminUrlField.typeText("https://watch.example.com")
-        adminApp.buttons["connect.submitButton"].tap()
-
-        let adminUsernameField = adminApp.textFields["login.usernameField"]
-        XCTAssertTrue(adminUsernameField.waitForExistence(timeout: 5))
-        adminUsernameField.tap()
-        adminUsernameField.typeText("admin")
-        let adminPasswordField = adminApp.secureTextFields["login.passwordField"]
-        adminPasswordField.tap()
-        adminPasswordField.typeText("12345")
-        adminApp.buttons["login.submitButton"].tap()
-
-        XCTAssertTrue(adminApp.tabBars.buttons["Discover"].waitForExistence(timeout: 5))
-        XCTAssertTrue(adminApp.tabBars.buttons["Requests"].exists)
-        XCTAssertTrue(adminApp.tabBars.buttons["Downloads"].exists)
-        XCTAssertTrue(adminApp.tabBars.buttons["Admin"].exists)
-        XCTAssertFalse(adminApp.tabBars.buttons["Account"].exists)
-
-        // Wait for both Requests and Downloads badges to populate
-        let adminRequestsTab = adminApp.tabBars.buttons["Requests"]
-        let adminDownloadsTab = adminApp.tabBars.buttons["Downloads"]
-        expectation(for: userBadgePredicate, evaluatedWith: adminRequestsTab)
-        expectation(for: userBadgePredicate, evaluatedWith: adminDownloadsTab)
-        waitForExpectations(timeout: 5)
-        let adminInitialRequestsBadge = adminRequestsTab.value as? String
-        let adminInitialDownloadsBadge = adminDownloadsTab.value as? String
-
-        // Switch to Downloads -> History (tall scrollable list), collapse on scroll down
-        adminDownloadsTab.tap()
-        let historySegment = adminApp.segmentedControls["downloads.segmentPicker"].buttons.element(boundBy: 1)
-        XCTAssertTrue(historySegment.waitForExistence(timeout: 5))
-        historySegment.tap()
-        XCTAssertTrue(adminApp.descendants(matching: .any)["downloads.card.602"].waitForExistence(timeout: 5))
-
-        for _ in 0..<4 where !adminApp.tabBars.buttons.matching(collapsedPredicate).firstMatch.exists {
-            adminApp.swipeUp()
-        }
-        let adminCollapsedPill = adminApp.tabBars.buttons.matching(collapsedPredicate).firstMatch
-        XCTAssertTrue(
-            adminCollapsedPill.waitForExistence(timeout: 3),
-            "Expected admin Downloads tab bar to minimize on scroll down"
-        )
-        XCTAssertEqual(adminCollapsedPill.label, "Downloads")
-
-        // Tap collapsed pill -> all 4 admin tabs re-appear with both badges intact
-        adminCollapsedPill.tap()
-        XCTAssertTrue(adminApp.tabBars.buttons["Discover"].waitForExistence(timeout: 5))
-        XCTAssertTrue(adminApp.tabBars.buttons["Requests"].exists)
-        XCTAssertTrue(adminApp.tabBars.buttons["Downloads"].exists)
-        XCTAssertTrue(adminApp.tabBars.buttons["Admin"].exists)
-        XCTAssertEqual(adminApp.tabBars.buttons["Requests"].value as? String, adminInitialRequestsBadge)
-        XCTAssertEqual(adminApp.tabBars.buttons["Downloads"].value as? String, adminInitialDownloadsBadge)
-
-        // Scroll down -> scroll up re-expands admin tab bar cleanly
-        for _ in 0..<4 where !adminApp.tabBars.buttons.matching(collapsedPredicate).firstMatch.exists {
-            adminApp.swipeUp()
-        }
-        XCTAssertTrue(adminApp.tabBars.buttons.matching(collapsedPredicate).firstMatch.waitForExistence(timeout: 3))
-        for _ in 0..<4 where !adminApp.tabBars.buttons["Discover"].exists {
-            adminApp.swipeDown()
-        }
-        XCTAssertTrue(adminApp.tabBars.buttons["Discover"].waitForExistence(timeout: 5))
-        XCTAssertEqual(adminApp.tabBars.buttons["Requests"].value as? String, adminInitialRequestsBadge)
-        XCTAssertEqual(adminApp.tabBars.buttons["Downloads"].value as? String, adminInitialDownloadsBadge)
     }
 }
