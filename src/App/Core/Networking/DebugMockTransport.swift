@@ -196,12 +196,11 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         }
 
         if url.path == "/api/downloads/events" || url.path == "/api/requests/events" {
-            let response = HTTPURLResponse(
+            let response = Self.makeHTTPResponse(
                 url: url,
                 statusCode: 200,
-                httpVersion: "HTTP/1.1",
                 headerFields: ["Content-Type": "text/event-stream; charset=utf-8"]
-            )!
+            )
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(": connected\n\n".utf8))
             // Keep SSE stream open until stopLoading() so UI tests stay cleanly connected.
@@ -211,12 +210,11 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         if url.path.hasPrefix("/mock-artwork/") {
             let slug = url.lastPathComponent.replacingOccurrences(of: ".png", with: "")
             let data = Self.mockArtworkPNG(for: slug)
-            let response = HTTPURLResponse(
+            let response = Self.makeHTTPResponse(
                 url: url,
                 statusCode: 200,
-                httpVersion: "HTTP/1.1",
                 headerFields: ["Content-Type": "image/png"]
-            )!
+            )
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
@@ -993,7 +991,9 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         case ("GET", let path) where path.hasPrefix("/api/users/") && path.hasSuffix("/credits"):
             let idStr = path.replacingOccurrences(of: "/api/users/", with: "").replacingOccurrences(of: "/credits", with: "")
             let id = Int(idStr) ?? 2
-            let target = state.users.first(where: { $0.id == id }) ?? state.users.last!
+            guard let target = state.users.first(where: { $0.id == id }) ?? state.users.last else {
+                return json(url: url, status: 404, body: #"{"error":"User not found"}"#)
+            }
             let summary = target.credits ?? CreditSummaryDTO(
                 enabled: true, unlimited: target.role == .admin, balance: target.role == .admin ? nil : 4,
                 dailyAllowance: target.role == .admin ? nil : 5, dailyAllowanceOverride: nil,
@@ -1634,7 +1634,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let rawRequested = components?.queryItems?.first(where: { $0.name == "path" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if scope == "filesystem" {
-                let requested = (rawRequested?.isEmpty == false ? rawRequested! : "/")
+                let requested = rawRequested.flatMap { $0.isEmpty ? nil : $0 } ?? "/"
                 let parentPath: String?
                 if requested == "/" {
                     parentPath = nil
@@ -1681,7 +1681,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
                 )
             }
 
-            let requested = (rawRequested?.isEmpty == false ? rawRequested! : "/media/movies")
+            let requested = rawRequested.flatMap { $0.isEmpty ? nil : $0 } ?? "/media/movies"
             let mountRoot = requested.hasPrefix("/media/tv") ? "/media/tv" : "/media/movies"
             let parentPath: String? = (requested == mountRoot) ? nil : mountRoot
             var dirs: [MediaDirEntry] = []
@@ -1735,7 +1735,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let originalFilename = (obj["originalFilename"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let mountRoot = baseDir.hasPrefix("/media/tv") ? "/media/tv" : "/media/movies"
             if fileRole == "uncategorized" {
-                let rawName = (originalFilename?.isEmpty == false ? originalFilename! : "extra_file")
+                let rawName = originalFilename.flatMap { $0.isEmpty ? nil : $0 } ?? "extra_file"
                 let dirPath = "\(baseDir)/\(title)"
                 let fullPath = "\(dirPath)/\(rawName)"
                 return encodeJSON(
@@ -1859,7 +1859,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             let bodyData = Data(readBody(from: request).utf8)
             let obj = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
             let replacementUrl = (obj["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if existing.sourceProvider == .directUrl && (replacementUrl == nil || replacementUrl!.isEmpty) {
+            if existing.sourceProvider == .directUrl && (replacementUrl ?? "").isEmpty {
                 return json(
                     url: url,
                     status: 400,
@@ -2086,14 +2086,26 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
         return ""
     }
 
+    private static func makeHTTPResponse(
+        url: URL,
+        statusCode: Int,
+        headerFields: [String: String]
+    ) -> HTTPURLResponse {
+        HTTPURLResponse(
+            url: url,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: headerFields
+        ) ?? HTTPURLResponse()
+    }
+
     private static func encodeJSON<T: Encodable>(url: URL, status: Int, value: T) -> (HTTPURLResponse, Data) {
         let data = (try? JSONEncoder().encode(value)) ?? Data("{}".utf8)
-        let response = HTTPURLResponse(
+        let response = makeHTTPResponse(
             url: url,
             statusCode: status,
-            httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"]
-        )!
+        )
         return (response, data)
     }
 
@@ -3217,12 +3229,11 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     private static func json(url: URL, status: Int, body: String) -> (HTTPURLResponse, Data) {
-        let response = HTTPURLResponse(
+        let response = makeHTTPResponse(
             url: url,
             statusCode: status,
-            httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"]
-        )!
+        )
         return (response, Data(body.utf8))
     }
 
@@ -3280,7 +3291,7 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             ),
             configSchema: FulfillmentProviderFallback.openlistConfigSchema,
             config: [
-                "url": hasOpenlistUrl ? .string(trimmedOpenlistUrl!) : .null,
+                "url": trimmedOpenlistUrl.flatMap { $0.isEmpty ? nil : .string($0) } ?? .null,
                 "downloadMode": .string(s.openlistDownloadMode.rawValue),
             ],
             secretFields: [
@@ -3544,7 +3555,9 @@ final class DebugMockURLProtocol: URLProtocol, @unchecked Sendable {
             break
         }
 
-        let updated = Self.buildMockProviders().first(where: { $0.id == providerId })!
+        guard let updated = Self.buildMockProviders().first(where: { $0.id == providerId }) else {
+            return json(url: url, status: 404, body: #"{"error":"Provider not found"}"#)
+        }
         return encodeJSON(url: url, status: 200, value: ProviderResponse(provider: updated))
     }
 

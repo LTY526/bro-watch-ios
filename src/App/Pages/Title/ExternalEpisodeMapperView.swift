@@ -552,9 +552,11 @@ struct ExternalEpisodeMapperView: View {
                             .font(.caption)
                             .foregroundStyle(BroColor.accent)
                         Text(
-                            row.season != nil && row.episode != nil
-                                ? WatchFormatting.episodeCode(season: row.season!, episode: row.episode!)
-                                : "Pick Episode Target"
+                            row.season.flatMap { season in
+                                row.episode.map { episode in
+                                    WatchFormatting.episodeCode(season: season, episode: episode)
+                                }
+                            } ?? "Pick Episode Target"
                         )
                         .font(.caption.weight(.bold).monospacedDigit())
                         Spacer()

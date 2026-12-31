@@ -355,7 +355,7 @@ final class ExternalFulfillmentTests: XCTestCase {
     }
 
     func testChunkingRespectsBackendBatchCapsOf100() {
-        let downloads = (1...125).map { idx in
+        let downloads = (1...125).map { (idx: Int) in
             EnqueueDownloadPayload(
                 requestId: nil,
                 requestItemId: nil,
@@ -383,7 +383,7 @@ final class ExternalFulfillmentTests: XCTestCase {
         let dlChunks = ExternalFulfillmentUtils.chunkDirectDownloads(downloads)
         XCTAssertEqual(dlChunks.map(\.count), [100, 25])
 
-        let subItems = (1...110).map { idx in
+        let subItems = (1...110).map { (idx: Int) in
             StandaloneExternalSubtitleItemPayload(
                 season: 1,
                 episode: idx,

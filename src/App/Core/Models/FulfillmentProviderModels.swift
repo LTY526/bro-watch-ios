@@ -1346,7 +1346,7 @@ enum FulfillmentProviderFallback: Sendable {
             ),
             configSchema: openlistConfigSchema,
             config: [
-                "url": hasOpenlistUrl ? .string(trimmedOpenlistUrl!) : .null,
+                "url": trimmedOpenlistUrl.flatMap { $0.isEmpty ? nil : .string($0) } ?? .null,
                 "downloadMode": .string(openlistDownloadMode.rawValue),
             ],
             secretFields: [

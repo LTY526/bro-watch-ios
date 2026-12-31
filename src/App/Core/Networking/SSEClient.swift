@@ -139,7 +139,7 @@ struct SSEParser: Sendable {
             return nil
         }
 
-        let eventName = (currentEvent?.isEmpty == false) ? currentEvent! : "message"
+        let eventName = currentEvent.flatMap { $0.isEmpty ? nil : $0 } ?? "message"
         let payload = dataLines.joined(separator: "\n")
         return SSEEvent(event: eventName, data: payload, id: currentId)
     }

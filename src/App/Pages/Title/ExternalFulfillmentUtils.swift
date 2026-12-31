@@ -759,9 +759,12 @@ enum ExternalFulfillmentUtils: Sendable {
         defaultSubtitleLanguage: String? = nil,
         defaultSeason: Int? = nil
     ) -> EditableExternalMapperRow {
-        let fallbackLang = isValidSubtitleLanguageCode(defaultSubtitleLanguage)
-            ? defaultSubtitleLanguage!.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            : "zh-cn"
+        let fallbackLang: String
+        if let defaultSubtitleLanguage, isValidSubtitleLanguageCode(defaultSubtitleLanguage) {
+            fallbackLang = defaultSubtitleLanguage.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        } else {
+            fallbackLang = "zh-cn"
+        }
 
         var copy = row
         switch nextRole {

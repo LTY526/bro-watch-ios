@@ -395,7 +395,7 @@ struct CreateRequestPayload: Codable, Equatable, Sendable {
         notifyTargets: [CreateRequestNotifyTargetPayload]?
     ) -> CreateRequestPayload {
         let trimmedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedNote = (trimmedNote?.isEmpty == false) ? String(trimmedNote!.prefix(1000)) : nil
+        let normalizedNote = trimmedNote.flatMap { $0.isEmpty ? nil : String($0.prefix(1000)) }
         let normalizedTargets = (notifyTargets?.isEmpty == false) ? notifyTargets : nil
         return CreateRequestPayload(
             mediaType: .movie,
@@ -419,7 +419,7 @@ struct CreateRequestPayload: Codable, Equatable, Sendable {
         notifyTargets: [CreateRequestNotifyTargetPayload]?
     ) -> CreateRequestPayload {
         let trimmedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedNote = (trimmedNote?.isEmpty == false) ? String(trimmedNote!.prefix(1000)) : nil
+        let normalizedNote = trimmedNote.flatMap { $0.isEmpty ? nil : String($0.prefix(1000)) }
         let normalizedTargets = (notifyTargets?.isEmpty == false) ? notifyTargets : nil
         return CreateRequestPayload(
             mediaType: .series,
@@ -581,14 +581,14 @@ enum CatalogShelfUtils: Sendable {
 
         switch shelf.catalogId {
         case .year:
-            if normalizedGenre == nil || normalizedGenre?.lowercased() == "current" {
+            guard let normalizedGenre, normalizedGenre.lowercased() != "current" else {
                 if let resolved = resolvedYear?.trimmingCharacters(in: .whitespacesAndNewlines),
                    isValidCatalogYear(resolved) {
                     return "New \(mediaNoun) (\(resolved))"
                 }
                 return "New \(mediaNoun)"
             }
-            return "\(mediaNoun) (\(normalizedGenre!))"
+            return "\(mediaNoun) (\(normalizedGenre))"
         case .imdbRating:
             if let normalizedGenre {
                 return "Top Rated \(normalizedGenre) \(mediaNoun)"
@@ -908,7 +908,7 @@ enum TitleCatalogUtils: Sendable {
             return "TBA"
         }
 
-        let utc = TimeZone(secondsFromGMT: 0)!
+        let utc = TimeZone(secondsFromGMT: 0) ?? .gmt
         let date: Date?
         let isoFractional = ISO8601DateFormatter()
         isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
