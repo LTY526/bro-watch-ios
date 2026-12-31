@@ -110,7 +110,7 @@ struct AppShell: View {
                 }
             }
         }
-        .tint(BroColor.accent)
+        .broTabBarStyle()
         .environment(downloadsStore)
         .accessibilityIdentifier("shell.tabView")
         .task(id: shellSessionKey) {

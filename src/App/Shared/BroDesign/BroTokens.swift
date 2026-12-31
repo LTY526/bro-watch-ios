@@ -83,6 +83,10 @@ enum BroLayoutMetrics {
     static let sectionSpacing: CGFloat = 16
     static let tabBarScrollClearance: CGFloat = 88
     static let fabSize: CGFloat = 56
+    static let fabTrailingPadding: CGFloat = 20
+    static let fabBottomPadding: CGFloat = 16
+    static let fabMinimizedBottomFloor: CGFloat = 12
+    static let fabMinimizedTargetOffset: CGFloat = 59
     static let trayHeaderHeight: CGFloat = 52
     static let trayControlSize: CGFloat = 44
     static let trayStepperWidth: CGFloat = 46
